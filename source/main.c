@@ -13,6 +13,7 @@
 #include "netfile.h"
 #include "i18n.h"
 #include "ops.h"
+#include "hist.h"
 #include "update.h"
 #include "install.h"
 #include "img.h"
@@ -93,7 +94,8 @@ static struct {
 
 enum { QA_CLOUD, QA_CONNECT, QA_SCAN, QA_LINK, QA_WEB, QA_N };
 /* las aplicaciones del inicio (ver hm_*) */
-enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_WEB, AP_MUSIC, AP_READER, AP_SHARE, AP_SETTINGS, AP_N };
+enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_HIST, AP_MUSIC, AP_READER, AP_SHARE, AP_SETTINGS, AP_N };
+#define AP_WEB AP_HIST // el navegador: su pantalla de «próximamente» se conserva para una versión futura
 
 
 // actualizar desde un archivo: los CIA de Cloud3DS que hay en la SD, para elegir uno
@@ -113,7 +115,7 @@ enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
 enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
-enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL };
+enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR };
 
 typedef struct {
 	float off, target;
@@ -2142,6 +2144,7 @@ static void titles_space_bar(void);
 static bool f_is_titles(void);
 static void ml_top(void);
 static void sh_top(void);
+static void hi_top(void);
 static void rl_top(void);
 static void rv_top(void);
 static bool rv_is_open(void);
@@ -2230,6 +2233,8 @@ static void draw_top(void)
 		ml_top();
 	else if (U.app == AP_SHARE)
 		sh_top();
+	else if (U.app == AP_HIST)
+		hi_top();
 	else if (U.app == AP_READER)
 		rl_top();
 	else if (MU.open)
@@ -2291,6 +2296,7 @@ static void rv_cfg_load(void);
 static const char *rb_title(const RBook *b, char *buf, size_t n);
 static void ml_bottom(void);
 static void sh_bottom(void);
+static void hi_bottom(void);
 static void sh_prompts(void);
 static void hm_launch(int i); // (↑ en lo primero de una lista: a los botones de la cabecera)
 static float g_list_bar; // lo que tapa una barra al pie de la lista (la de pegar, por ejemplo): se puede bajar hasta verlo todo
@@ -10347,7 +10353,7 @@ static void tab_files(void)
 		text_draw_center(t, BOT_W / 2, my + 62, TS_SUB, T.text3);
 	} else if (!F.err && F.n == 0 && U.app == AP_DL && f_app_root()) {
 		text_draw_center(_("Aún no hay descargas"), BOT_W / 2, my + 30, TS_BODY, T.text3);
-		wrap_center(_("Aquí se guarda lo que descargues desde un enlace, un código QR, la Nube o el Navegador."),
+		wrap_center(_("Aquí se guarda lo que descargues desde un enlace, un código QR o la Nube."),
 		            BOT_W / 2, my + 52, BOT_W - 40, TS_SUB, 4, T.text3);
 	} else if (F.err || F.n == 0) {
 		text_draw_center(F.err ? _("No se pudo abrir esta carpeta") : _("Carpeta vacía"), BOT_W / 2, my + 40, TS_BODY, T.text3);
@@ -11762,7 +11768,7 @@ static void settings_sub_top(float a)
 	if (i == 0 || V.srv_off) {
 		if (V.srv_off)
 			explain_top(a, IC_LOCK, T.text3, _("Servidor apagado"),
-			            _("Sin servidor no están disponibles la web, cloud3ds.local, las subidas desde el PC ni la instalación remota. La Nube, las descargas y el Navegador funcionan con normalidad."),
+			            _("Sin servidor no están disponibles la web, cloud3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad."),
 			            _("Desactivado consume menos batería. Se activa aquí o al abrir Conectar."), T.text3);
 		else
 			explain_top(a, IC_WIFI, T.ok, _("Servidor para el PC y el móvil"),
@@ -12232,7 +12238,7 @@ static void qa_run(int i)
 	} else if (i == QA_SCAN)
 		qrs_open();
 	else if (i == QA_WEB)
-		U.want_web = true;
+		hm_launch(AP_HIST);
 	else
 		U.want_dlurl = true;
 }
@@ -12241,7 +12247,7 @@ static void qa_run(int i)
 #define QA_SP 106.0f // separación entre tarjetas
 static void qa_card_text(int i, const char **lab, const char **sub);
 static void cl_open(void);
-static const IconId QA_IC[QA_N] = {IC_CLOUD, IC_QR, IC_CAMERA, IC_LINK, IC_GLOBE};
+static const IconId QA_IC[QA_N] = {IC_CLOUD, IC_QR, IC_CAMERA, IC_LINK, IC_CLOCK};
 static u32 qa_col(int i)
 {
 	const u32 c[QA_N] = {T.accent, T.accent, T.ok, T.warn, T.accent2};
@@ -12379,7 +12385,7 @@ static void qa_card_text(int i, const char **lab, const char **sb)
 		break;
 	case QA_SCAN: *lab = _("Escanear QR"), *sb = _("Con la cámara,\ncomo en FBI"); break;
 	case QA_LINK: *lab = _("Descargar"), *sb = _("Escribir\nun enlace"); break;
-	default: *lab = _("Navegador"), *sb = _("Páginas web\nligeras"); break;
+	default: *lab = _("Historial"), *sb = _("Volver a bajar\nlo descargado"); break;
 	}
 }
 
@@ -12793,7 +12799,27 @@ static struct {
 	bool strip;      // la franja de abajo, elegida con la cruceta
 	int scur;        // su tarjeta a la vista
 	float sdrag;     // deslizando sobre ella
-} HM = {.open = true};
+	u8 ord[AP_N];    // qué app va en cada hueco (se puede reordenar, como en iOS)
+	bool edit;       // modo edición: los iconos tiemblan y se pueden mover
+	int lift;        // el hueco del icono que se lleva (-1 ninguno)
+	bool lift_key;   // …cogido con A (se mueve con la cruceta)
+	float edit_a;    // entrada del modo edición
+} HM = {.open = true, .lift = -1};
+
+static int hm_app(int slot) { return HM.ord[slot]; }
+
+// mover el icono del hueco a al hueco b; los de en medio se corren uno
+static void hm_move(int a, int b)
+{
+	if (a == b || a < 0 || b < 0 || a >= AP_N || b >= AP_N)
+		return;
+	u8 v = HM.ord[a];
+	if (a < b)
+		memmove(&HM.ord[a], &HM.ord[a + 1], b - a);
+	else
+		memmove(&HM.ord[b + 1], &HM.ord[b], a - b);
+	HM.ord[b] = v;
+}
 
 #define HM_STRIP_Y (SCR_H - 25)
 #define HM_STRIP_H 20
@@ -12936,32 +12962,32 @@ static void hm_strip(bool modal)
 	}
 }
 
-static const IconId AP_IC[AP_N] = {IC_FOLDER, IC_GAMEPAD, IC_LAPTOP, IC_DOWNLOAD, IC_CLOUD, IC_GLOBE, IC_SPEAKER, IC_BOOK, IC_SEND, IC_GEAR};
+static const IconId AP_IC[AP_N] = {IC_FOLDER, IC_GAMEPAD, IC_LAPTOP, IC_DOWNLOAD, IC_CLOUD, IC_CLOCK, IC_SPEAKER, IC_BOOK, IC_SEND, IC_GEAR};
 
 // ---- el navegador, próximamente: en esta versión no está listo. Su icono, qué será y cómo enterarse cuando llegue
 static const char *ap_name(int i);
 static void soon_top(void)
 {
 	draw_rect(0, 0, TOP_W, SCR_H, T.bg);
-	u32 c = ap_col(AP_WEB);
+	u32 c = T.accent2; // el navegador ya no tiene casilla en el inicio (la ocupa el Historial)
 	draw_halo_col(TOP_W / 2, 110, 150, col_alpha(c, 0.35f));
 	draw_header();
 	const float S = 96, x = TOP_W / 2 - S / 2, y = 40 + 4 * sinf(g_time * 1.5f);
 	draw_rrect(x, y, S, S, S * 0.3f, col_lerp(T.bg, c, 0.22f));
 	draw_rrect_outline(x, y, S, S, S * 0.3f, 1.5f, col_alpha(c, 0.6f));
-	draw_icon(AP_IC[AP_WEB], x + S / 2, y + S / 2, 48, c);
+	draw_icon(IC_GLOBE, x + S / 2, y + S / 2, 48, c);
 	const char *pill = _("Próximamente");
 	float pw = text_width(pill, TS_SUB) + 20;
 	draw_rrect(TOP_W / 2 - pw / 2, 146, pw, 18, 9, col_alpha(c, 0.22f));
 	text_draw_center(pill, TOP_W / 2, 155 - text_lineh(TS_SUB) / 2, TS_SUB, c);
-	text_draw_center(ap_name(AP_WEB), TOP_W / 2, 170, TS_TITLE, T.text);
+	text_draw_center(_("Navegador"), TOP_W / 2, 170, TS_TITLE, T.text);
 	wrap_center(_("Estamos terminando el navegador para que las páginas carguen rápido y se vean bien en la 3DS. Llegará en una próxima actualización."),
 	            TOP_W / 2, 196, TOP_W - 60, TS_SUB, 3, T.text2);
 }
 
 static void soon_bottom(void)
 {
-	tab_header_w(ap_name(AP_WEB), true, 200);
+	tab_header_w(_("Navegador"), true, 200);
 	float x = 16, w = BOT_W - 32, y = VIEW_Y + 14;
 	draw_rrect(x, y + 3, w, 120, 16, T.shadow);
 	draw_rrect(x, y, w, 120, 16, T.surface);
@@ -12984,6 +13010,134 @@ static void soon_bottom(void)
 	}
 }
 
+// ---- Historial: el enlace de cada descarga, lo más nuevo arriba. A, sus opciones (volver a descargar, copiar el enlace,
+// borrarlo); X, borrar todo. Arriba, la elegida con su enlace entero
+static struct {
+	List l;
+	bool om, om_just;
+	float om_anim;
+	int om_sel, om_i;
+} HI;
+
+static IconId hi_icon(const char *name, u32 *col)
+{
+	const char *e = strrchr(name, '.');
+	if (e && !strcasecmp(e, ".cia"))
+		return *col = T.ok, IC_GAMEPAD;
+	if (e && !strcasecmp(e, ".3dsx"))
+		return *col = T.accent2, IC_CODE;
+	if (e && (!strcasecmp(e, ".zip") || !strcasecmp(e, ".7z") || !strcasecmp(e, ".rar")))
+		return *col = T.warn, IC_ARCHIVE;
+	return *col = T.accent, IC_FILE;
+}
+
+static void hi_top(void)
+{
+	HistEnt e;
+	if (!hist_get(HI.l.sel, &e)) {
+		app_idle_top(IC_CLOCK, _("Historial"), _("Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras."));
+		return;
+	}
+	float y = BODY_Y, h = SCR_H - 8 - y;
+	draw_rrect(CARD_X, y + 3, CARD_W, h, 16, T.shadow);
+	draw_rrect(CARD_X, y, CARD_W, h, 16, T.surface);
+	u32 c;
+	IconId ic = hi_icon(e.name, &c);
+	const float S = 56, ix = CARD_X + 16, iy = y + 16;
+	draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(c, 0.18f));
+	draw_icon(ic, ix + S / 2, iy + S / 2, 28, c);
+	float tx = ix + S + 12, tw = CARD_X + CARD_W - 16 - tx;
+	text_draw_clip(e.name, tx, iy + 2, tw, TS_TITLE, T.text);
+	char sz[24], when[48], sub[120];
+	util_fmt_size(sz, sizeof sz, e.size);
+	util_fmt_when(when, sizeof when, e.when);
+	snprintf(sub, sizeof sub, "%s · %s%s", when, sz, e.installed ? _(" · se instaló al bajar") : "");
+	text_draw_clip(sub, tx, iy + 6 + text_lineh(TS_TITLE), tw, TS_SUB, T.text2);
+	text_draw_clip(e.host, tx, iy + 8 + text_lineh(TS_TITLE) + text_lineh(TS_SUB), tw, TS_SUB, T.text3);
+	float ly = iy + S + 14;
+	draw_rect(CARD_X + 16, ly, CARD_W - 32, 1, T.divider);
+	text_draw(_("Enlace"), CARD_X + 16, ly + 8, TS_SUB, T.text3);
+	text_wrap_lines(e.url, CARD_W - 32, TS_SUB, 4, CARD_X + 16, ly + 10 + text_lineh(TS_SUB), T.text, true);
+}
+
+static void hi_options(void)
+{
+	HistEnt e;
+	bool have = hist_get(HI.om_i, &e);
+	enum { O_AGAIN, O_COPY, O_DEL };
+	const IconId ic[3] = {IC_DOWNLOAD, IC_DUP, IC_TRASH};
+	const char *lab[3] = {_("Volver a descargar"), _("Copiar el enlace"), _("Borrar del historial")};
+	const u32 col[3] = {T.accent, T.text, T.danger};
+	int r = sheet_list(&HI.om, &HI.om_just, &HI.om_anim, &HI.om_sel, have ? e.name : "", ic, lab, col, 3);
+	if (r < 0 || !have)
+		return;
+	if (r == O_AGAIN) {
+		if (dl_add(e.url, dl_dest_dir(e.url), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) == 0)
+			toast_icon(_("Descargando de nuevo; síguelo en Descargas"), IC_DOWNLOAD, T.accent);
+		else
+			toast_icon(_("No se pudo descargar ese enlace"), IC_CLOSE, T.danger);
+	} else if (r == O_COPY) {
+		clip_set_text(e.url);
+		toast_icon(_("Enlace copiado: pégalo en Descargas"), IC_DUP, T.accent2);
+	} else {
+		hist_del(HI.om_i);
+		toast_icon(_("Quitado del historial"), IC_TRASH, T.text2);
+	}
+}
+
+static void hi_bottom(void)
+{
+	tab_header(_("Historial"), false);
+	int n = hist_count();
+	// a la derecha de la cabecera: Borrar todo (también con X)
+	if (n) {
+		const char *bl = _("Borrar todo");
+		float bw = text_width(bl, TS_SUB) + 20, bx = BOT_W - 8 - bw;
+		draw_rrect(bx, 5, bw, 22, 11, touch_in(bx, 0, bw, VIEW_Y) ? col_alpha(T.danger, 0.28f) : col_alpha(T.danger, 0.14f));
+		text_draw_center(bl, bx + bw / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.danger);
+		if (!HI.om && !g_dialog.open && (hdr_hit(bx, 5, bw, 22) || (g_kdown & KEY_X)))
+			dialog_open(DLG_HISTCLEAR, _("¿Borrar todo el historial?"), _("Se olvidan los enlaces guardados. Lo que ya descargaste sigue en la tarjeta SD."), _("Borrar"), true);
+	}
+	if (!HI.om && !g_dialog.open && (g_kdown & KEY_B)) {
+		hm_show();
+		return;
+	}
+	const float RH = 44;
+	u32 kd = g_kdown, kr = g_krepeat;
+	if (HI.om || g_dialog.open)
+		g_kdown = g_krepeat = 0;
+	list_update(&HI.l, n, RH);
+	if (!n)
+		empty_state(IC_CLOCK, _("Sin descargas todavía"), _("Lo que descargues desde un enlace o un código QR aparecerá aquí, con su enlace guardado."));
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	for (int r = 0; r < n; r++) {
+		float y = VIEW_Y + r * RH - HI.l.off;
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		HistEnt e;
+		if (!hist_get(r, &e))
+			break;
+		bool t = row(&HI.l, r, y, RH);
+		if (!HI.om && (t || activate(&HI.l, r)))
+			HI.om = HI.om_just = true, HI.om_sel = 0, HI.om_i = r;
+		u32 c;
+		IconId ic = hi_icon(e.name, &c);
+		draw_rrect(14, y + (RH - 30) / 2, 30, 30, 8, col_alpha(c, 0.16f));
+		draw_icon(ic, 29, y + RH / 2, 16, c);
+		char when[48], sub[120];
+		util_fmt_when(when, sizeof when, e.when);
+		snprintf(sub, sizeof sub, "%s · %s", e.host, when);
+		g_clip_ell = HI.l.sel != r;
+		text_draw_clip(e.name, 54, y + 6, BOT_W - 82, TS_BODY, T.text);
+		text_draw_clip(sub, 54, y + 24, BOT_W - 82, TS_SUB, T.text3);
+		g_clip_ell = false;
+		draw_icon(IC_DOTS, BOT_W - 18, y + RH / 2, 14, T.text3);
+	}
+	gfx_clip_off();
+	g_kdown = kd, g_krepeat = kr;
+	hi_options();
+}
+
 static u32 ap_col(int i)
 {
 	static const u32 hex[AP_N] = {0x0062CC, 0xC0262D, 0x1E7B34, 0xB25000, 0x5856D6, 0x0E7C86, 0xC2185B, 0x7A3EB1, 0x1E7B34, 0x636366}; // (blanco encima: 4,5:1 o más)
@@ -12997,7 +13151,7 @@ static const char *ap_name(int i)
 	case AP_CONNECT: return _("Conectar");
 	case AP_DL: return _("Descargas");
 	case AP_CLOUD: return _("Nube");
-	case AP_WEB: return _("Navegador");
+	case AP_HIST: return _("Historial");
 	case AP_MUSIC: return _("Música");
 	case AP_READER: return _("Lector");
 	case AP_SHARE: return _("Compartir");
@@ -13014,7 +13168,7 @@ static const char *ap_desc(int i)
 	case AP_CLOUD:
 		return cl_connected() ? _("Tu OneDrive en la consola: explora, sube, descarga y organiza tus archivos. Las capturas nuevas se suben automáticamente.")
 		                      : _("Conecta tu cuenta de OneDrive con un código QR, sin escribir contraseñas en la consola.");
-	case AP_WEB: return _("Próximamente: un navegador web para la 3DS. Llegará en una próxima actualización.");
+	case AP_HIST: return _("Los enlaces de todo lo que descargas, para volver a instalar una app que borraste, copiar su enlace o quitarlo.");
 	case AP_MUSIC: return _("Escucha SoundCloud en streaming y la música de tu tarjeta SD. Sigue sonando en segundo plano.");
 	case AP_READER: return _("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT de la SD, con biblioteca. Se lee con la consola girada a la izquierda, con zoom.");
 	case AP_SHARE: return _("Comparte apps homebrew instaladas con otra consola de la misma red Wi-Fi: vincúlalas una vez, consulta sus apps y solicítalas.");
@@ -13027,13 +13181,30 @@ static void hm_load(void)
 	if (HM.loaded)
 		return;
 	HM.loaded = true;
+	for (int i = 0; i < AP_N; i++)
+		HM.ord[i] = i;
 	FILE *f = fopen(HM_CFG, "r");
-	char ln[64];
+	char ln[128];
 	while (f && fgets(ln, sizeof ln, f)) {
 		if (!strncmp(ln, "small=", 6))
 			HM.small = atoi(ln + 6) != 0;
 		else if (!strncmp(ln, "sel=", 4))
 			HM.sel = clampf(atoi(ln + 4), 0, AP_N - 1);
+		else if (!strncmp(ln, "order=", 6)) { // solo si es un orden completo (cada app una vez)
+			u8 o[AP_N];
+			bool seen[AP_N] = {0}, ok = true;
+			char *p = ln + 6;
+			for (int i = 0; i < AP_N && ok; i++) {
+				int v = (int)strtol(p, &p, 10);
+				ok = v >= 0 && v < AP_N && !seen[v];
+				if (ok)
+					seen[v] = true, o[i] = v;
+				if (*p == ',')
+					p++;
+			}
+			if (ok)
+				memcpy(HM.ord, o, sizeof o);
+		}
 	}
 	if (f)
 		fclose(f);
@@ -13041,8 +13212,20 @@ static void hm_load(void)
 static void hm_save(void)
 {
 	FILE *f = fopen(HM_CFG, "w");
-	if (f)
-		fprintf(f, "small=%d\nsel=%d\n", HM.small ? 1 : 0, HM.sel), fclose(f);
+	if (!f)
+		return;
+	fprintf(f, "small=%d\nsel=%d\norder=", HM.small ? 1 : 0, HM.sel);
+	for (int i = 0; i < AP_N; i++)
+		fprintf(f, i ? ",%d" : "%d", HM.ord[i]);
+	fputc('\n', f);
+	fclose(f);
+}
+
+static void hm_edit_end(void)
+{
+	HM.edit = HM.lift_key = false;
+	HM.lift = -1;
+	hm_save();
 }
 
 static bool hm_is_open(void) { return HM.open && !U.ins_pend; }
@@ -13072,7 +13255,10 @@ static void hm_launch(int i)
 		util_strlcpy(FILES_LAST, F.path, sizeof FILES_LAST);
 	switch (i) {
 	case AP_CLOUD: cl_open(); return;
-	case AP_WEB: U.want_web = true; return;
+	case AP_HIST:
+		hist_init();
+		HI.l.sel = 0, HI.l.off = HI.l.target = 0, HI.om = false;
+		break;
 	case AP_MUSIC:
 		mlib_init(); // (la biblioteca: busca lo nuevo en segundo plano)
 		break;
@@ -13115,7 +13301,7 @@ static void hm_launch(int i)
 		util_strlcpy(U.app_root, "@titles", sizeof U.app_root);
 		return;
 	}
-	if (i == AP_MUSIC || i == AP_SHARE || i == AP_READER) // su pantalla (ml_bottom, sh_bottom, rl_bottom)
+	if (i == AP_MUSIC || i == AP_SHARE || i == AP_READER || i == AP_HIST) // su pantalla (ml_bottom, sh_bottom, rl_bottom, hi_bottom)
 		return;
 	// Archivos: en su última carpeta (no en la de otra app: Descargas, Títulos o sus copias)
 	f_load(FILES_LAST[0] ? FILES_LAST : "/");
@@ -13215,6 +13401,7 @@ static void hm_widgets(float a, float ymin)
 
 static void hm_top(void)
 {
+	hm_load(); // (el orden de los iconos)
 	draw_rect(0, 0, TOP_W, SCR_H, T.bg);
 	draw_cloud_glow(80, 104, 52, 0.30f);
 	draw_header();
@@ -13225,7 +13412,7 @@ static void hm_top(void)
 		toast_draw_top();
 		return;
 	}
-	int i = HM.sel;
+	int i = hm_app(HM.sel);
 	u32 c = ap_col(i);
 	const float IX = 24, IY = 46, IS = 112;
 	float yo = (1 - a) * 8;
@@ -13298,8 +13485,10 @@ static void hm_top(void)
 	if (s2[0])
 		text_draw_clip(s2, tx, y, tw, TS_SUB, col_alpha(T.accent, a)), y += text_lineh(TS_SUB);
 	hm_widgets(a, y);
-	char hint[120];
-	if (hm_pages() > 1)
+	char hint[160];
+	if (HM.edit)
+		snprintf(hint, sizeof hint, _("Arrastra los iconos o usa %s y la cruceta · %s Listo"), GLYPH_A, GLYPH_B);
+	else if (hm_pages() > 1)
 		snprintf(hint, sizeof hint, _("%s Abrir · %s Cambiar de página · %s Tamaño de los iconos"), GLYPH_A, "L R", GLYPH_Y);
 	else
 		snprintf(hint, sizeof hint, _("%s Abrir · %s Tamaño de los iconos · START Salir"), GLYPH_A, GLYPH_Y);
@@ -13310,6 +13499,7 @@ static void hm_top(void)
 // abajo: la barra (dirección, PIN y el tamaño de los iconos) y la cuadrícula, por páginas
 static void hm_bottom(void)
 {
+	hm_load();
 	draw_rect(0, 0, BOT_W, SCR_H, T.bg);
 	bool modal = g_dialog.open || MU.open || QRS.open || U.ins_pend;
 	// barra
@@ -13352,8 +13542,17 @@ static void hm_bottom(void)
 			}
 		}
 	}
-	// el tamaño de los iconos: grandes o pequeños
-	for (int k = 0; k < 2; k++) {
+	// en modo edición: «Listo» (como en iOS); si no, el tamaño de los iconos
+	HM.edit_a = approach(HM.edit_a, HM.edit ? 1 : 0, 12);
+	if (HM.edit) {
+		const char *dl = _("Listo");
+		float dw = text_width(dl, 0.42f) + 24, dx = BOT_W - 8 - dw;
+		draw_rrect(dx, 4, dw, 22, 11, touch_in(dx, 0, dw, HM_BAR) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
+		text_draw_center(dl, dx + dw / 2, 15 - text_lineh(0.42f) / 2, 0.42f, 0xFFFFFFFF);
+		if (!modal && tap(dx, 0, dw + 8, HM_BAR))
+			hm_edit_end();
+	}
+	for (int k = 0; k < 2 && !HM.edit; k++) {
 		float bx = BOT_W - 64 + k * 30, on = (k == 1) == HM.small;
 		draw_rrect(bx, 5, 26, 20, 10, on ? col_alpha(T.accent, 0.25f) : T.surface2);
 		u32 ic = on ? T.accent : T.text3;
@@ -13379,6 +13578,26 @@ static void hm_bottom(void)
 		HM.strip = true, U.buttons = true; // (de la última fila, abajo: a la franja)
 		g_krepeat &= ~KEY_DOWN;
 	}
+	if (HM.edit && !modal) {
+		HM.strip = false;
+		if (g_kdown & KEY_A) {
+			if (HM.lift_key)
+				HM.lift = -1, HM.lift_key = false, hm_save();
+			else
+				HM.lift = HM.sel, HM.lift_key = true;
+			g_kdown &= ~KEY_A;
+		}
+		if (g_kdown & (KEY_B | KEY_X)) {
+			if (HM.lift_key)
+				HM.lift = -1, HM.lift_key = false, hm_save();
+			else
+				hm_edit_end();
+			g_kdown &= ~(KEY_B | KEY_X);
+		}
+	} else if (!modal && !HM.strip && (g_kdown & KEY_X)) { // X: editar el inicio (también manteniendo pulsado un icono)
+		HM.edit = true, HM.lift = -1;
+		g_kdown &= ~KEY_X;
+	}
 	if (!modal && !HM.strip) {
 		int sel = HM.sel;
 		if (g_krepeat & KEY_RIGHT) sel = sel % cols == cols - 1 || sel + 1 >= AP_N ? (sel / per + 1 < pages ? (sel / per + 1) * per + (sel % per) / cols * cols : sel) : sel + 1;
@@ -13388,14 +13607,16 @@ static void hm_bottom(void)
 		if (g_kdown & (KEY_R | KEY_ZR)) sel = (sel / per + 1 < pages) ? (sel / per + 1) * per : sel;
 		if (g_kdown & (KEY_L | KEY_ZL)) sel = sel / per > 0 ? (sel / per - 1) * per : sel;
 		if (sel >= AP_N) sel = AP_N - 1;
+		if (sel != HM.sel && HM.edit && HM.lift_key) // llevando un icono: va con la selección
+			hm_move(HM.sel, sel), HM.lift = sel;
 		if (sel != HM.sel)
 			HM.sel = sel, U.buttons = true;
-		if (g_kdown & KEY_Y) {
+		if (g_kdown & KEY_Y && !HM.edit) {
 			HM.small = !HM.small;
 			hm_save();
 		}
 		// deslizar para cambiar de página
-		if (g_touch.held && g_touch.drag && g_touch.sy > HM_BAR && (HM.small || g_touch.sy < HM_STRIP_Y - 4))
+		if (!HM.edit && g_touch.held && g_touch.drag && g_touch.sy > HM_BAR && (HM.small || g_touch.sy < HM_STRIP_Y - 4))
 			HM.dragging = true, HM.drag_dx += g_touch.x - g_touch.px;
 		if (HM.dragging && !g_touch.held) {
 			int pg = HM.sel / per;
@@ -13409,21 +13630,56 @@ static void hm_bottom(void)
 	int page = HM.sel / per;
 	HM.page_pos = approach(HM.page_pos, page, 14);
 	float shift = (HM.dragging ? HM.drag_dx : 0) - HM.page_pos * BOT_W;
+	// con el dedo, en modo edición: el icono que se lleva sigue al dedo y los demás le hacen sitio
+	if (HM.edit && !modal && !HM.lift_key) {
+		if (HM.lift >= 0 && g_touch.held) {
+			int c = (int)((g_touch.x - 6) / cw), r = (int)((g_touch.y - gy + rh * 0.25f) / rh);
+			if (c >= 0 && c < cols && r >= 0 && r < rows) {
+				int to = page * per + r * cols + c;
+				if (to >= AP_N)
+					to = AP_N - 1;
+				if (to != HM.lift)
+					hm_move(HM.lift, to), HM.lift = to, HM.sel = to;
+			}
+		} else if (HM.lift >= 0) // lo soltó
+			HM.lift = -1, hm_save();
+	}
+	float lx = 0, ly = 0;
 	for (int i = 0; i < AP_N; i++) {
 		int p = i / per, k = i % per;
 		float tx = 6 + p * BOT_W + (k % cols) * cw + (cw - s) / 2 + shift, ty = gy + (k / cols) * rh;
 		if (tx + s < -10 || tx > BOT_W + 10)
 			continue;
-		hm_tile(i, tx, ty, s, i == HM.sel && !HM.strip, !HM.small, 1);
-		if (!modal && !g_touch.drag && tap(tx - 4, ty - 4, s + 8, s + (HM.small ? 8 : 22))) {
+		// para entrar: mantener pulsado un icono (como en iOS); dentro, tocar uno lo coge
+		if (!modal && !HM.edit && long_press(tx - 4, ty - 4, s + 8, s + (HM.small ? 8 : 22)))
+			HM.edit = true, HM.lift = i, HM.sel = i, HM.dragging = false, HM.drag_dx = 0;
+		else if (!modal && HM.edit && !HM.lift_key && HM.lift < 0 && g_touch.down && touch_in(tx - 4, ty - 4, s + 8, s + 8))
+			HM.lift = i, HM.sel = i;
+		if (HM.edit && i == HM.lift && !HM.lift_key && g_touch.held) { // se dibuja al final, bajo el dedo
+			lx = g_touch.x - s / 2, ly = g_touch.y - s / 2;
+			continue;
+		}
+		float jx = 0, jy = 0;
+		if (HM.edit_a > 0.01f && !g_a11y.reduce_motion) { // el temblor
+			jx = sinf(g_time * 21 + i * 1.7f) * 1.3f * HM.edit_a;
+			jy = cosf(g_time * 17 + i * 2.3f) * 1.0f * HM.edit_a;
+		}
+		bool up = HM.edit && i == HM.lift && HM.lift_key; // cogido con A: un poco más grande
+		float ss = up ? s * 1.12f : s, o = (ss - s) / 2;
+		hm_tile(hm_app(i), tx + jx - o, ty + jy - o, ss, i == HM.sel && !HM.strip, !HM.small, 1);
+		if (!modal && !HM.edit && !g_touch.drag && tap(tx - 4, ty - 4, s + 8, s + (HM.small ? 8 : 22))) {
 			if (HM.sel == i || HM.small) // (como en el menú de la consola: tocar la elegida la abre)
-				hm_launch(i);
+				hm_launch(hm_app(i));
 			HM.sel = i, U.buttons = false;
 		}
 	}
+	if (HM.edit && HM.lift >= 0 && !HM.lift_key && g_touch.held) { // el que se lleva, encima de todo
+		draw_rrect(lx + 3, ly + 5, s * 1.15f, s * 1.15f, s * 0.35f, col_alpha(T.shadow, 0.8f));
+		hm_tile(hm_app(HM.lift), lx - s * 0.075f, ly - s * 0.075f, s * 1.15f, false, false, 0.92f);
+	}
 	// pie: páginas o el nombre de la elegida (con los iconos pequeños no se ven los nombres)
 	if (HM.small)
-		text_draw_center(ap_name(HM.sel), BOT_W / 2, SCR_H - 22, TS_BODY, T.text);
+		text_draw_center(ap_name(hm_app(HM.sel)), BOT_W / 2, SCR_H - 22, TS_BODY, T.text);
 	else if (pages > 1) {
 		float dx = BOT_W / 2 - (pages * 10 + 6) / 2.0f;
 		for (int p = 0; p < pages; p++) {
@@ -13436,8 +13692,8 @@ static void hm_bottom(void)
 		hm_strip(modal);
 	else
 		HM.strip = false;
-	if (!modal && !HM.strip && (g_kdown & KEY_A))
-		hm_launch(HM.sel);
+	if (!modal && !HM.strip && !HM.edit && (g_kdown & KEY_A))
+		hm_launch(hm_app(HM.sel));
 	music_sheet();
 	qrs_draw();
 	install_card();
@@ -14672,6 +14928,8 @@ static void draw_bottom(void)
 		ml_bottom();
 	else if (U.app == AP_SHARE)
 		sh_bottom();
+	else if (U.app == AP_HIST)
+		hi_bottom();
 	else if (U.app == AP_READER)
 		rl_bottom();
 	else if (U.app == AP_DL && !DLV && DLQ)
@@ -14812,6 +15070,9 @@ static void handle_dialog(int ctx, bool ok)
 	} else if (ctx == DLG_CLOUT) {
 		cloud_disconnect();
 		toast_icon(_("OneDrive desconectado"), IC_LOGOUT, T.text2);
+	} else if (ctx == DLG_HISTCLEAR) {
+		hist_clear();
+		toast_icon(_("Historial borrado"), IC_TRASH, T.text2);
 	} else if (ctx == DLG_UPDRESTART) {
 		aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
 		U.quit = true;
@@ -15561,7 +15822,9 @@ static void update(void)
 	if (!hm_is_open() && U.app == AP_CONNECT && (U.tab == TAB_ACTIVITY || U.tab == TAB_DEVICES) && (g_kdown & (KEY_L | KEY_R | KEY_ZL | KEY_ZR)))
 		U.tab = U.tab == TAB_ACTIVITY ? TAB_DEVICES : TAB_ACTIVITY;
 	if (hm_is_open()) { // el inicio usa los suyos (L/R, la cruceta, A, Y); START, salir
-		if ((g_kdown & KEY_START) && !MU.open && !QRS.open)
+		if ((g_kdown & KEY_START) && HM.edit) // editando el inicio, START es «Listo»
+			hm_edit_end();
+		else if ((g_kdown & KEY_START) && !MU.open && !QRS.open)
 			ask_exit();
 		return;
 	}
@@ -15666,6 +15929,7 @@ int main(int argc, char **argv)
 	server_set_enabled(!G.srv_off); // apagado desde Ajustes: se queda apagado al volver a abrir
 	server_start();
 	upd_init(argc > 0 ? argv[0] : NULL);
+	hist_init(); // (antes que las descargas: cada una que acaba se apunta aquí)
 	dl_init(); // después de upd_init, que prepara curl
 	cloud_init(); // usa el servicio HTTP que arranca dl_init
 	ins_init();

@@ -52,9 +52,6 @@ TR = {
     'Volver al inicio':
         ('Back to Home',
          'ホームに戻る'),
-    'Próximamente: un navegador web para la 3DS. Llegará en una próxima actualización.':
-        ('Coming soon: a web browser for the 3DS, in a future update.',
-         '近日公開: 3DS用のウェブブラウザー。今後のアップデートで登場します。'),
     'Ver artista':
         ('View artist',
          'アーティストを見る'),
@@ -2380,9 +2377,6 @@ TR = {
     'Navegador':
         ('Browser',
          'ブラウザ'),
-    'Páginas web\nligeras':
-        ('Lightweight\nweb pages',
-         '軽量な\nWebページ'),
     'No se pudo conectar con Microsoft. Comprueba el Wi-Fi.':
         ("Couldn't reach Microsoft. Check the Wi-Fi.",
          'Microsoftに接続できませんでした。Wi-Fiを確認してください。'),
@@ -3229,9 +3223,9 @@ TR = {
     'Las partidas de los juegos se guardan cifradas dentro de «Nintendo 3DS». Crea una copia con Checkpoint o JKSM y aparecerá aquí.':
         ("Game saves are encrypted inside “Nintendo 3DS”. Back them up with Checkpoint or JKSM and they'll show up here.",
          'セーブデータは「Nintendo 3DS」内で暗号化されています。CheckpointやJKSMでバックアップするとここに表示されます。'),
-    'Aquí se guarda lo que descargues desde un enlace, un código QR, la Nube o el Navegador.':
-        ('Whatever you download from a link or a QR code, from the Cloud or from the Browser ends up here.',
-         'リンクやQRコード、クラウド、ブラウザからダウンロードしたものはここに保存されます。'),
+    'Aquí se guarda lo que descargues desde un enlace, un código QR o la Nube.':
+        ('Whatever you download from a link, a QR code or the Cloud ends up here.',
+         'リンクやQRコード、クラウドからダウンロードしたものはここに保存されます。'),
     'Tipo cambiado a .%s':
         ('Type changed to .%s',
          '種類を .%s に変更しました'),
@@ -3253,9 +3247,9 @@ TR = {
     'La consola genera un PIN aleatorio y un nuevo código QR; los anteriores dejan de ser válidos. Los dispositivos ya vinculados siguen conectados.':
         ('The console creates a random PIN and a new QR code; the old ones stop working. Linked devices stay connected.',
          '本体がランダムなPINと新しいQRコードを作成し、以前のものは使えなくなります。連携済みの端末は接続されたままです。'),
-    'Sin servidor no están disponibles la web, cloud3ds.local, las subidas desde el PC ni la instalación remota. La Nube, las descargas y el Navegador funcionan con normalidad.':
-        ('Without the server, the web interface, cloud3ds.local, PC uploads and remote installation are unavailable. The Cloud, downloads and the Browser work normally.',
-         'Webページ、cloud3ds.local、PCからのアップロード、リモートインストールは使えません。クラウド、ダウンロード、ブラウザはそのまま使えます。'),
+    'Sin servidor no están disponibles la web, cloud3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.':
+        ('Without the server, the web interface, cloud3ds.local, PC uploads and remote installation are unavailable. The Cloud and downloads work normally.',
+         'Webページ、cloud3ds.local、PCからのアップロード、リモートインストールは使えません。クラウドとダウンロードはそのまま使えます。'),
     'Desactivado consume menos batería. Se activa aquí o al abrir Conectar.':
         ('Turning it off saves battery. Turn it on here or by opening Connect.',
          'オフにするとバッテリーを節約できます。ここか「接続」を開くとオンになります。'),
@@ -3613,4 +3607,58 @@ TR = {
     'Instálala desde Ajustes → Actualizaciones.':
         ('Install it from Settings → Updates.',
          '設定 → アップデートからインストールできます。'),
+    'Historial':
+        ('History',
+         '履歴'),
+    'Volver a bajar\nlo descargado':
+        ('Download\nagain',
+         'もう一度\nダウンロード'),
+    'Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras.':
+        ('The links of what you download stay here, so you can get it again whenever you want.',
+         'ダウンロードしたもののリンクがここに残り、いつでもまたダウンロードできます。'),
+    ' · se instaló al bajar':
+        (' · installed while downloading',
+         ' · ダウンロード時にインストール済み'),
+    'Volver a descargar':
+        ('Download again',
+         'もう一度ダウンロード'),
+    'Copiar el enlace':
+        ('Copy link',
+         'リンクをコピー'),
+    'Borrar del historial':
+        ('Remove from history',
+         '履歴から削除'),
+    'Descargando de nuevo; síguelo en Descargas':
+        ('Downloading again; follow it in Downloads',
+         'もう一度ダウンロード中です。ダウンロードで確認できます'),
+    'Enlace copiado: pégalo en Descargas':
+        ('Link copied: paste it in Downloads',
+         'リンクをコピーしました。ダウンロードに貼り付けられます'),
+    'Quitado del historial':
+        ('Removed from history',
+         '履歴から削除しました'),
+    'Borrar todo':
+        ('Clear all',
+         'すべて削除'),
+    '¿Borrar todo el historial?':
+        ('Clear the whole history?',
+         '履歴をすべて削除しますか？'),
+    'Se olvidan los enlaces guardados. Lo que ya descargaste sigue en la tarjeta SD.':
+        ('The saved links are forgotten. What you already downloaded stays on the SD card.',
+         '保存したリンクは消えます。ダウンロード済みのものはSDカードに残ります。'),
+    'Sin descargas todavía':
+        ('No downloads yet',
+         'まだダウンロードはありません'),
+    'Lo que descargues desde un enlace o un código QR aparecerá aquí, con su enlace guardado.':
+        ('What you download from a link or a QR code will show up here, with its link saved.',
+         'リンクやQRコードからダウンロードしたものが、リンク付きでここに表示されます。'),
+    'Los enlaces de todo lo que descargas, para volver a instalar una app que borraste, copiar su enlace o quitarlo.':
+        ('The links of everything you download, to reinstall an app you deleted, copy its link or remove it.',
+         'ダウンロードしたもののリンク。削除したアプリの再インストール、リンクのコピー、削除ができます。'),
+    'Arrastra los iconos o usa %s y la cruceta · %s Listo':
+        ('Drag the icons or use %s and the D-Pad · %s Done',
+         'アイコンをドラッグするか、%sと十字ボタンで移動 · %s 完了'),
+    'Historial borrado':
+        ('History cleared',
+         '履歴を削除しました'),
 }

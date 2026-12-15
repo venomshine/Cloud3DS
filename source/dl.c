@@ -5,6 +5,7 @@
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
+#include "hist.h"
 #include "dl.h"
 #include "cJSON.h"
 #include "digest.h"
@@ -1302,6 +1303,8 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
 		event_add(EV_FETCH, nm, s->host, j->sdone);
 		event_add(EV_INSTALL, nm, s->device[0] ? s->device : s->host, j->sdone);
 		state_unlock();
+		if (!s->fixed_name) // (los enlaces de la Nube caducan: no se guardan)
+			hist_add(s->url, nm, s->host, j->sdone, true);
 		set_state(s->id, DL_DONE, NULL, s);
 	}
 	lock();
@@ -1750,6 +1753,8 @@ static void run(DlItem *s)
 			state_lock();
 			event_add(EV_FETCH, nm, s->host, got);
 			state_unlock();
+			if (!s->fixed_name) // el historial de descargas (los enlaces de la Nube caducan: no se guardan)
+				hist_add(s->url, nm, s->host, got, false);
 			size_t l = strlen(nm);
 			bool cia = l > 4 && !strcasecmp(nm + l - 4, ".cia"), zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
 			if (s->hash_ok != 0 && (s->after & DLA_INSTALL) && cia && strlen(s->path) < 256) {
