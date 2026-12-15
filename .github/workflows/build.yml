@@ -5,7 +5,6 @@ name: Compilar
 on:
   push:
     branches: [rediseno-accesible-ios]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,9 +23,11 @@ jobs:
       - name: Librerías de devkitPro
         run: |
           dkp-pacman -Sy --noconfirm
-          for p in 3ds-dev 3ds-curl 3ds-mbedtls 3ds-zlib 3ds-mpg123 3ds-libvorbisidec 3ds-libogg 3ds-zstd; do
+          for p in 3ds-dev 3ds-curl 3ds-mbedtls 3ds-zlib 3ds-mpg123 3ds-libvorbisidec 3ds-libogg; do
             dkp-pacman -S --noconfirm --needed "$p" || echo "::warning::no se pudo instalar $p"
           done
+          # .zcia: con la libzstd de devkitPro si está; sin ella se compila igual
+          dkp-pacman -S --noconfirm --needed 3ds-zstd || echo "::warning::sin 3ds-zstd: los .zcia no se podrán instalar"
       - name: bannertool y makerom
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,12 +37,15 @@ jobs:
             curl -sSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$1/releases/latest" |
               python3 -c "import json,re,sys; a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(sys.argv[1], x['name'], re.I)]; print(a[0] if a else '')" "$2"
           }
-          B=$(asset carstene1ns/3ds-bannertool 'bannertool.*zip')
+          B=$(asset carstene1ns/3ds-bannertool 'bannertool.*(linux|ubuntu).*zip')
+          [ -n "$B" ] || B=$(asset carstene1ns/3ds-bannertool '^bannertool[^-]*\.zip$')
           M=$(asset 3DSGuy/Project_CTR 'makerom.*(ubuntu|linux).*zip')
           echo "bannertool: $B"; echo "makerom: $M"
           curl -sSL -o b.zip "$B" && unzip -o -q b.zip -d b
           curl -sSL -o m.zip "$M" && unzip -o -q m.zip -d m
-          cp "$(find b -type f -name bannertool -path '*linux*' | head -1 || find b -type f -name bannertool | head -1)" /usr/local/bin/bannertool
+          BT=$(find b -type f -name bannertool -path '*linux*' | head -1)
+          [ -n "$BT" ] || BT=$(find b -type f -name bannertool | head -1)
+          cp "$BT" /usr/local/bin/bannertool
           cp "$(find m -type f -name makerom | head -1)" /usr/local/bin/makerom
           chmod +x /usr/local/bin/bannertool /usr/local/bin/makerom
           bannertool >/dev/null 2>&1 || true
