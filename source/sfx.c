@@ -15,6 +15,7 @@
 #define RATE  22050
 #define LANES 2   /* dos canales por sonido, por turnos: uno que se repite no corta al anterior (eso hace «clac») */
 #define CH0   8   /* la música usa el 0; ndsp tiene 24 (8 + SFX_COUNT × LANES ≤ 24) */
+_Static_assert(CH0 + SFX_COUNT * LANES <= 24, "no caben los sonidos en los canales de ndsp");
 #define MOVE_GAP_MS 55 /* con la cruceta mantenida, el tic no se vuelve un zumbido */
 
 static struct {
@@ -90,6 +91,8 @@ static bool start(void)
 	static const float DONE[] = {1318.5f, 1975.5f}, ERR[] = {440.0f, 349.2f}; /* mi–si (una quinta) / la–fa */
 	chime(SFX_DONE, DONE, 2, 90, 420, 0.24f);
 	chime(SFX_ERROR, ERR, 2, 120, 360, 0.26f);
+	static const float HELLO[] = {523.25f, 659.26f, 783.99f, 1046.5f}; /* do–mi–sol–do, como el banner */
+	chime(SFX_HELLO, HELLO, 4, 70, 700, 0.17f);
 	float mix[12] = {0};
 	mix[0] = mix[1] = 1;
 	for (int k = 0; k < SFX_COUNT; k++)

@@ -962,7 +962,7 @@ static u32 cl_sync_text(const CloudInfo *ci, char *out, size_t n)
 
 static void draw_header(void)
 {
-	draw_cloud(18, 11, 8, 1);
+	draw_mark(18, 11, 16, 1);
 	text_draw(APP_NAME, 32, 3, 0.5f, T.text);
 	// derecha: fecha · hora   [Wi-Fi] [batería] 87 %
 	float rx = TOP_W - 10;
@@ -1577,7 +1577,8 @@ static void about_top(void)
 	} else {
 		const float LX = 108;
 		draw_halo(LX, 84, 96, 0.35f);
-		draw_cloud(LX, 84, 46, 1);
+		draw_mark_part(MARK_GLOW, LX, 84, 150, 0.6f);
+		draw_mark(LX, 84, 76, 1);
 		float w = text_width(APP_NAME, 1.05f);
 		text_draw_grad(APP_NAME, LX - w / 2, 136, 1.05f, g_time * 0.1f, 1);
 		char vb[80];
@@ -1600,20 +1601,34 @@ static void about_top(void)
 static void splash_top(float alpha)
 {
 	float t = U.splash >= 0 ? U.splash : 2.0f;
-	float a = ease_out_cubic(t / 0.9f);
+	bool mv = !G.a11y_motion; // con «Reducir movimiento», el logo aparece ya montado y solo se funde
+	const float CX = 200, CY = 92, SZ = 84;
+	float a = ease_out_cubic(clampf(t / 0.9f, 0, 1));
 	// halo radial suave que «respira» detrás del logo
-	float breathe = 1 + 0.04f * sinf(t * 3.0f);
-	draw_halo(200, 104, (120 + 110 * a) * breathe, 0.75f * a * alpha);
-	// el logo crece con una escala amortiguada (sin rebotes bruscos) y su resplandor lo acompaña
-	float sc = ease_out_back(clampf(t / 0.9f, 0, 1));
-	if (sc > 0.01f) {
-		draw_cloud_glow(200, 92, 44 * sc, 0.8f * a * alpha);
-		draw_cloud(200, 92, 44 * sc, alpha * clampf(t / 0.25f, 0, 1));
-	}
+	float breathe = mv ? 1 + 0.04f * sinf(t * 3.0f) : 1;
+	draw_halo(CX, CY + 12, (120 + 110 * a) * breathe, 0.6f * a * alpha);
+	// 1) el fondo del icono aparece con una escala amortiguada
+	float in = clampf(t / 0.2f, 0, 1) * alpha;
+	float sc = mv ? ease_out_back(clampf(t / 0.5f, 0, 1)) : 1;
+	// 3) el guiño: la esquina se corta con un pequeño latido de todo el icono
+	float w = mv ? clampf((t - 0.78f) / 0.12f, 0, 1) : 1;
+	float beat = mv ? 1 + 0.06f * sinf((float)M_PI * clampf((t - 0.78f) / 0.3f, 0, 1)) : 1;
+	float sz = SZ * sc * beat;
+	draw_mark_part(MARK_GLOW, CX, CY, sz * 2.1f, 0.8f * a * alpha * breathe);
+	if (sz < 1) return;
+	draw_mark_part(MARK_BG, CX, CY, sz, in);
+	// 2) las dos mitades de la consola llegan desde arriba y desde abajo y encajan
+	float k = mv ? ease_out_cubic(clampf((t - 0.22f) / 0.45f, 0, 1)) : 1;
+	float pa = (mv ? clampf((t - 0.22f) / 0.18f, 0, 1) : 1) * in;
+	float d = (1 - k) * sz * 0.24f;
+	draw_mark_part(MARK_BOT, CX, CY + d, sz, pa);
+	if (w < 1) draw_mark_part(MARK_TOP, CX, CY - d, sz, pa * (1 - w));
+	if (w > 0) draw_mark_part(MARK_TOPB, CX, CY - d, sz, pa * w);
+	// el nombre sube un poco mientras aparece
 	float ta = clampf((t - 0.5f) / 0.5f, 0, 1) * alpha;
-	float w = text_width(APP_NAME, 1.1f);
-	text_draw_grad(APP_NAME, 200 - w / 2, 150 + (1 - ta) * 10, 1.1f, t * 0.3f, ta);
-	text_draw_center(_("Tu nube local"), 200, 190, 0.5f, col_alpha(T.text3, ta));
+	float tw = text_width(APP_NAME, 1.1f);
+	text_draw_grad(APP_NAME, CX - tw / 2, 150 + (mv ? (1 - ta) * 10 : 0), 1.1f, t * 0.3f, ta);
+	text_draw_center(_("Tu nube local"), CX, 190, 0.5f, col_alpha(T.text3, ta));
 }
 
 static void splash_bot(float alpha)
@@ -1621,7 +1636,7 @@ static void splash_bot(float alpha)
 	float t = U.splash >= 0 ? U.splash : 2.0f;
 	float ta = clampf((t - 0.7f) / 0.4f, 0, 1) * alpha;
 	for (int i = 0; i < 3; i++) {
-		float ph = sinf(g_time * 6 - i * 0.7f) * 0.5f + 0.5f;
+		float ph = G.a11y_motion ? 0.5f : sinf(g_time * 6 - i * 0.7f) * 0.5f + 0.5f;
 		draw_circle(148 + i * 12, 112, 3 + ph * 1.5f, col_alpha(brand_grad(i / 3.0f), ta * (0.4f + ph * 0.6f)));
 	}
 	text_draw_center("v" APP_VERSION, 160, 200, TS_SUB, col_alpha(T.text3, ta));
@@ -15978,7 +15993,10 @@ static void update(void)
 {
 	// presentación: unos 2 s, o hasta pulsar algo (a partir de medio segundo)
 	if (U.splash >= 0) {
+		float was = U.splash;
 		U.splash += g_dt;
+		if (was < 0.78f && U.splash >= 0.78f)
+			sfx_play(SFX_HELLO); // con el guiño del logo (solo si los sonidos están activados)
 		if (U.splash > 2.0f || (U.splash > 0.5f && ((g_kdown & ~KEY_TOUCH) || g_touch.down))) {
 			U.splash = -1;
 			U.fade = 1;

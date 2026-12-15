@@ -341,7 +341,8 @@ void draw_sparkle(float cx, float cy, float r, float rot, float alpha) { sparkle
 
 // logo de Cloud3DS: imágenes suavizadas generadas en el PC (tools/gen_art.py), no figuras.
 // Están centradas en la caja real de la nube, así que (cx, cy) es su centro visual.
-enum { SPR_LOGO256, SPR_LOGO128, SPR_LOGO64, SPR_LOGO32, SPR_GLOW, SPR_HALO };
+enum { SPR_LOGO256, SPR_LOGO128, SPR_LOGO64, SPR_LOGO32, SPR_GLOW, SPR_HALO,
+       SPR_MARK128, SPR_MARK64, SPR_MARK32, SPR_MK_BG }; // (las piezas del logo de i3DS siguen a SPR_MK_BG en el orden de MarkPart)
 
 static void sprites_load(void) {
     s_sprites = C2D_SpriteSheetLoad("romfs:/gfx/sprites.t3x");
@@ -364,6 +365,16 @@ void draw_cloud(float cx, float cy, float r, float alpha) {
     float size = 1.86f * r;                      // la nube ocupa el 91 % del ancho de la imagen
     int idx = size > 128 ? SPR_LOGO256 : size > 64 ? SPR_LOGO128 : size > 32 ? SPR_LOGO64 : SPR_LOGO32;
     sprite_at(idx, cx, cy, size, alpha);
+}
+
+// logo de i3DS (tools/gen_brand.py --sprites): el icono entero, centrado en (cx, cy) y de size píxeles de lado
+void draw_mark(float cx, float cy, float size, float alpha) {
+    int idx = size > 64 ? SPR_MARK128 : size > 32 ? SPR_MARK64 : SPR_MARK32;
+    sprite_at(idx, cx, cy, size, alpha);
+}
+// una pieza del logo, a la misma escala que draw_mark: así encajan unas sobre otras (la presentación)
+void draw_mark_part(MarkPart part, float cx, float cy, float size, float alpha) {
+    sprite_at(SPR_MK_BG + part, cx, cy, size, alpha);
 }
 
 void draw_cloud_glow(float cx, float cy, float r, float alpha) { sprite_at(SPR_GLOW, cx, cy, 3.2f * r, alpha); }

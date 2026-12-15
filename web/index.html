@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>i3DS</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%233b9cff'/%3E%3Cstop offset='1' stop-color='%237a5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='url(%23g)'%3E%3Ccircle cx='15.9' cy='26.6' r='9.2'/%3E%3Ccircle cx='35.1' cy='29.1' r='7.1'/%3E%3Ccircle cx='25.9' cy='22' r='11.7'/%3E%3Crect x='6.3' y='26.6' width='35.5' height='9.6' rx='4.8'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"%3E%3Cdefs%3E%3ClinearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="41.6"%3E%3Cstop offset="0" stop-color="%2334C3FF"/%3E%3Cstop offset=".55" stop-color="%233A7BFF"/%3E%3Cstop offset="1" stop-color="%238A5CFF"/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width="48" height="48" rx="11" fill="url%28%23g%29"/%3E%3Cg fill="%23fff"%3E%3Crect x="9.6" y="24.52" width="28.8" height="13.3" rx="3.74"/%3E%3Crect x="9.6" y="24.52" width="28.8" height="9.56"/%3E%3C/g%3E%3Crect x="10.9" y="22.15" width="26.2" height="4.39" rx="1.58" fill="url%28%23g%29"/%3E%3Cg fill="%23fff"%3E%3Crect x="9.6" y="10.18" width="28.8" height="12.76" rx="3.74"/%3E%3Crect x="9.6" y="13.92" width="28.8" height="9.02"/%3E%3Crect x="12.48" y="22.15" width="23.04" height="2.81" rx=".79"/%3E%3C/g%3E%3Ccircle cx="37.32" cy="11.26" r="4.32" fill="url%28%23g%29"/%3E%3C/svg%3E">
 <style>
 :root{
   /* Colores del sistema de iOS en su versión accesible (contraste AA o más) */
@@ -33,7 +33,8 @@ svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:
 .lcard{width:100%;max-width:380px;background:var(--card);border-radius:24px;padding:32px 26px 26px;box-shadow:var(--shadow);text-align:center}
 .logo{width:76px;height:76px;display:grid;place-items:center;margin:0 auto 10px;position:relative}
 .logo::before{content:"";position:absolute;inset:14px;border-radius:50%;background:radial-gradient(circle,rgba(91,110,255,.35),transparent 70%);filter:blur(8px)}
-.logo svg.cloud{width:100%;height:100%;stroke:none;position:relative}
+.logo svg.cloud,.logo svg.mark{width:100%;height:100%;stroke:none;position:relative}
+.logo svg.mark{width:78%;height:78%;filter:drop-shadow(0 4px 10px rgba(58,123,255,.35))}
 .lcard h1{margin:0;font-size:24px;letter-spacing:-.2px}
 .lcard .sub{margin:4px 0 22px;color:var(--muted)}
 .pin{display:flex;gap:10px;justify-content:center;margin:8px 0 6px}
@@ -362,12 +363,13 @@ body:has(.mup.show) #list{margin-bottom:96px}
 <!-- logo de i3DS: la misma nube con degradado que en la consola -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <defs><linearGradient id="c3dgrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3b9cff"/><stop offset=".55" stop-color="#6a6bff"/><stop offset="1" stop-color="#7a5cff"/></linearGradient>
- <symbol id="c3dcloud" viewBox="0 0 48 48"><g fill="url(#c3dgrad)"><circle cx="15.9" cy="26.6" r="9.2"/><circle cx="35.1" cy="29.1" r="7.1"/><circle cx="25.9" cy="22" r="11.7"/><rect x="6.3" y="26.6" width="35.5" height="9.6" rx="4.8"/></g></symbol></defs>
+ <symbol id="c3dcloud" viewBox="0 0 48 48"><g fill="url(#c3dgrad)"><circle cx="15.9" cy="26.6" r="9.2"/><circle cx="35.1" cy="29.1" r="7.1"/><circle cx="25.9" cy="22" r="11.7"/><rect x="6.3" y="26.6" width="35.5" height="9.6" rx="4.8"/></g></symbol>
+ <linearGradient id="i3g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="41.6"><stop offset="0" stop-color="#34C3FF"/><stop offset=".55" stop-color="#3A7BFF"/><stop offset="1" stop-color="#8A5CFF"/></linearGradient><symbol id="i3mark" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="url(#i3g)"/><g fill="#fff"><rect x="9.6" y="24.52" width="28.8" height="13.3" rx="3.74"/><rect x="9.6" y="24.52" width="28.8" height="9.56"/></g><rect x="10.9" y="22.15" width="26.2" height="4.39" rx="1.58" fill="url(#i3g)"/><g fill="#fff"><rect x="9.6" y="10.18" width="28.8" height="12.76" rx="3.74"/><rect x="9.6" y="13.92" width="28.8" height="9.02"/><rect x="12.48" y="22.15" width="23.04" height="2.81" rx=".79"/></g><circle cx="37.32" cy="11.26" r="4.32" fill="url(#i3g)"/></symbol></defs>
 </svg>
 
 <div id="login">
   <div class="lcard">
-    <div class="logo"><svg viewBox="0 0 48 48" class="cloud"><use href="#c3dcloud"/></svg></div>
+    <div class="logo"><svg viewBox="0 0 48 48" class="mark"><use href="#i3mark"/></svg></div>
     <h1>i3DS</h1>
     <div id="lkick" class="hide"></div>
     <div class="sub" id="lsub"></div>
@@ -382,7 +384,7 @@ body:has(.mup.show) #list{margin-bottom:96px}
 <div id="app" class="hide">
   <header>
     <div class="top">
-      <div class="logo"><svg viewBox="0 0 48 48" class="cloud"><use href="#c3dcloud"/></svg></div>
+      <div class="logo"><svg viewBox="0 0 48 48" class="mark"><use href="#i3mark"/></svg></div>
       <div class="brand"><b>i3DS</b><span id="cname"></span></div>
       <button class="ibtn" id="bref"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button>
       <button class="ibtn" id="bout"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg></button>

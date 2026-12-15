@@ -2,6 +2,7 @@
 """Genera la marca de i3DS: el icono (48x48) y el banner (256x128) del menú HOME, con la 3DS en dos mitades
 y el corte en la esquina, y los sonidos de banner propuestos (estéreo, 32728 Hz, menos de 3 s).
 Uso: python3 tools/gen_brand.py            -> cia/icon.png y cia/banner.png
+     python3 tools/gen_brand.py --sprites  -> solo el logo de dentro de la app (gfx/mark*.png y gfx/mk_*.png)
      python3 tools/gen_brand.py --sonidos  -> además, cia/banner.wav («Cielo», sin eco) y los tres sonidos propuestos en build/marca/
 (el resto de imágenes de la app sale de tools/gen_art.py)"""
 import os, sys, numpy as np
@@ -64,8 +65,9 @@ def wordmark_i3ds(im, x, cy, size, ink, accent):
     d.text((x + wi + size * 0.02, cy), "3DS", font=f, fill=ink, anchor="lm")
     return wi + size * 0.02 + d.textlength("3DS", font=f)
 
-def ds_glyph(size, cx, cy, w, bite):
-    """la 3DS en dos mitades, de frente: la de arriba con una pestaña en el centro que encaja en la de abajo"""
+def ds_glyph(size, cx, cy, w, bite, part=None):
+    """la 3DS en dos mitades, de frente: la de arriba con una pestaña en el centro que encaja en la de abajo.
+    part: None las dos, "top" solo la de arriba (con el corte), "bot" solo la de abajo"""
     h = w * 0.96; rad = w * 0.13; gap = w * 0.055; tab = w * 0.07
     x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
     split = y0 + h * 0.49
@@ -82,7 +84,10 @@ def ds_glyph(size, cx, cy, w, bite):
     dl.rectangle([x0, split + gap / 2, x1, y1 - rad], fill=255)
     cut = Image.new("L", size, 0); ImageDraw.Draw(cut).rounded_rectangle([tx0 - gap, split - gap, tx1 + gap, split + tab + gap / 2], radius=gap, fill=255)
     lo = Image.fromarray(np.clip(np.array(lo).astype(int) - np.array(cut), 0, 255).astype(np.uint8))
-    m = Image.fromarray(np.maximum(np.array(m), np.array(lo)))
+    if part == "bot":
+        return lo
+    if part != "top":
+        m = Image.fromarray(np.maximum(np.array(m), np.array(lo)))
     if bite:
         r = w * 0.15; bx, by = x1 - r * 0.25, y0 + r * 0.25
         c = Image.new("L", size, 0); ImageDraw.Draw(c).ellipse([bx - r, by - r, bx + r, by + r], fill=255)
@@ -125,6 +130,39 @@ def banner():
     out = Image.new("RGBA", (BW, BH), (0, 0, 0, 0)); out.paste(b, (0, 0), m)
     out.resize((256, 128), Image.LANCZOS).save(os.path.join(ROOT, "cia", "banner.png"))
 
+def sprites():
+    """el logo dentro de la app (romfs por tools/sprites.t3s): el icono a 128/64/32 y, para la presentación,
+    sus piezas por separado a 128: el fondo, la mitad de arriba sin y con el corte, la de abajo y un resplandor"""
+    G = os.path.join(ROOT, "gfx")
+    S = 8; W = 128 * S
+    sq = lin(W, W, VIV, 60)
+    m = squircle(W, W * 0.23)
+    bg = Image.new("RGBA", (W, W), (0, 0, 0, 0)); bg.paste(sq, (0, 0), m)
+    def piece(mask):
+        return solid((W, W), (255, 255, 255), mask)
+    gw = W * 0.60
+    full = bg.copy()
+    g = ds_glyph((W, W), W / 2, W / 2, gw, BITE)
+    shadow(full, g, int(W * 0.015), W * 0.02, 0.22)
+    full.alpha_composite(piece(g))
+    for n in (128, 64, 32):
+        full.resize((n, n), Image.LANCZOS).save(os.path.join(G, f"mark{n}.png"))
+    small = lambda im, name: im.resize((128, 128), Image.LANCZOS).save(os.path.join(G, name))
+    small(bg, "mk_sq.png")
+    small(piece(ds_glyph((W, W), W / 2, W / 2, gw, False, "top")), "mk_top.png")
+    small(piece(ds_glyph((W, W), W / 2, W / 2, gw, True, "top")), "mk_topb.png")
+    small(piece(ds_glyph((W, W), W / 2, W / 2, gw, False, "bot")), "mk_bot.png")
+    # resplandor: el contorno del icono, difuminado, en el azul de la marca
+    gl = Image.new("L", (W, W), 0)
+    ImageDraw.Draw(gl).rounded_rectangle([W * 0.2, W * 0.2, W * 0.8, W * 0.8], radius=W * 0.14, fill=255)
+    gl = gl.filter(ImageFilter.GaussianBlur(W * 0.09))
+    glow = Image.new("RGBA", (W, W), hexc("#3A7BFF") + (0,)); glow.putalpha(gl)
+    small(glow, "mk_glow.png")
+
+if "--sprites" in sys.argv:
+    sprites()
+    print("ok")
+    sys.exit(0)
 icon()
 banner()
 if "--sonidos" not in sys.argv:

@@ -17,6 +17,7 @@
 enum { SFX_MOVE, SFX_OK, SFX_BACK, SFX_LIFT,
        SFX_DONE,  /* dos notas que suben: algo terminó bien (una descarga, una instalación) */
        SFX_ERROR, /* dos notas graves: algo no salió */
+       SFX_HELLO, /* el arpegio de «Cielo» (el sonido del banner), corto: al abrir la app, con el guiño del logo */
        SFX_COUNT };
 
 void sfx_enable(bool on);   /* al arrancar y al cambiar el ajuste; la primera vez enciende el audio */

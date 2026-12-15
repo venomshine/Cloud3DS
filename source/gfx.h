@@ -85,6 +85,10 @@ void draw_sparkle_mono(float cx, float cy, float r, float rot, u32 c);
 void draw_shimmer_bar(float x, float y, float w, float h, float phase);
 u32  brand_grad(float t);         // degradado de la marca: azul cielo -> violeta, t en [0,1]
 void draw_cloud(float cx, float cy, float r, float alpha);       // logo (imagen suavizada), centrado en (cx, cy)
+// logo de i3DS: el icono entero o sus piezas (fondo, mitad de arriba sin y con el corte, mitad de abajo, resplandor)
+typedef enum { MARK_BG, MARK_TOP, MARK_TOPB, MARK_BOT, MARK_GLOW } MarkPart;
+void draw_mark(float cx, float cy, float size, float alpha);
+void draw_mark_part(MarkPart part, float cx, float cy, float size, float alpha);
 void draw_cloud_glow(float cx, float cy, float r, float alpha);  // resplandor con la forma del logo
 void draw_halo(float cx, float cy, float radius, float alpha);   // halo radial suave
 void draw_halo_col(float cx, float cy, float radius, u32 col); // halo del color col
