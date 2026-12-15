@@ -19,7 +19,7 @@ GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 ROMFS		:=	romfs
 
-APP_TITLE	:=	Cloud3DS
+APP_TITLE	:=	i3DS
 APP_DESCRIPTION	:=	Tu nube local
 APP_AUTHOR	:=	VENOMSHiNE
 ICON		:=	cia/icon.png

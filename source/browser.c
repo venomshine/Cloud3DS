@@ -46,8 +46,8 @@
 #define SC_TEXT   0.46f
 /* cómo se presenta: en Móvil, como el navegador de la 3DS (las webs dan su versión sencilla); en PC,
  * como uno de escritorio */
-#define UA_MOB "Mozilla/5.0 (Nintendo 3DS; U; ; es) Version/1.7630.EU Cloud3DS"
-#define UA_PC  "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0 Cloud3DS"
+#define UA_MOB "Mozilla/5.0 (Nintendo 3DS; U; ; es) Version/1.7630.EU i3DS"
+#define UA_PC  "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0 i3DS"
 /* Google solo busca con navegadores que conoce: al de la 3DS le dice que se actualice */
 #define UA_GOOGLE_MOB "Mozilla/5.0 (Android 14; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
 #define VW_PC     1024.0f  /* ancho de la página: siempre de PC (muchas webs pasan a escritorio en 1012-1024) */
@@ -6321,9 +6321,9 @@ static void oom_top(void)
 	if (need <= have)
 		need = have + 1;
 	if (is_new3ds())
-		snprintf(msg, sizeof msg, "Necesitaba unos %u MB y Cloud3DS dispone de unos %u MB en esta New 3DS.", need, have);
+		snprintf(msg, sizeof msg, "Necesitaba unos %u MB y i3DS dispone de unos %u MB en esta New 3DS.", need, have);
 	else
-		snprintf(msg, sizeof msg, "Necesitaba unos %u MB y Cloud3DS dispone de unos %u MB en esta consola (en una New 3DS, unos 88 MB).", need, have);
+		snprintf(msg, sizeof msg, "Necesitaba unos %u MB y i3DS dispone de unos %u MB en esta consola (en una New 3DS, unos 88 MB).", need, have);
 	n = text_wrap_lines(msg, LW, 0.40f, 4, LX, y, T.text2, true);
 	y += n * text_lineh(0.40f) + 8;
 	text_wrap_lines("Se paró antes de que la consola se quedara sin memoria: la app sigue funcionando.", LW, 0.38f, 3, LX, y, T.text3, true);

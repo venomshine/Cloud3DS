@@ -1,4 +1,6 @@
-# Cloud3DS
+# i3DS
+
+*Antes Cloud3DS · formerly Cloud3DS*
 
 **Tu nube local para Nintendo 3DS.** Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y listo. Sin apps, sin cables y sin configurar nada. Solo Plug-and-Play.
 
@@ -19,7 +21,7 @@
 **Instalar sin cables con FBI (recomendado)**
 1. En la 3DS abre **FBI** → *Remote Install* → *Scan QR Code*.
 2. Escanea el código QR de la derecha. Descarga siempre la última versión del `.cia`.
-3. Cloud3DS aparece en el menú HOME.
+3. i3DS aparece en el menú HOME.
 
 **Instalar a mano**
 - **`.cia`**: descarga `Cloud3DS.cia` de la [última versión](https://github.com/venomshine/Cloud3DS/releases/latest), cópialo a la SD e instálalo con FBI.
@@ -29,12 +31,12 @@ Necesitas una consola con homebrew (por ejemplo, con [3ds.hacks.guide](https://3
 
 ## Cómo se usa
 
-1. Conecta la consola a tu Wi-Fi (o al punto de acceso de tu móvil si no tienes router) y abre **Cloud3DS**.
+1. Conecta la consola a tu Wi-Fi (o al punto de acceso de tu móvil si no tienes router) y abre **i3DS**.
 2. **Desde el móvil:** abre **Conectar** y escanea el QR de la pantalla de arriba con la cámara. Se abre tu SD en el navegador, sin escribir nada.
 3. **Desde el PC:** escribe en el navegador la dirección que aparece (por ejemplo `192.168.1.34`) y el **PIN** de 4 cifras.
 4. Listo: navega, sube, descarga y organiza. Cada dispositivo queda recordado; la próxima vez entra solo.
 
-**Actualizaciones:** Cloud3DS busca versiones nuevas al abrirse. Cuando haya una, ve a **Ajustes → Actualizaciones** y pulsa **Actualizar**: la descarga, comprueba que es el archivo original y la instala, sin FBI ni cables.
+**Actualizaciones:** i3DS busca versiones nuevas al abrirse. Cuando haya una, ve a **Ajustes → Actualizaciones** y pulsa **Actualizar**: la descarga, comprueba que es el archivo original y la instala, sin FBI ni cables.
 
 El móvil o el PC tienen que estar en **la misma red** que la consola. En algunas Wi-Fi públicas los dispositivos no se pueden ver entre sí; ahí no funcionará. Tus archivos no salen de tu red: la web de la consola solo se ve en tu Wi-Fi y nada de ella pasa por Internet. La app solo sale a Internet para lo que tú usas: buscar actualizaciones en GitHub (se puede desactivar en Ajustes), escuchar SoundCloud en Música, la Nube (OneDrive) y las Descargas.
 
@@ -59,7 +61,7 @@ El móvil o el PC tienen que estar en **la misma red** que la consola. En alguna
   - **Nube:** OneDrive en la consola, como Archivos y al día solo (lo que cambies desde el móvil o el PC aparece en unos segundos). Abre sin guardar en la SD: la música suena al momento, los PDF y mangas van al Lector y las fotos al visor. También abre textos (y guarda los cambios en la nube), páginas, ZIP y CIA; copia, corta, cambia el nombre, elimina, crea carpetas y selecciona varios. Comparte el portapapeles con Archivos: lo copiado en la SD se sube con X y lo copiado en la nube se descarga en cualquier carpeta de la SD. Las capturas nuevas se suben solas.
   - **Música:** **SoundCloud** en streaming, sin cuenta: busca canciones, artistas y playlists (también solo de artistas verificados), con una sección Descubrir, géneros y búsquedas recientes. Biblioteca en la consola: «Me gusta», listas propias y artistas que sigues, con aviso (también en las notificaciones del sistema) cuando suben algo nuevo. Perfil de cada artista con su cabecera, biografía, populares, canciones, álbumes y listas. Mientras suena: la carátula de fondo, la onda real de la canción, sus reproducciones, los comentarios en el segundo en que se escribieron, radio de canciones parecidas al acabar la lista, ecualizador (con presets o a mano) y moverse por la canción con el Circle Pad. Se descargan las que el autor permite. Las canciones protegidas con DRM (muchas de discográficas) se ven con un candado: SoundCloud solo las deja escuchar en su app. **En la consola**, la música de la SD por canciones, artistas y álbumes, con sus carátulas (las de las etiquetas o el `cover.jpg` de la carpeta). Sigue sonando con la tapa cerrada, por los auriculares o por los altavoces, y se controla con L y R.
   - **Lector:** PDF, manga y cómics (CBZ), EPUB, DOCX y TXT con su biblioteca de portadas (recientes y todos, con la página por la que vas). Se lee con la consola de lado, como un libro, con zoom y manga de derecha a izquierda. Usa [MuPDF](https://mupdf.com).
-  - **Compartir:** pasa apps homebrew instaladas a otra consola en la misma Wi-Fi, como Zapya. Se vinculan una vez comprobando un código, cada una ve las apps instaladas de la otra y las pide; quien da acepta cada pedido (o marca a la otra como «de confianza») y Cloud3DS arma su instalador (CIA) a partir de lo instalado, lo envía y la otra lo instala. Solo homebrew: nunca juegos de cartucho, de la eShop ni del sistema. Todavía en pruebas: ver «Próximas mejoras».
+  - **Compartir:** pasa apps homebrew instaladas a otra consola en la misma Wi-Fi, como Zapya. Se vinculan una vez comprobando un código, cada una ve las apps instaladas de la otra y las pide; quien da acepta cada pedido (o marca a la otra como «de confianza») y i3DS arma su instalador (CIA) a partir de lo instalado, lo envía y la otra lo instala. Solo homebrew: nunca juegos de cartucho, de la eShop ni del sistema. Todavía en pruebas: ver «Próximas mejoras».
   - **Ajustes**; en «Acerca de», los QR de GitHub, Discord y Ko-fi. El **Navegador** llegará en una próxima actualización.
 - **Operaciones delicadas protegidas:** al instalar, desinstalar o borrar datos aparece una pantalla de espera que bloquea los botones y HOME hasta que termina, para que no se corte a mitad. Una descarga que se está instalando se puede cancelar sin riesgo.
 - El servidor se puede apagar en Ajustes → Conexión (la nube y las descargas siguen funcionando).
@@ -163,11 +165,11 @@ Para añadir o corregir traducciones, edita `tools/i18n_tr.py` y ejecuta `python
 
 **Install:** open **FBI** → *Remote Install* → *Scan QR Code* and scan the QR above, or download `Cloud3DS.cia` / `Cloud3DS.3dsx` from the [latest release](https://github.com/venomshine/Cloud3DS/releases/latest).
 
-**Use:** open Cloud3DS with the console on Wi-Fi. Scan the QR code with your phone's camera, or type the address and PIN shown on the console in your PC's browser (same network). Browse, upload (drag and drop files or whole folders), download, copy and move, view photos and videos, rename and delete. If something already exists, choose to replace (or merge folders), rename, keep both, skip or cancel all. Highlight folders with a color, and system folders are shown in their own group. Devices show their real name when the network provides it, can be renamed and unpaired from the console. On the console, every feature is an app on the home menu: Files, Titles (installed games and apps, their size, updates, DLC, extra data, save backups and uninstalling), Connect (QR, address, PIN, activity and devices), Downloads (from a link or a QR code; CIA files install while they download), Cloud (OneDrive, managed like Files and kept up to date live; music, PDFs, manga and photos open straight from the cloud without saving to the SD card), Music (SoundCloud streaming with likes, your own playlists, followed artists with new-upload alerts, artist profiles, Discover, real waveforms, timed comments, radio, an equalizer and Circle Pad seeking, plus the SD card's music with album art), Reader (PDF, CBZ, EPUB, DOCX and TXT with covers and progress), Share (homebrew apps between consoles) and Settings. SELECT always returns to the home menu. Installing, uninstalling and deleting data show a waiting screen that blocks the buttons and HOME until they finish. The server can be turned off in Settings → Connection. The PIN stays the same until you change it (pick your own in Settings). Read-only mode and system-folder protection are on hand, and uploads and copies never leave half-written files behind.
+**Use:** open i3DS with the console on Wi-Fi. Scan the QR code with your phone's camera, or type the address and PIN shown on the console in your PC's browser (same network). Browse, upload (drag and drop files or whole folders), download, copy and move, view photos and videos, rename and delete. If something already exists, choose to replace (or merge folders), rename, keep both, skip or cancel all. Highlight folders with a color, and system folders are shown in their own group. Devices show their real name when the network provides it, can be renamed and unpaired from the console. On the console, every feature is an app on the home menu: Files, Titles (installed games and apps, their size, updates, DLC, extra data, save backups and uninstalling), Connect (QR, address, PIN, activity and devices), Downloads (from a link or a QR code; CIA files install while they download), Cloud (OneDrive, managed like Files and kept up to date live; music, PDFs, manga and photos open straight from the cloud without saving to the SD card), Music (SoundCloud streaming with likes, your own playlists, followed artists with new-upload alerts, artist profiles, Discover, real waveforms, timed comments, radio, an equalizer and Circle Pad seeking, plus the SD card's music with album art), Reader (PDF, CBZ, EPUB, DOCX and TXT with covers and progress), Share (homebrew apps between consoles) and Settings. SELECT always returns to the home menu. Installing, uninstalling and deleting data show a waiting screen that blocks the buttons and HOME until they finish. The server can be turned off in Settings → Connection. The PIN stays the same until you change it (pick your own in Settings). Read-only mode and system-folder protection are on hand, and uploads and copies never leave half-written files behind.
 
 **Coming next:** a fully working Browser; Share building CIA files correctly (it doesn't yet) and sending other kinds of files between consoles; building a CIA of an installed homebrew app for yourself, without sharing it; and rearranging the home menu icons and grouping them into folders.
 
-**Updates:** Cloud3DS checks GitHub for new versions when it opens. Go to **Settings → Updates** to download, verify (SHA-256) and install the new one without FBI.
+**Updates:** i3DS checks GitHub for new versions when it opens. Go to **Settings → Updates** to download, verify (SHA-256) and install the new one without FBI.
 
 **Build:** devkitPro with `3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd` (zstd is optional: without it .zcia files are recognised but not installed), then `make` (or `make cia` with bannertool and makerom, which also creates `Cloud3DS.sha256` for the release).
 
@@ -177,11 +179,11 @@ Bugs and ideas: [issues](https://github.com/venomshine/Cloud3DS/issues) or [Disc
 
 Hecho por **VENOMSHiNE** · [GitHub](https://github.com/venomshine) · [Discord](https://discord.com/invite/yVKp8JwV4e) · [Ko-fi](https://ko-fi.com/venomshine)
 
-Cloud3DS es un proyecto no oficial y no está afiliado a Nintendo. *Cloud3DS is an unofficial project, not affiliated with Nintendo.*
+i3DS es un proyecto no oficial y no está afiliado a Nintendo. *i3DS is an unofficial project, not affiliated with Nintendo.*
 
 ## Licencia
 
-Cloud3DS es software libre bajo la **[GNU GPL v3](LICENSE)** con términos adicionales de atribución ([NOTICE.md](NOTICE.md)):
+i3DS es software libre bajo la **[GNU GPL v3](LICENSE)** con términos adicionales de atribución ([NOTICE.md](NOTICE.md)):
 
 - Puedes usar, estudiar y modificar el código, pero lo que hagas con él también debe ser de código abierto bajo la GPL-3.0.
 - **Debes dar crédito visible** en tu README y en la pantalla de créditos o «Acerca de» de tu app:

@@ -556,7 +556,7 @@ static int scan_dir(const char *dir, UpdLocal *out, int n, int max, bool cia)
 			}
 			if (!ok)
 				continue;
-		} else if (strncasecmp(de->d_name, "Cloud3DS", 8)) // un .3dsx: por el nombre
+		} else if (strncasecmp(de->d_name, "Cloud3DS", 8) && strncasecmp(de->d_name, "i3DS", 4)) // un .3dsx: por el nombre (el de antes o el nuevo)
 			continue;
 		n++;
 	}

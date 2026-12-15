@@ -541,7 +541,7 @@ static const char *upd_err_text(const char *e)
 	if (!strcmp(e, "io"))
 		return _("No se pudo escribir en la tarjeta SD.");
 	if (!strcmp(e, "not_self"))
-		return _("Este archivo CIA no corresponde a Cloud3DS.");
+		return _("Este archivo CIA no corresponde a i3DS.");
 	if (!strcmp(e, "space"))
 		return _("No hay espacio suficiente en la tarjeta SD para la actualización. Libera espacio e inténtalo de nuevo.");
 	if (!strcmp(e, "older"))
@@ -557,7 +557,7 @@ static const char *upd_title(void)
 {
 	switch (U.upd.st) {
 	case UPD_CHECKING: return _("Buscando actualizaciones…");
-	case UPD_LATEST: return _("Cloud3DS está al día");
+	case UPD_LATEST: return _("i3DS está al día");
 	case UPD_AVAILABLE: return _("Hay una versión nueva");
 	case UPD_DOWNLOADING: return _("Descargando la actualización");
 	case UPD_INSTALLING: return _("Instalando la actualización");
@@ -598,7 +598,7 @@ static void update_top(void)
 		util_fmt_size(b, sizeof b, U.upd.total);
 		snprintf(line, sizeof line, _("%s de %s"), a, b);
 		text_draw_clip(line, X, y + 18, W, TS_SUB, T.text2);
-		text_wrap_lines(_("No apagues la consola ni cierres Cloud3DS hasta que termine."), W, TS_SUB, 2, X, y + 40, T.text3, true);
+		text_wrap_lines(_("No apagues la consola ni cierres i3DS hasta que termine."), W, TS_SUB, 2, X, y + 40, T.text3, true);
 		return;
 	}
 	if (U.upd.st == UPD_ERROR) {
@@ -606,8 +606,8 @@ static void update_top(void)
 		return;
 	}
 	if (U.upd.st == UPD_DONE) {
-		text_wrap_lines(envIsHomebrew() ? _("Cierra Cloud3DS y vuelve a abrirlo para usar la nueva versión.")
-		                                : _("Reinicia Cloud3DS para usar la nueva versión."),
+		text_wrap_lines(envIsHomebrew() ? _("Cierra i3DS y vuelve a abrirlo para usar la nueva versión.")
+		                                : _("Reinicia i3DS para usar la nueva versión."),
 		                W, TS_BODY, 3, X, y, T.text2, true);
 		return;
 	}
@@ -630,7 +630,7 @@ static void update_top(void)
 		text_wrap_lines(notes, W, 0.42f, 8, X, y + 16, T.text2, true);
 		return;
 	}
-	text_wrap_lines(_("Cloud3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256)."),
+	text_wrap_lines(_("i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256)."),
 	                W, TS_BODY, 4, X, y, T.text3, true);
 }
 
@@ -662,7 +662,7 @@ static void ins_version_line(const InsReq *r, char *out, size_t n, u32 *col)
 	ins_ver_text(r->ver, a, sizeof a);
 	*col = T.text3;
 	if (r->self) {
-		snprintf(out, n, _("Es Cloud3DS %s. Se instalará como actualización y la aplicación se reiniciará."), a);
+		snprintf(out, n, _("Es i3DS %s. Se instalará como actualización y la aplicación se reiniciará."), a);
 		*col = T.ok;
 	} else if (r->inst_ver < 0) {
 		snprintf(out, n, _("Versión %s · No instalado"), a);
@@ -778,7 +778,7 @@ static int ins_buttons(InsBtn *b)
 		}
 	int n = 0;
 	const InsReq *f = ins_first_pending();
-	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar Cloud3DS") : _("Instalar"), 0xFFFFFFFF, T.fill, can, INS_ACCEPT, KEY_A};
+	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar i3DS") : _("Instalar"), 0xFFFFFFFF, T.fill, can, INS_ACCEPT, KEY_A};
 	if (up) {
 		b[n++] = (InsBtn){GLYPH_X, _("Solo guardar en la SD"), T.text, T.surface2, true, INS_KEEP, KEY_X};
 		b[n++] = (InsBtn){GLYPH_B, _("Cancelar la copia"), T.danger, T.surface2, true, INS_REJECT, KEY_B};
@@ -900,7 +900,7 @@ static bool install_input(void)
 	g_kdown &= ~(KEY_A | KEY_B | KEY_X);
 	g_touch.up = false;
 	if (self_upd)
-		toast_icon(_("Actualizando Cloud3DS…"), IC_DOWNLOAD, T.ok);
+		toast_icon(_("Actualizando i3DS…"), IC_DOWNLOAD, T.ok);
 	else if (what == INS_ACCEPT)
 		toast_icon(del ? _("Instalando. El archivo .cia se eliminará al terminar.") : _("Instalando…"), IC_DOWNLOAD, T.ok);
 	else if (what == INS_KEEP)
@@ -1480,7 +1480,7 @@ static const char *rp_url(void)
 	util_strlcpy(RP.kind, envIsHomebrew() ? "3DSX" : "CIA", sizeof RP.kind);
 	char title[48], body[200];
 	snprintf(title, sizeof title, "[%s] ", APP_VERSION);
-	snprintf(body, sizeof body, "Cloud3DS %s (%s)\n%s · %s\n\n", APP_VERSION, RP.kind, RP.model, RP.sys);
+	snprintf(body, sizeof body, "i3DS %s (%s)\n%s · %s\n\n", APP_VERSION, RP.kind, RP.model, RP.sys);
 	char *o = RP.url, *end = RP.url + sizeof RP.url;
 	o += snprintf(o, end - o, "%s?title=", LINK_ISSUES);
 	rp_enc(&o, end, title);
@@ -1521,7 +1521,7 @@ static void about_top(void)
 		static const char *const NAMES[3] = {"GitHub", "Discord", "Ko-fi"};
 		const char *desc[3] = {_("Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue)."),
 		                       _("Únete a la comunidad: soporte, ideas y novedades de cada versión."),
-		                       _("Si Cloud3DS te resulta útil, puedes apoyar su desarrollo con una donación.")};
+		                       _("Si i3DS te resulta útil, puedes apoyar su desarrollo con una donación.")};
 		int k = sel - AB_GITHUB;
 		/* el QR con su marco blanco termina en x≈212: el texto empieza 24 px después */
 		const float QX = 236, QW = TOP_W - QX - 14;
@@ -1548,7 +1548,7 @@ static void about_top(void)
 		char vb[80];
 		snprintf(vb, sizeof vb, _("v%s · desarrollado por %s"), APP_VERSION, "VENOMSHiNE");
 		text_draw_center(vb, LX, 178, TS_SUB, T.text2);
-		text_draw(_("Gracias por usar Cloud3DS"), X, 18, TS_TITLE, T.text);
+		text_draw(_("Gracias por usar i3DS"), X, 18, TS_TITLE, T.text);
 		// los dos textos tienen que caber antes de la licencia: si no (japonés), se reduce un poco la letra
 		const char *t1 = _(ABOUT_TEXT), *t2 = _("Para obtener ayuda, contacta por GitHub o Discord.");
 		float sc = 0.42f;
@@ -1853,10 +1853,10 @@ static void un_top(void)
 			UpdInfo ui;
 			upd_get(&ui);
 			done = ui.done, tot = ui.total;
-			snprintf(t, sizeof t, "%s", "Cloud3DS");
+			snprintf(t, sizeof t, "%s", "i3DS");
 			steps[0] = _("Descargar"), steps[1] = _("Instalar"), steps[2] = _("Listo"), ns = 3;
 			cur = ui.st == UPD_DOWNLOADING ? 0 : 1;
-			label = _("Actualizando Cloud3DS");
+			label = _("Actualizando i3DS");
 		} else if (xs || ins_streaming()) { // se instala según llega
 			steps[0] = _("Descargar e instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
 			label = _("Descargando e instalando");
@@ -2007,10 +2007,10 @@ static void un_card(void)
 		draw_circle(cx, 72, 30 * k, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
 		draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, cx, 72, 30 * k, col_alpha(0xFFFFFFFF, a));
 		if (UR.self) { // Cloud3DS se reinicia sola con la versión nueva (o se cierra, abierta como .3dsx)
-			text_draw_center(_("Cloud3DS actualizada"), cx, 114, TS_TITLE, col_alpha(T.text, a));
+			text_draw_center(_("i3DS actualizada"), cx, 114, TS_TITLE, col_alpha(T.text, a));
 			char m[160];
 			if (UR.hold)
-				util_strlcpy(m, envIsHomebrew() ? _("Hay transferencias en curso. Cierra Cloud3DS cuando terminen para usar la nueva versión.")
+				util_strlcpy(m, envIsHomebrew() ? _("Hay transferencias en curso. Cierra i3DS cuando terminen para usar la nueva versión.")
 				                                : _("Hay transferencias en curso. Reinicia cuando terminen para usar la nueva versión."), sizeof m);
 			else
 				snprintf(m, sizeof m, envIsHomebrew() ? _("Se cerrará en %d s; ábrela de nuevo desde el Homebrew Launcher.") : _("Se reiniciará en %d s con la nueva versión."),
@@ -2036,8 +2036,8 @@ static void un_card(void)
 	draw_circle(cx, 58, 26, col_alpha(T.warn, 0.18f * a));
 	draw_icon(IC_POWER, cx, 58, 26, col_alpha(T.warn, a));
 	text_draw_center(_("No apagues la consola"), cx, 94, TS_TITLE, col_alpha(T.text, a));
-	wrap_center(UN.ins_mode ? _("Tampoco quites la tarjeta SD ni pulses HOME. Cloud3DS seguirá solo al terminar.")
-	                        : _("Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. Cloud3DS seguirá solo al terminar."),
+	wrap_center(UN.ins_mode ? _("Tampoco quites la tarjeta SD ni pulses HOME. i3DS seguirá solo al terminar.")
+	                        : _("Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. i3DS seguirá solo al terminar."),
 	            cx, 98 + text_lineh(TS_TITLE), BOT_W - 40, TS_BODY, 4, col_alpha(T.text2, a));
 	if (UN.ins_mode && ins_streaming()) // descargando e instalando a la vez: se puede cancelar sin riesgo
 		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.16f), false, a);
@@ -2047,7 +2047,7 @@ static void un_card(void)
 static const char *ins_fail_text(const char *e)
 {
 	static const struct { const char *k, *v; } E[] = {
-		{"no_zstd", N_("Esta versión de Cloud3DS no puede descomprimir archivos .zcia.")},
+		{"no_zstd", N_("Esta versión de i3DS no puede descomprimir archivos .zcia.")},
 		{"bad_zcia", N_("El archivo .zcia está dañado o incompleto.")},
 		{"memory", N_("No hay memoria suficiente para descomprimir este archivo.")},
 		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Títulos si quieres volver a esta.")},
@@ -2110,7 +2110,7 @@ static void un_result_self(void)
 {
 	memset(&UR, 0, sizeof UR);
 	UR.on = UR.ok = UR.ins = UR.self = true;
-	util_strlcpy(UR.title, "Cloud3DS", sizeof UR.title);
+	util_strlcpy(UR.title, "i3DS", sizeof UR.title);
 	if (U.upd.latest[0])
 		snprintf(UR.line, sizeof UR.line, _("Actualizada · versión %s"), U.upd.latest);
 	else
@@ -2227,7 +2227,7 @@ static void conn_top(void)
 		card_message(IC_WIFI_OFF, T.text3, _("Sin conexión Wi-Fi"),
 		             _("Conecta la consola a una red Wi-Fi. Si no tienes router, puedes usar el punto de acceso de tu móvil."));
 	else if (V.srv_error[0])
-		card_message(IC_INFO, T.warn, _("No se pudo iniciar el servidor"), _("Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir Cloud3DS."));
+		card_message(IC_INFO, T.warn, _("No se pudo iniciar el servidor"), _("Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir i3DS."));
 	else if (V.srv_off)
 		card_message(IC_POWER, T.text3, _("Servidor apagado"), _("Actívalo en Ajustes > Conexión para conectar otros dispositivos."));
 	else if (!V.running) {
@@ -2816,7 +2816,7 @@ static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
 	const char *ext = dot ? dot + 1 : "";
 	if (c->dir) {
 		const char *aid = cloud_app_folder_id(); // (la de la app, por su id: aunque se le cambie el nombre)
-		bool app = aid[0] ? !strcmp(c->id, aid) : !strcmp(c->name, "Cloud3DS");
+		bool app = aid[0] ? !strcmp(c->id, aid) : !strcmp(c->name, "Cloud3DS"); // (la carpeta de OneDrive sigue llamándose así: los datos no cambian de sitio)
 		*ic = app ? IC_CLOUD : IC_FOLDER, *col = app ? T.accent : T.warn;
 	} else if (is_cia_ext(ext) || !strcasecmp(ext, "3dsx"))
 		*ic = IC_GEM, *col = T.ok;
@@ -3092,7 +3092,7 @@ static void cl_options(void)
 	else if (hr == 1)
 		cloud_list(cloud_folder_id(), cloud_folder_name());
 	else if (hr == 2)
-		dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("Cloud3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"), true);
+		dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"), true);
 }
 
 // abajo: las capturas en la nube (subir solas, subir ahora) y desconectar
@@ -3144,7 +3144,7 @@ static bool cl_backups_bottom(void)
 			cloud_backup_now();
 			toast_icon(_("Subiendo las capturas pendientes a OneDrive"), IC_UPLOAD, T.ok);
 		} else
-			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("Cloud3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
+			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
 			            true);
 	}
 	if (back)
@@ -7921,9 +7921,9 @@ static void sc_news_notify(int n, const ScTrack *first)
 	char title[64], msg[300];
 	snprintf(title, sizeof title, "%s", _("Novedades en SoundCloud"));
 	if (n == 1)
-		snprintf(msg, sizeof msg, _("%s ha subido «%s». Ábrelo en Cloud3DS > Música."), first->artist, first->title);
+		snprintf(msg, sizeof msg, _("%s ha subido «%s». Ábrelo en i3DS > Música."), first->artist, first->title);
 	else
-		snprintf(msg, sizeof msg, _("%s ha subido «%s» y hay %d canciones nuevas más. Ábrelas en Cloud3DS > Música."), first->artist, first->title, n - 1);
+		snprintf(msg, sizeof msg, _("%s ha subido «%s» y hay %d canciones nuevas más. Ábrelas en i3DS > Música."), first->artist, first->title, n - 1);
 	toast_icon(msg, IC_SPARK, 0xFF0055FF);
 	if (R_FAILED(newsInit())) // (y en las notificaciones del sistema)
 		return;
@@ -9153,7 +9153,7 @@ static void sc_bottom(void)
 		else if (SCV.st == SCQ_ERR && !mine && SCV.lk != LK_NEW)
 			empty_state(IC_CLOSE, res ? _("No se pudo buscar") : _("No se pudo cargar"), sc_err_text(SCV.err));
 		else if (fol)
-			empty_state(IC_USER, _("No sigues a ningún artista"), _("En la página de un artista, ⋮ > Seguir. Cuando suba algo nuevo, Cloud3DS te avisará."));
+			empty_state(IC_USER, _("No sigues a ningún artista"), _("En la página de un artista, ⋮ > Seguir. Cuando suba algo nuevo, i3DS te avisará."));
 		else if (!res && SCV.lk == LK_NEW)
 			empty_state(IC_SPARK, _("Estás al día"), _("Cuando un artista que sigues suba algo nuevo, aparecerá aquí."));
 		else if (mine)
@@ -10882,7 +10882,7 @@ static void fa_run(int a)
 			util_strlcpy(UL.f[0].path, full, sizeof UL.f[0].path);
 			ins_ver_text(r.ver, UL.f[0].ver, sizeof UL.f[0].ver);
 			char msg[400];
-			snprintf(msg, sizeof msg, _("Se instalará Cloud3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[0].ver, full);
+			snprintf(msg, sizeof msg, _("Se instalará i3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[0].ver, full);
 			U.dlg_arg = 0;
 			dialog_open(DLG_UPDFILE, _("¿Actualizar desde la SD?"), msg, _("Actualizar"), false);
 			return;
@@ -11958,7 +11958,7 @@ static void settings_top(float a)
 	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_TEXTSIZE, IC_REFRESH, IC_INFO, IC_POWER};
 	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.accent, T.ok, T.text3, T.danger};
 	const char *TT_[SET_COUNT] = {_("Solo lectura"), _("Proteger carpetas del sistema"), _("PIN"), _("Conexión"), _("Capturas al instante"),
-	                              _("Idioma"), _("Tema"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de Cloud3DS"), _("Salir")};
+	                              _("Idioma"), _("Tema"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de i3DS"), _("Salir")};
 	const char *D[SET_COUNT] = {
 	    _("Con «Solo lectura», los dispositivos pueden ver y descargar archivos, pero no subir, renombrar ni eliminar."),
 	    _("Las carpetas del sistema (Nintendo 3DS, 3ds, luma, boot.firm…) no se pueden renombrar, mover ni borrar, ni desde la consola ni desde la web."),
@@ -11968,9 +11968,9 @@ static void settings_top(float a)
 	    _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC."),
 	    _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC."),
 	    _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS."),
-	    _("Busca versiones nuevas de Cloud3DS y las instala sin salir de la app."),
+	    _("Busca versiones nuevas de i3DS y las instala sin salir de la app."),
 	    _("Versión, créditos y enlaces a la comunidad."),
-	    _("Cierra Cloud3DS. Se detendrán las copias e instalaciones en curso."),
+	    _("Cierra i3DS. Se detendrán las copias e instalaciones en curso."),
 	};
 	const float X = CARD_X + 16, W = CARD_W - 32;
 	float cx = X + 26, cy = y0 + 16 + 26;
@@ -12050,7 +12050,7 @@ static void settings_main(void)
 			break;
 		case SET_UPDATE:
 			title = _("Actualizaciones"); ic = IC_REFRESH; col = T.ok; chev = true;
-			sub = U.upd.st == UPD_AVAILABLE ? _("Hay una versión nueva") : U.upd.st == UPD_LATEST ? _("Cloud3DS está al día")
+			sub = U.upd.st == UPD_AVAILABLE ? _("Hay una versión nueva") : U.upd.st == UPD_LATEST ? _("i3DS está al día")
 			    : U.upd.st == UPD_CHECKING ? _("Buscando actualizaciones…") : _("Buscar versiones nuevas");
 			if (U.upd.st == UPD_AVAILABLE) {
 				snprintf(vbuf, sizeof vbuf, "v%s", U.upd.latest);
@@ -12058,7 +12058,7 @@ static void settings_main(void)
 			}
 			break;
 		case SET_ABOUT:
-			title = _("Acerca de Cloud3DS"); ic = IC_INFO; col = T.text3; chev = true;
+			title = _("Acerca de i3DS"); ic = IC_INFO; col = T.text3; chev = true;
 			snprintf(vbuf, sizeof vbuf, "v%s · %s", APP_VERSION, "VENOMSHiNE");
 			sub = vbuf;
 			break;
@@ -12262,9 +12262,9 @@ static void ul_draw(void)
 	if (r >= 0 && r < UL.n) {
 		char msg[400];
 		if (UL.f[r].ver[0])
-			snprintf(msg, sizeof msg, _("Se instalará Cloud3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[r].ver, UL.f[r].path);
+			snprintf(msg, sizeof msg, _("Se instalará i3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[r].ver, UL.f[r].path);
 		else
-			snprintf(msg, sizeof msg, _("Se instalará Cloud3DS desde %s. No apagues la consola durante el proceso."), UL.f[r].path);
+			snprintf(msg, sizeof msg, _("Se instalará i3DS desde %s. No apagues la consola durante el proceso."), UL.f[r].path);
 		U.dlg_arg = r;
 		dialog_open(DLG_UPDFILE, _("¿Actualizar desde la SD?"), msg, _("Actualizar"), false);
 	}
@@ -12293,14 +12293,14 @@ static void settings_update(void)
 			toggle(BOT_W - 52, y + RH / 2 - 10, U.t_upd);
 		} else if (i == R_FILE) {
 			title = _("Instalar desde un archivo");
-			sub = envIsHomebrew() ? _("Un archivo .3dsx de Cloud3DS copiado en la SD") : _("Un archivo CIA de Cloud3DS copiado en la SD");
+			sub = envIsHomebrew() ? _("Un archivo .3dsx de i3DS copiado en la SD") : _("Un archivo CIA de i3DS copiado en la SD");
 			ic = IC_FOLDER, col = busy ? T.text3 : T.warn;
 		} else if (U.upd.st == UPD_AVAILABLE && U.upd.has_file) {
 			snprintf(tb, sizeof tb, _("Actualizar a la versión %s"), U.upd.latest);
 			title = tb, sub = _("Se descarga, se verifica y se instala");
 			ic = IC_DOWNLOAD, col = T.ok;
 		} else if (U.upd.st == UPD_DONE && !envIsHomebrew()) {
-			title = _("Reiniciar Cloud3DS"), sub = _("Para usar la nueva versión");
+			title = _("Reiniciar i3DS"), sub = _("Para usar la nueva versión");
 			ic = IC_REFRESH, col = T.ok;
 		} else {
 			title = _("Buscar actualizaciones");
@@ -12322,7 +12322,7 @@ static void settings_update(void)
 		} else if (i == R_FILE) {
 			UL.n = upd_find_local(UL.f, 6);
 			if (!UL.n)
-				toast_icon(envIsHomebrew() ? _("No hay ningún Cloud3DS .3dsx en la SD") : _("No se encontró ningún CIA de Cloud3DS en /cias, /Downloads ni en la raíz de la SD"),
+				toast_icon(envIsHomebrew() ? _("No hay ningún i3DS .3dsx en la SD") : _("No se encontró ningún CIA de i3DS en /cias, /Downloads ni en la raíz de la SD"),
 				           IC_INFO, T.warn);
 			else
 				UL.open = UL.just = true, UL.sel = 0;
@@ -12330,7 +12330,7 @@ static void settings_update(void)
 			char msg[200];
 			snprintf(msg, sizeof msg, _("Se descargará la versión %s desde GitHub, se verificará y se instalará. No apagues la consola durante el proceso."),
 			         U.upd.latest);
-			dialog_open(DLG_UPDATE, _("¿Actualizar Cloud3DS?"), msg, _("Actualizar"), false);
+			dialog_open(DLG_UPDATE, _("¿Actualizar i3DS?"), msg, _("Actualizar"), false);
 		} else if (U.upd.st == UPD_DONE) {
 			if (!envIsHomebrew()) {
 				aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
@@ -12345,13 +12345,13 @@ static void settings_update(void)
 static void settings_about(void)
 {
 	List *l = cur_list();
-	tab_header(_("Acerca de Cloud3DS"), true);
+	tab_header(_("Acerca de i3DS"), true);
 	const float RH = 40;
 	list_update(l, AB_COUNT, RH);
 	static const IconId IC[AB_COUNT] = {IC_CLOUD, IC_EDIT, IC_CODE, IC_CHAT, IC_HEART};
 	const u32 COL[AB_COUNT] = {T.accent, T.warn, col_hex(0x6E7681), col_hex(0x5865F2), col_hex(0xFF5E5B)};
-	const char *title[AB_COUNT] = {"Cloud3DS " APP_VERSION, _("Informar de un problema"), "GitHub", "Discord", "Ko-fi"};
-	const char *sub[AB_COUNT] = {_("Gracias por usar Cloud3DS"), _("Con tu versión y consola ya puestas"), _("Código fuente e informes de errores"), _("Comunidad y ayuda"),
+	const char *title[AB_COUNT] = {"i3DS " APP_VERSION, _("Informar de un problema"), "GitHub", "Discord", "Ko-fi"};
+	const char *sub[AB_COUNT] = {_("Gracias por usar i3DS"), _("Con tu versión y consola ya puestas"), _("Código fuente e informes de errores"), _("Comunidad y ayuda"),
 	                             _("Apoyar el desarrollo")};
 	for (int i = 0; i < AB_COUNT; i++) {
 		float y = VIEW_Y + i * RH - l->off;
@@ -12717,7 +12717,7 @@ static void sh_top(void)
 	y = fmaxf(y + text_lineh(TS_SUB), y0 + 76) + 8;
 	draw_rect(X, y, W, 1, T.divider);
 	y += 10;
-	y += text_wrap_lines(_("Ambas consolas deben estar en la misma red Wi-Fi y con Cloud3DS abierto. Selecciona la otra consola para vincularlas (solo la primera vez); después podrás ver sus apps y solicitarlas."),
+	y += text_wrap_lines(_("Ambas consolas deben estar en la misma red Wi-Fi y con i3DS abierto. Selecciona la otra consola para vincularlas (solo la primera vez); después podrás ver sus apps y solicitarlas."),
 	                     W, TS_SUB, 4, X, y, T.text2, true) *
 	         text_lineh(TS_SUB) + 6;
 	text_wrap_lines(_("Se comparten las apps homebrew instaladas: al aceptar una solicitud, se genera su instalador y se envía. No se comparten juegos de cartucho, de la eShop ni del sistema."), W, TS_SUB, 3, X, y,
@@ -12809,17 +12809,17 @@ static void sh_bottom(void)
 	if (!cnt) {
 		if (SH.level == 1)
 			empty_state(IC_SEND, SH.loading ? _("Obteniendo su lista de apps…") : SH.failed ? _("No responde") : _("Sin apps disponibles"),
-			            SH.loading ? _("Espera un momento.") : SH.failed ? _("Comprueba que la otra consola tiene Cloud3DS abierto y está en la misma Wi-Fi.") : _("No tiene apps homebrew disponibles para compartir."));
+			            SH.loading ? _("Espera un momento.") : SH.failed ? _("Comprueba que la otra consola tiene i3DS abierto y está en la misma Wi-Fi.") : _("No tiene apps homebrew disponibles para compartir."));
 		else if (SH.view == 1)
 			empty_state(IC_GEM, _("Nada que compartir"), _("Aquí aparecen las apps homebrew instaladas en esta consola."));
 		else
-			empty_state(IC_DEVICES, _("Buscando consolas…"), _("Abre Cloud3DS en la otra consola, conectada a la misma red Wi-Fi. Si no aparece, añádela por su IP con «+» (se muestra en su app Conectar)."));
+			empty_state(IC_DEVICES, _("Buscando consolas…"), _("Abre i3DS en la otra consola, conectada a la misma red Wi-Fi. Si no aparece, añádela por su IP con «+» (se muestra en su app Conectar)."));
 	}
 	else if (SH.level == 0 && SH.view == 0 && cnt <= 3) { // pocas consolas: debajo, cómo añadir otra
 		float hy = VIEW_Y + cnt * RH - l->off + 22;
 		draw_rect(40, hy, BOT_W - 80, 1, T.divider);
 		draw_icon(IC_PLUS, BOT_W / 2, hy + 22, 14, T.text3);
-		wrap_center(_("¿Falta alguna? Abre Cloud3DS en ella, en la misma Wi-Fi, o añádela por su IP con «+» (la muestra su app Conectar)."), BOT_W / 2, hy + 36, 260,
+		wrap_center(_("¿Falta alguna? Abre i3DS en ella, en la misma Wi-Fi, o añádela por su IP con «+» (la muestra su app Conectar)."), BOT_W / 2, hy + 36, 260,
 		            TS_SUB, 3, T.text3);
 	}
 	for (int i = 0; i < cnt; i++) {
@@ -13147,7 +13147,7 @@ static void soon_bottom(void)
 	draw_circle(x + 30, y + 30, 16, col_alpha(T.accent2, 0.18f));
 	draw_icon(IC_REFRESH, x + 30, y + 30, 16, T.accent2);
 	text_draw_clip(_("Te avisaremos cuando esté listo"), x + 56, y + 14, w - 68, TS_BODY, T.text);
-	text_wrap_lines(_("Cloud3DS busca versiones nuevas al abrirse. Cuando el navegador esté disponible, lo verás en Ajustes → Actualizaciones."),
+	text_wrap_lines(_("i3DS busca versiones nuevas al abrirse. Cuando el navegador esté disponible, lo verás en Ajustes → Actualizaciones."),
 	                w - 68, TS_SUB, 4, x + 56, y + 36, T.text2, true);
 	const char *bl = _("Volver al inicio");
 	char b[64];
@@ -15857,7 +15857,7 @@ static void exit_text(char *msg, size_t n, bool *danger)
 			x = &V.xfers[i];
 	*danger = cnt > 0;
 	if (!cnt) {
-		util_strlcpy(msg, _("Tu nube dejará de estar disponible en el móvil y en el PC hasta que vuelvas a abrir Cloud3DS."), n);
+		util_strlcpy(msg, _("Tu nube dejará de estar disponible en el móvil y en el PC hasta que vuelvas a abrir i3DS."), n);
 		return;
 	}
 	char name[64];
@@ -15880,7 +15880,7 @@ static void ask_exit(void)
 	char msg[300];
 	bool danger;
 	exit_text(msg, sizeof msg, &danger);
-	dialog_open(DLG_EXIT, _("¿Salir de Cloud3DS?"), msg, _("Salir"), danger);
+	dialog_open(DLG_EXIT, _("¿Salir de i3DS?"), msg, _("Salir"), danger);
 }
 
 static void exit_refresh(void)
@@ -15952,7 +15952,7 @@ static void update(void)
 				*dot = 0;
 		} else {
 			const char *b = strrchr(ZQ.base, '/');
-			util_strlcpy(def, b && b[1] ? b + 1 : "Cloud3DS", sizeof def - 4);
+			util_strlcpy(def, b && b[1] ? b + 1 : "i3DS", sizeof def - 4);
 		}
 		strcat(def, ".zip");
 		if (kb_input(_("Nombre del ZIP"), def, nm, sizeof nm - 4, false, false) && nm[0]) {
@@ -16588,7 +16588,7 @@ int main(int argc, char **argv)
 		}
 		if (U.upd.st == UPD_AVAILABLE && U.upd_seen != U.upd.rev && !(U.tab == TAB_SETTINGS && U.page == PAGE_UPDATE)) {
 			char ttl[64];
-			snprintf(ttl, sizeof ttl, _("Cloud3DS %s ya está disponible"), U.upd.latest);
+			snprintf(ttl, sizeof ttl, _("i3DS %s ya está disponible"), U.upd.latest);
 			banner_show(IC_CLOUD, T.fill, ttl, _("Instálala desde Ajustes → Actualizaciones."));
 		}
 		if (U.upd.st == UPD_AVAILABLE)

@@ -526,7 +526,7 @@ static void h_handoff_page(Conn *c)
 {
 	static const char html[] =
 	    "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">"
-	    "<title>Cloud3DS</title><body style=\"background:#0d121c\"><script>"
+	    "<title>i3DS</title><body style=\"background:#0d121c\"><script>"
 	    "var b=new URLSearchParams(location.search).get('back')||'';"
 	    "fetch('/api/handoff_mint',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
 	    "body:'back='+encodeURIComponent(b)}).then(function(r){return r.json()})"
@@ -956,7 +956,7 @@ static void h_zip(Conn *c)
 	if (nn == 1)
 		snprintf(name, sizeof name, "%s.zip", names[0]);
 	else
-		snprintf(name, sizeof name, "%s.zip", strcmp(z->base, "/") ? basename_of(z->base) : "Cloud3DS");
+		snprintf(name, sizeof name, "%s.zip", strcmp(z->base, "/") ? basename_of(z->base) : "i3DS");
 	Buf h = {0};
 	buf_puts(&h, "Content-Disposition: attachment; filename*=UTF-8''");
 	pct_encode(&h, name);
@@ -2972,7 +2972,7 @@ void server_start(void)
 		util_log("sin memoria para soc:U");
 		return;
 	}
-	util_log("Cloud3DS %s: arrancando la red", APP_VERSION);
+	util_log("i3DS %s: arrancando la red", APP_VERSION);
 	quit = false;
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);

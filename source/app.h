@@ -11,7 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define APP_NAME     "Cloud3DS"
+#define APP_NAME     "i3DS"
 #define APP_VERSION  "1.2.0"
 #define APP_DIR      "sdmc:/3ds/Cloud3DS"
 #define DL_DIR       "/Downloads" /* todo lo descargado (enlaces, QR, la nube, el navegador, FBI): la app Descargas */

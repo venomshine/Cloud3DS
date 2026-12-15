@@ -46,9 +46,9 @@ TR = {
     'Te avisaremos cuando esté listo':
         ("We'll let you know when it's ready",
          '準備ができたらお知らせします'),
-    'Cloud3DS busca versiones nuevas al abrirse. Cuando el navegador esté disponible, lo verás en Ajustes → Actualizaciones.':
-        ("Cloud3DS checks for new versions when it opens. When the browser is available, you'll see it in Settings → Updates.",
-         'Cloud3DSは起動時に新しいバージョンを確認します。ブラウザーが使えるようになったら、設定 → アップデートに表示されます。'),
+    'i3DS busca versiones nuevas al abrirse. Cuando el navegador esté disponible, lo verás en Ajustes → Actualizaciones.':
+        ("i3DS checks for new versions when it opens. When the browser is available, you'll see it in Settings → Updates.",
+         'i3DSは起動時に新しいバージョンを確認します。ブラウザーが使えるようになったら、設定 → アップデートに表示されます。'),
     'Volver al inicio':
         ('Back to Home',
          'ホームに戻る'),
@@ -82,9 +82,9 @@ TR = {
     'Protegida: solo en la app oficial de SoundCloud':
         ('Protected: only in the official SoundCloud app',
          '保護済み: SoundCloud公式アプリのみ'),
-    '¿Falta alguna? Abre Cloud3DS en ella, en la misma Wi-Fi, o añádela por su IP con «+» (la muestra su app Conectar).':
-        ('Missing one? Open Cloud3DS on it, on the same Wi-Fi, or add it by IP with «+» (shown in its Connect app).',
-         '見つからない場合は、同じWi-Fiでその本体のCloud3DSを開くか、「+」でIPから追加してください(「接続」に表示されます)。'),
+    '¿Falta alguna? Abre i3DS en ella, en la misma Wi-Fi, o añádela por su IP con «+» (la muestra su app Conectar).':
+        ('Missing one? Open i3DS on it, on the same Wi-Fi, or add it by IP with «+» (shown in its Connect app).',
+         '見つからない場合は、同じWi-Fiでその本体のi3DSを開くか、「+」でIPから追加してください(「接続」に表示されます)。'),
     'Seguir leyendo · %d %%':
         ('Continue reading · %d %%',
          '続きを読む · %d %%'),
@@ -256,12 +256,12 @@ TR = {
     'Novedades en SoundCloud':
         ('New on SoundCloud',
          'SoundCloudの新着'),
-    '%s ha subido «%s». Ábrelo en Cloud3DS > Música.':
-        ('%s uploaded “%s”. Open it in Cloud3DS > Music.',
-         '%sが「%s」をアップロードしました。Cloud3DS > 音楽で開けます。'),
-    '%s ha subido «%s» y hay %d canciones nuevas más. Ábrelas en Cloud3DS > Música.':
-        ('%s uploaded “%s”, and there are %d more new songs. Open them in Cloud3DS > Music.',
-         '%sが「%s」をアップロードしました。ほかに新曲が%d曲あります。Cloud3DS > 音楽で開けます。'),
+    '%s ha subido «%s». Ábrelo en i3DS > Música.':
+        ('%s uploaded “%s”. Open it in i3DS > Music.',
+         '%sが「%s」をアップロードしました。i3DS > 音楽で開けます。'),
+    '%s ha subido «%s» y hay %d canciones nuevas más. Ábrelas en i3DS > Música.':
+        ('%s uploaded “%s”, and there are %d more new songs. Open them in i3DS > Music.',
+         '%sが「%s」をアップロードしました。ほかに新曲が%d曲あります。i3DS > 音楽で開けます。'),
     'Ya sigues al máximo de artistas: deja de seguir a alguno primero':
         ('You already follow the maximum number of artists: unfollow one first',
          'フォローできるアーティストの上限です。先にフォローを解除してください'),
@@ -289,9 +289,9 @@ TR = {
     'No sigues a ningún artista':
         ("You don't follow any artists",
          'フォロー中のアーティストはいません'),
-    'En la página de un artista, ⋮ > Seguir. Cuando suba algo nuevo, Cloud3DS te avisará.':
-        ("On an artist's page, ⋮ > Follow. Cloud3DS will notify you of new uploads.",
-         'アーティストのページで ⋮ > フォロー。新しいアップロードがあるとCloud3DSがお知らせします。'),
+    'En la página de un artista, ⋮ > Seguir. Cuando suba algo nuevo, i3DS te avisará.':
+        ("On an artist's page, ⋮ > Follow. i3DS will notify you of new uploads.",
+         'アーティストのページで ⋮ > フォロー。新しいアップロードがあるとi3DSがお知らせします。'),
     'Artista · lo sigues':
         ('Artist · following',
          'アーティスト · フォロー中'),
@@ -817,9 +817,9 @@ TR = {
     'Actividad':
         ('Activity',
          '履歴'),
-    'Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir Cloud3DS.':
-        ('Close other network apps (such as FTPD) and reopen Cloud3DS.',
-         '他のネットワークアプリ(FTPDなど)を閉じて、Cloud3DSを開き直してください。'),
+    'Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir i3DS.':
+        ('Close other network apps (such as FTPD) and reopen i3DS.',
+         '他のネットワークアプリ(FTPDなど)を閉じて、i3DSを開き直してください。'),
     '%d conectado':
         ('%d online',
          '%d 台接続中'),
@@ -877,9 +877,9 @@ TR = {
     'Oscuro':
         ('Dark',
          'ダーク'),
-    'Acerca de Cloud3DS':
-        ('About Cloud3DS',
-         'Cloud3DSについて'),
+    'Acerca de i3DS':
+        ('About i3DS',
+         'i3DSについて'),
     'Salir':
         ('Exit',
          '終了'),
@@ -889,9 +889,9 @@ TR = {
     'Eliminado: %s':
         ('Deleted: %s',
          '削除: %s'),
-    '¿Salir de Cloud3DS?':
-        ('Exit Cloud3DS?',
-         'Cloud3DSを終了しますか?'),
+    '¿Salir de i3DS?':
+        ('Exit i3DS?',
+         'i3DSを終了しますか?'),
     'recibiendo':
         ('receiving',
          '受信中'),
@@ -1051,9 +1051,9 @@ TR = {
     'Buscando actualizaciones…':
         ('Checking for updates…',
          'アップデートを確認中…'),
-    'Cloud3DS está al día':
-        ('Cloud3DS is up to date',
-         'Cloud3DSは最新です'),
+    'i3DS está al día':
+        ('i3DS is up to date',
+         'i3DSは最新です'),
     'Hay una versión nueva':
         ('A new version is available',
          '新しいバージョンがあります'),
@@ -1078,15 +1078,15 @@ TR = {
     'Instalada: v%s':
         ('Installed: v%s',
          'インストール済み: v%s'),
-    'No apagues la consola ni cierres Cloud3DS hasta que termine.':
-        ("Don't turn off the console or close Cloud3DS until it finishes.",
-         '終わるまで本体の電源を切ったり、Cloud3DSを閉じたりしないでください。'),
-    'Cierra Cloud3DS y vuelve a abrirlo para usar la nueva versión.':
-        ('Close Cloud3DS and open it again to use the new version.',
-         '新しいバージョンを使うには、Cloud3DSを閉じてもう一度開いてください。'),
-    'Reinicia Cloud3DS para usar la nueva versión.':
-        ('Restart Cloud3DS to use the new version.',
-         '新しいバージョンを使うには、Cloud3DSを再起動してください。'),
+    'No apagues la consola ni cierres i3DS hasta que termine.':
+        ("Don't turn off the console or close i3DS until it finishes.",
+         '終わるまで本体の電源を切ったり、i3DSを閉じたりしないでください。'),
+    'Cierra i3DS y vuelve a abrirlo para usar la nueva versión.':
+        ('Close i3DS and open it again to use the new version.',
+         '新しいバージョンを使うには、i3DSを閉じてもう一度開いてください。'),
+    'Reinicia i3DS para usar la nueva versión.':
+        ('Restart i3DS to use the new version.',
+         '新しいバージョンを使うには、i3DSを再起動してください。'),
     'Novedades':
         ("What's new",
          '新機能'),
@@ -1102,9 +1102,9 @@ TR = {
     'Actualizar a la versión %s':
         ('Update to version %s',
          'バージョン%sにアップデート'),
-    'Reiniciar Cloud3DS':
-        ('Restart Cloud3DS',
-         'Cloud3DSを再起動'),
+    'Reiniciar i3DS':
+        ('Restart i3DS',
+         'i3DSを再起動'),
     'Para usar la nueva versión':
         ('To use the new version',
          '新しいバージョンを使うために'),
@@ -1114,9 +1114,9 @@ TR = {
     'Versión instalada: v%s':
         ('Installed version: v%s',
          'インストール済み: v%s'),
-    '¿Actualizar Cloud3DS?':
-        ('Update Cloud3DS?',
-         'Cloud3DSをアップデートしますか?'),
+    '¿Actualizar i3DS?':
+        ('Update i3DS?',
+         'i3DSをアップデートしますか?'),
     'Actualizar':
         ('Update',
          'アップデート'),
@@ -2098,9 +2098,9 @@ TR = {
     'El PIN sirve para vincular un dispositivo sin escanear el QR. Se mantiene hasta que lo cambies; los ya vinculados siguen conectados.':
         ('The PIN lets you link a device without scanning the QR code. It stays the same until you change it; linked devices stay connected.',
          'PINを使うと、QRコードを読み取らずに端末を連携できます。変更するまで同じPINのままで、連携済みの端末は接続されたままです。'),
-    'Busca versiones nuevas de Cloud3DS y las instala sin salir de la app.':
-        ('Checks for new versions of Cloud3DS and installs them without leaving the app.',
-         'Cloud3DSの新しいバージョンを確認し、アプリを閉じずにインストールします。'),
+    'Busca versiones nuevas de i3DS y las instala sin salir de la app.':
+        ('Checks for new versions of i3DS and installs them without leaving the app.',
+         'i3DSの新しいバージョンを確認し、アプリを閉じずにインストールします。'),
     'Activado':
         ('On',
          'オン'),
@@ -2134,24 +2134,24 @@ TR = {
     'Instalar desde un archivo':
         ('Install from a file',
          'ファイルからインストール'),
-    'No hay ningún Cloud3DS .3dsx en la SD':
-        ("There's no Cloud3DS .3dsx on the SD card",
-         'SDカードにCloud3DSの.3dsxがありません'),
-    'Actualizar Cloud3DS':
-        ('Update Cloud3DS',
-         'Cloud3DSを更新'),
-    'Actualizando Cloud3DS…':
-        ('Updating Cloud3DS…',
-         'Cloud3DSを更新中…'),
+    'No hay ningún i3DS .3dsx en la SD':
+        ("There's no i3DS .3dsx on the SD card",
+         'SDカードにi3DSの.3dsxがありません'),
+    'Actualizar i3DS':
+        ('Update i3DS',
+         'i3DSを更新'),
+    'Actualizando i3DS…':
+        ('Updating i3DS…',
+         'i3DSを更新中…'),
     '¿Actualizar desde la SD?':
         ('Update from the SD card?',
          'SDカードから更新しますか？'),
     'El enlace no es válido':
         ("That link isn't valid",
          'リンクが無効です'),
-    'Gracias por usar Cloud3DS':
-        ('Thank you for using Cloud3DS',
-         'Cloud3DSをご利用いただきありがとうございます'),
+    'Gracias por usar i3DS':
+        ('Thank you for using i3DS',
+         'i3DSをご利用いただきありがとうございます'),
     'No es un MD5 (32 caracteres) ni un SHA-256 (64 caracteres)':
         ('Not an MD5 (32 characters) or SHA-256 (64 characters)',
          'MD5（32文字）でもSHA-256（64文字）でもありません'),
@@ -2512,9 +2512,9 @@ TR = {
     'Instalando «%s»':
         ('Installing "%s"',
          '「%s」をインストール中'),
-    'Actualizando Cloud3DS':
-        ('Updating Cloud3DS',
-         'Cloud3DSを更新中'),
+    'Actualizando i3DS':
+        ('Updating i3DS',
+         'i3DSを更新中'),
     'Actualización desinstalada':
         ('Update uninstalled',
          '更新データを削除しました'),
@@ -2914,9 +2914,9 @@ TR = {
     'Buscando consolas en la Wi-Fi…':
         ('Looking for consoles on the Wi-Fi…',
          'Wi-Fi上の本体を検索中…'),
-    'Comprueba que la otra consola tiene Cloud3DS abierto y está en la misma Wi-Fi.':
-        ('Check that the other console has Cloud3DS open and is on the same Wi-Fi.',
-         '相手の本体でCloud3DSが開いていて、同じWi-Fiにつながっているか確認してください。'),
+    'Comprueba que la otra consola tiene i3DS abierto y está en la misma Wi-Fi.':
+        ('Check that the other console has i3DS open and is on the same Wi-Fi.',
+         '相手の本体でi3DSが開いていて、同じWi-Fiにつながっているか確認してください。'),
     'Nada que compartir':
         ('Nothing to share',
          '共有するものがありません'),
@@ -2959,9 +2959,9 @@ TR = {
     'La consola no pudo instalar la actualización. Inténtalo de nuevo o instálala con FBI.':
         ("The console couldn't install the update. Try again or install it with FBI.",
          '本体がアップデートをインストールできませんでした。もう一度試すか、FBIでインストールしてください。'),
-    'Este archivo CIA no corresponde a Cloud3DS.':
-        ('This CIA file is not Cloud3DS.',
-         'そのCIAはCloud3DSではありません。'),
+    'Este archivo CIA no corresponde a i3DS.':
+        ('This CIA file is not i3DS.',
+         'そのCIAはi3DSではありません。'),
     'El archivo corresponde a una versión anterior a la instalada. La consola no permite instalar versiones anteriores.':
         ('This file is an older version than the installed one. The console does not allow installing older versions.',
          'そのファイルはインストール済みより古いバージョンです。本体はダウングレードできません。'),
@@ -2971,12 +2971,12 @@ TR = {
     'Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí.':
         ("This version doesn't include the checksum file (Cloud3DS.sha256), so it can't be installed from here.",
          'このバージョンには確認用ファイル(Cloud3DS.sha256)がないため、ここからはインストールできません。'),
-    'Cloud3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).':
-        ('Cloud3DS checks GitHub for new versions and, before installing them, verifies the integrity of the downloaded file (SHA-256).',
-         'Cloud3DSはGitHubで新しいバージョンを確認します。インストール前に、ダウンロードしたファイルが本物か(SHA-256)を確認します。'),
-    'Es Cloud3DS %s. Se instalará como actualización y la aplicación se reiniciará.':
-        ('This is Cloud3DS %s. It will be installed as an update and the app will restart.',
-         'これはCloud3DS %sです。アップデートとしてインストールし、その後再起動します。'),
+    'i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).':
+        ('i3DS checks GitHub for new versions and, before installing them, verifies the integrity of the downloaded file (SHA-256).',
+         'i3DSはGitHubで新しいバージョンを確認します。インストール前に、ダウンロードしたファイルが本物か(SHA-256)を確認します。'),
+    'Es i3DS %s. Se instalará como actualización y la aplicación se reiniciará.':
+        ('This is i3DS %s. It will be installed as an update and the app will restart.',
+         'これはi3DS %sです。アップデートとしてインストールし、その後再起動します。'),
     'Versión %s · No instalado':
         ('Version %s · not installed',
          'バージョン%s · 未インストール'),
@@ -3004,9 +3004,9 @@ TR = {
     'Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue).':
         ('Source code and new versions. If you find a bug, you can report it by opening an issue.',
          'ソースコードと新しいバージョン。不具合を見つけたら、issue を作成して報告できます。'),
-    'Si Cloud3DS te resulta útil, puedes apoyar su desarrollo con una donación.':
-        ('If you find Cloud3DS useful, you can support its development with a donation.',
-         'Cloud3DS が役に立ったら、寄付で開発を支援できます。'),
+    'Si i3DS te resulta útil, puedes apoyar su desarrollo con una donación.':
+        ('If you find i3DS useful, you can support its development with a donation.',
+         'i3DS が役に立ったら、寄付で開発を支援できます。'),
     'v%s · desarrollado por %s':
         ('v%s · developed by %s',
          'v%s · 制作: %s'),
@@ -3067,9 +3067,9 @@ TR = {
     'Cortado. Pulsa X en otra carpeta de la Nube para pegarlo.':
         ('Cut. Press X in another Cloud folder to paste it.',
          '切り取りました。クラウドの別のフォルダでXを押すと移動します'),
-    'Cloud3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube.':
-        ('Cloud3DS will no longer have access to your OneDrive. Your files will remain in the cloud.',
-         'Cloud3DSはOneDriveにアクセスできなくなります。ファイルはクラウドに残ります。'),
+    'i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube.':
+        ('i3DS will no longer have access to your OneDrive. Your files will remain in the cloud.',
+         'i3DSはOneDriveにアクセスできなくなります。ファイルはクラウドに残ります。'),
     'Al instante, en /Cloud3DS/Capturas':
         ('Right away, to /Cloud3DS/Capturas',
          'すぐに /Cloud3DS/Capturas へ'),
@@ -3277,9 +3277,9 @@ TR = {
     'Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar.':
         ('Each new screenshot appears instantly in the open web page, ready to download.',
          '新しいスクリーンショットは、開いているWebページにすぐ表示され、ダウンロードできます。'),
-    'Cierra Cloud3DS. Se detendrán las copias e instalaciones en curso.':
-        ('Closes Cloud3DS. Any copy or installation in progress stops.',
-         'Cloud3DSを終了します。進行中のコピーやインストールは中止されます。'),
+    'Cierra i3DS. Se detendrán las copias e instalaciones en curso.':
+        ('Closes i3DS. Any copy or installation in progress stops.',
+         'i3DSを終了します。進行中のコピーやインストールは中止されます。'),
     'Desactivado · La Nube sigue disponible':
         ('Off · The Cloud remains available',
          'オフ · クラウドは引き続き利用できます'),
@@ -3289,27 +3289,27 @@ TR = {
     'La consola genera uno aleatorio':
         ('The console generates one at random',
          '本体がランダムに作成します'),
-    'Un archivo .3dsx de Cloud3DS copiado en la SD':
-        ('A Cloud3DS .3dsx file copied to the SD card',
-         'SDカードにコピーしたCloud3DSの.3dsx'),
-    'Un archivo CIA de Cloud3DS copiado en la SD':
-        ('A Cloud3DS CIA file copied to the SD card',
-         'SDカードにコピーしたCloud3DSのCIA'),
+    'Un archivo .3dsx de i3DS copiado en la SD':
+        ('A i3DS .3dsx file copied to the SD card',
+         'SDカードにコピーしたi3DSの.3dsx'),
+    'Un archivo CIA de i3DS copiado en la SD':
+        ('A i3DS CIA file copied to the SD card',
+         'SDカードにコピーしたi3DSのCIA'),
     'Se descarga, se verifica y se instala':
         ('Downloaded, verified and installed',
          'ダウンロード、確認、インストール'),
-    'No se encontró ningún CIA de Cloud3DS en /cias, /Downloads ni en la raíz de la SD':
-        ('No Cloud3DS CIA was found in /cias, /Downloads or the SD root',
-         '/cias、/Descargas、ルートにCloud3DSのCIAがありません'),
+    'No se encontró ningún CIA de i3DS en /cias, /Downloads ni en la raíz de la SD':
+        ('No i3DS CIA was found in /cias, /Downloads or the SD root',
+         '/cias、/Descargas、ルートにi3DSのCIAがありません'),
     'Se descargará la versión %s desde GitHub, se verificará y se instalará. No apagues la consola durante el proceso.':
         ("Version %s will be downloaded from GitHub, verified and installed. Don't turn off the console in the meantime.",
          'バージョン%sをGitHubからダウンロードし、確認してインストールします。その間、本体の電源を切らないでください。'),
-    'Se instalará Cloud3DS desde %s. No apagues la consola durante el proceso.':
-        ("Cloud3DS will be installed from %s. Don't turn off the console in the meantime.",
-         '%s からCloud3DSをインストールします。その間は本体の電源を切らないでください。'),
-    'Se instalará Cloud3DS v%s desde %s. No apagues la consola durante el proceso.':
-        ("Cloud3DS v%s will be installed from %s. Don't turn off the console in the meantime.",
-         'Cloud3DS v%s を %s からインストールします。その間は本体の電源を切らないでください。'),
+    'Se instalará i3DS desde %s. No apagues la consola durante el proceso.':
+        ("i3DS will be installed from %s. Don't turn off the console in the meantime.",
+         '%s からi3DSをインストールします。その間は本体の電源を切らないでください。'),
+    'Se instalará i3DS v%s desde %s. No apagues la consola durante el proceso.':
+        ("i3DS v%s will be installed from %s. Don't turn off the console in the meantime.",
+         'i3DS v%s を %s からインストールします。その間は本体の電源を切らないでください。'),
     'Archivos de\nOneDrive':
         ('OneDrive\nfiles',
          'OneDrive の\nファイル'),
@@ -3334,9 +3334,9 @@ TR = {
     'Solicitar esta app':
         ('Request this app',
          'このアプリをリクエスト'),
-    'Ambas consolas deben estar en la misma red Wi-Fi y con Cloud3DS abierto. Selecciona la otra consola para vincularlas (solo la primera vez); después podrás ver sus apps y solicitarlas.':
-        ('Both consoles must be on the same Wi-Fi network with Cloud3DS open. Select the other console to pair them (first time only); you can then see its apps and request them.',
-         '両方の本体を同じWi-Fiにつなぎ、Cloud3DSを開いてください。相手を選んでペアリングすると(1回だけ)、相手のアプリを見てリクエストできます。'),
+    'Ambas consolas deben estar en la misma red Wi-Fi y con i3DS abierto. Selecciona la otra consola para vincularlas (solo la primera vez); después podrás ver sus apps y solicitarlas.':
+        ('Both consoles must be on the same Wi-Fi network with i3DS open. Select the other console to pair them (first time only); you can then see its apps and request them.',
+         '両方の本体を同じWi-Fiにつなぎ、i3DSを開いてください。相手を選んでペアリングすると(1回だけ)、相手のアプリを見てリクエストできます。'),
     'Se comparten las apps homebrew instaladas: al aceptar una solicitud, se genera su instalador y se envía. No se comparten juegos de cartucho, de la eShop ni del sistema.':
         ('Installed homebrew apps are shared: when a request is accepted, its installer is generated and sent. Cartridge, eShop and system titles are never shared.',
          'インストール済みの自作アプリを共有します。承認するとインストーラーを作成して送信します。カード、eショップ、本体のタイトルは共有しません。'),
@@ -3358,9 +3358,9 @@ TR = {
     'Aquí aparecen las apps homebrew instaladas en esta consola.':
         ('Homebrew apps installed on this console appear here.',
          'このコンソールにインストールされた自作アプリがここに表示されます。'),
-    'Abre Cloud3DS en la otra consola, conectada a la misma red Wi-Fi. Si no aparece, añádela por su IP con «+» (se muestra en su app Conectar).':
-        ('Open Cloud3DS on the other console, on the same Wi-Fi network. If it does not appear, add it by its IP with “+” (shown in its Connect app).',
-         '同じWi-Fiにある相手の本体でCloud3DSを開いてください。表示されない場合は「+」でIPを入力して追加できます(IPは「接続」で確認できます)。'),
+    'Abre i3DS en la otra consola, conectada a la misma red Wi-Fi. Si no aparece, añádela por su IP con «+» (se muestra en su app Conectar).':
+        ('Open i3DS on the other console, on the same Wi-Fi network. If it does not appear, add it by its IP with “+” (shown in its Connect app).',
+         '同じWi-Fiにある相手の本体でi3DSを開いてください。表示されない場合は「+」でIPを入力して追加できます(IPは「接続」で確認できます)。'),
     'Vinculada · Disponible':
         ('Paired · Available',
          'ペアリング済み · ネットワーク上'),
@@ -3397,7 +3397,7 @@ TR = {
     '¿Continuar?':
         ('Continue?',
          '続行しますか?'),
-    'Tu nube dejará de estar disponible en el móvil y en el PC hasta que vuelvas a abrir Cloud3DS.':
+    'Tu nube dejará de estar disponible en el móvil y en el PC hasta que vuelvas a abrir i3DS.':
         ("Your cloud won't be available on your phone or PC until you open it again.",
          'もう一度開くまで、スマホやPCからは使えなくなります。'),
     'Nombre en la red: %s.local':
@@ -3484,12 +3484,12 @@ TR = {
     'No apagues la consola':
         ('Do not turn off the console',
          '本体の電源を切らないでください'),
-    'Tampoco quites la tarjeta SD ni pulses HOME. Cloud3DS seguirá solo al terminar.':
-        ('Do not remove the SD card or press HOME either. Cloud3DS will continue on its own when it finishes.',
-         'SDカードを抜いたりHOMEボタンを押したりしないでください。完了するとCloud3DSは自動で続行します。'),
-    'Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. Cloud3DS seguirá solo al terminar.':
-        ('Do not remove the SD card or press HOME either: the title list could be damaged. Cloud3DS will continue on its own when it finishes.',
-         'SDカードを抜いたりHOMEボタンを押したりしないでください。タイトル一覧が破損するおそれがあります。完了するとCloud3DSは自動で続行します。'),
+    'Tampoco quites la tarjeta SD ni pulses HOME. i3DS seguirá solo al terminar.':
+        ('Do not remove the SD card or press HOME either. i3DS will continue on its own when it finishes.',
+         'SDカードを抜いたりHOMEボタンを押したりしないでください。完了するとi3DSは自動で続行します。'),
+    'Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. i3DS seguirá solo al terminar.':
+        ('Do not remove the SD card or press HOME either: the title list could be damaged. i3DS will continue on its own when it finishes.',
+         'SDカードを抜いたりHOMEボタンを押したりしないでください。タイトル一覧が破損するおそれがあります。完了するとi3DSは自動で続行します。'),
     'Instalado · versión %s':
         ('Installed · version %s',
          'インストール済み · バージョン %s'),
@@ -3571,12 +3571,12 @@ TR = {
     'No hay espacio suficiente en la tarjeta SD para la actualización. Libera espacio e inténtalo de nuevo.':
         ("There isn't enough space on the SD card for the update. Free up some space and try again.",
          'アップデートに必要な空き容量がSDカードにありません。空き容量を増やしてからもう一度お試しください。'),
-    'Cloud3DS actualizada':
-        ('Cloud3DS updated',
-         'Cloud3DSをアップデートしました'),
-    'Hay transferencias en curso. Cierra Cloud3DS cuando terminen para usar la nueva versión.':
-        ('Transfers are in progress. Close Cloud3DS when they finish to use the new version.',
-         '転送中です。終わったらCloud3DSを閉じると新しいバージョンになります。'),
+    'i3DS actualizada':
+        ('i3DS updated',
+         'i3DSをアップデートしました'),
+    'Hay transferencias en curso. Cierra i3DS cuando terminen para usar la nueva versión.':
+        ('Transfers are in progress. Close i3DS when they finish to use the new version.',
+         '転送中です。終わったらi3DSを閉じると新しいバージョンになります。'),
     'Hay transferencias en curso. Reinicia cuando terminen para usar la nueva versión.':
         ('Transfers are in progress. Restart when they finish to use the new version.',
          '転送中です。終わったら再起動すると新しいバージョンになります。'),
@@ -3601,9 +3601,9 @@ TR = {
     'Actualizada':
         ('Updated',
          'アップデート済み'),
-    'Cloud3DS %s ya está disponible':
-        ('Cloud3DS %s is available',
-         'Cloud3DS %sが利用できます'),
+    'i3DS %s ya está disponible':
+        ('i3DS %s is available',
+         'i3DS %sが利用できます'),
     'Instálala desde Ajustes → Actualizaciones.':
         ('Install it from Settings → Updates.',
          '設定 → アップデートからインストールできます。'),
@@ -3682,9 +3682,9 @@ TR = {
     'Con tu versión y consola ya puestas':
         ('With your version and console filled in',
          'バージョンと本体の情報が入力済み'),
-    'Esta versión de Cloud3DS no puede descomprimir archivos .zcia.':
-        ('This build of Cloud3DS can\'t decompress .zcia files.',
-         'このCloud3DSは.zciaファイルを展開できません。'),
+    'Esta versión de i3DS no puede descomprimir archivos .zcia.':
+        ('This build of i3DS can\'t decompress .zcia files.',
+         'このi3DSは.zciaファイルを展開できません。'),
     'El archivo .zcia está dañado o incompleto.':
         ('The .zcia file is damaged or incomplete.',
          '.zciaファイルが壊れているか不完全です。'),
@@ -3694,4 +3694,82 @@ TR = {
     'Programa instalable comprimido (ZCIA)':
         ('Compressed installable program (ZCIA)',
          '圧縮されたインストール用プログラム（ZCIA）'),
+    'Ya tienes instalada una versión más reciente. Desinstálala en Títulos si quieres volver a esta.':
+        ('A newer version is already installed. Uninstall it in Titles if you want to go back to this one.',
+         'より新しいバージョンがインストールされています。このバージョンに戻すには「タイトル」でアンインストールしてください。'),
+    'Esta misma versión ya está instalada.':
+        ('This same version is already installed.',
+         '同じバージョンがすでにインストールされています。'),
+    'El CIA está dañado o incompleto. Vuelve a descargarlo.':
+        ('The CIA is damaged or incomplete. Download it again.',
+         'CIAが破損しているか不完全です。もう一度ダウンロードしてください。'),
+    'El servicio de instalación estaba ocupado. Reinicia la consola y vuelve a intentarlo.':
+        ('The install service was busy. Restart the console and try again.',
+         'インストールサービスが使用中でした。本体を再起動して、もう一度お試しください。'),
+    'No hay espacio suficiente en la tarjeta SD.':
+        ('There isn\'t enough space on the SD card.',
+         'SDカードの空き容量が足りません。'),
+    'El archivo ya no está en la tarjeta SD.':
+        ('The file is no longer on the SD card.',
+         'ファイルがSDカードにありません。'),
+    'No se pudo leer el archivo de la tarjeta SD.':
+        ('The file on the SD card couldn\'t be read.',
+         'SDカードのファイルを読み込めませんでした。'),
+    'Pesa 4 GB o más: la tarjeta SD no admite archivos tan grandes':
+        ('It\'s 4 GB or larger: the SD card can\'t hold files that big',
+         '4GB以上です：SDカードはこの大きさのファイルを保存できません'),
+    'Reintentando (%d de %d)':
+        ('Retrying (%d of %d)',
+         '再試行中（%d/%d）'),
+    'Modo rápido: 804 MHz':
+        ('Fast mode: 804 MHz',
+         '高速モード：804 MHz'),
+    'Modo ahorro: 268 MHz':
+        ('Power saving: 268 MHz',
+         '省電力モード：268 MHz'),
+    'Servidor':
+        ('Server',
+         'サーバー'),
+    'Escanear':
+        ('Scan',
+         'スキャン'),
+    'Modo rápido':
+        ('Fast mode',
+         '高速モード'),
+    'Menos movimiento':
+        ('Less motion',
+         '視差効果を減らす'),
+    'Sonidos':
+        ('Sounds',
+         'サウンド'),
+    'Pantalla de arriba':
+        ('Top screen',
+         '上画面'),
+    'Apagada':
+        ('Off',
+         'オフ'),
+    'Encendida':
+        ('On',
+         'オン'),
+    'Descargando · %d':
+        ('Downloading · %d',
+         'ダウンロード中 · %d'),
+    'Toca para pausar todo':
+        ('Tap to pause all',
+         'タップですべて一時停止'),
+    'En pausa · %d':
+        ('Paused · %d',
+         '一時停止中 · %d'),
+    'Toca para seguir':
+        ('Tap to resume',
+         'タップで再開'),
+    'Sin descargas':
+        ('No downloads',
+         'ダウンロードなし'),
+    'Abrir el historial':
+        ('Open history',
+         '履歴を開く'),
+    'Tarjeta SD: %s libres de %s':
+        ('SD card: %s free of %s',
+         'SDカード：%s 空き / %s'),
 }
