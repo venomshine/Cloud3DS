@@ -534,6 +534,8 @@ static const char *upd_err_text(const char *e)
 		return _("No se pudo escribir en la tarjeta SD.");
 	if (!strcmp(e, "not_self"))
 		return _("Este archivo CIA no corresponde a Cloud3DS.");
+	if (!strcmp(e, "space"))
+		return _("No hay espacio suficiente en la tarjeta SD para la actualización. Libera espacio e inténtalo de nuevo.");
 	if (!strcmp(e, "older"))
 		return _("El archivo corresponde a una versión anterior a la instalada. La consola no permite instalar versiones anteriores.");
 	if (!strcmp(e, "bad_cia") || !strcmp(e, "bad_file"))
@@ -1605,6 +1607,9 @@ static struct {
 	char title[64]; // el juego
 	char line[160]; // «Instalado · versión 1.2.0», el motivo del fallo…
 	u64 secs;       // lo que tardó
+	bool self;      // la actualización de Cloud3DS: se reinicia sola
+	bool hold;      // …salvo si hay transferencias en marcha
+	float left;     // segundos hasta reiniciar
 } UR;
 
 static bool un_screen(void)
@@ -1710,7 +1715,11 @@ static void un_top_status(const char *label, float a)
 static void un_result_top(float a)
 {
 	const float cx = TOP_W / 2, S = 76, ix = cx - S / 2, iy = 40;
-	un_icon(UR.ins ? &UN.ins_icon : &UN.icon, UR.ins ? IC_DOWNLOAD : IC_GAMEPAD, ix, iy, S, a);
+	if (UR.self) { // el icono de Cloud3DS
+		draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(T.fill, a));
+		draw_icon(IC_CLOUD, ix + S / 2, iy + S / 2, S * 0.5f, col_alpha(0xFFFFFFFF, a));
+	} else
+		un_icon(UR.ins ? &UN.ins_icon : &UN.icon, UR.ins ? IC_DOWNLOAD : IC_GAMEPAD, ix, iy, S, a);
 	// la marca en la esquina
 	float bx = ix + S - 6, by = iy + S - 6;
 	draw_circle(bx, by, 15, col_alpha(T.bg, a));
@@ -1730,7 +1739,7 @@ static void un_top(void)
 	float a = ease_out_cubic(UN.anim);
 	draw_rect(0, 0, TOP_W, SCR_H, un_screen() ? T.bg : col_alpha(T.bg, a)); // (puesta, se dibuja sola: el fondo, entero)
 	if (UR.on && !guard_on()) {
-		un_top_status(UR.ins ? _("Instalación") : _("Desinstalación"), a);
+		un_top_status(UR.self ? _("Actualización") : UR.ins ? _("Instalación") : _("Desinstalación"), a);
 		un_result_top(a);
 		return;
 	}
@@ -1890,6 +1899,22 @@ static void un_card(void)
 		float k = g_a11y.reduce_motion ? 1 : ease_out_back(UR.anim);
 		draw_circle(cx, 72, 30 * k, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
 		draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, cx, 72, 30 * k, col_alpha(0xFFFFFFFF, a));
+		if (UR.self) { // Cloud3DS se reinicia sola con la versión nueva (o se cierra, abierta como .3dsx)
+			text_draw_center(_("Cloud3DS actualizada"), cx, 114, TS_TITLE, col_alpha(T.text, a));
+			char m[160];
+			if (UR.hold)
+				util_strlcpy(m, envIsHomebrew() ? _("Hay transferencias en curso. Cierra Cloud3DS cuando terminen para usar la nueva versión.")
+				                                : _("Hay transferencias en curso. Reinicia cuando terminen para usar la nueva versión."), sizeof m);
+			else
+				snprintf(m, sizeof m, envIsHomebrew() ? _("Se cerrará en %d s; ábrela de nuevo desde el Homebrew Launcher.") : _("Se reiniciará en %d s con la nueva versión."),
+				         (int)ceilf(fmaxf(UR.left, 0)));
+			wrap_center(m, cx, 114 + text_lineh(TS_TITLE) + 4, BOT_W - 40, TS_BODY, 3, col_alpha(T.text2, a));
+			char later[48];
+			snprintf(later, sizeof later, "%s %s", GLYPH_B, _("Más tarde"));
+			text_draw_center(later, cx, UN_BY - 8 - text_lineh(TS_SUB), TS_SUB, col_alpha(T.text3, a));
+			un_button(GLYPH_A, envIsHomebrew() ? _("Cerrar ahora") : _("Reiniciar ahora"), 0xFFFFFFFF, T.fill, U.buttons, a);
+			return;
+		}
 		const char *h = UR.ins ? (UR.ok ? _("Instalado") : _("No se instaló")) : (UR.ok ? _("Desinstalado") : _("No se pudo desinstalar"));
 		text_draw_center(h, cx, 114, TS_TITLE, col_alpha(T.text, a));
 		if (UR.ok && UR.ins)
@@ -1945,11 +1970,46 @@ static void un_result_install(void)
 	UR.on = true;
 }
 
+// Cloud3DS se ha actualizado: el mismo resultado, que cuenta unos segundos y la vuelve a abrir con la versión nueva
+static void un_result_self(void)
+{
+	memset(&UR, 0, sizeof UR);
+	UR.on = UR.ok = UR.ins = UR.self = true;
+	util_strlcpy(UR.title, "Cloud3DS", sizeof UR.title);
+	if (U.upd.latest[0])
+		snprintf(UR.line, sizeof UR.line, _("Actualizada · versión %s"), U.upd.latest);
+	else
+		util_strlcpy(UR.line, _("Actualizada"), sizeof UR.line);
+	for (int i = 0; i < MAX_XFERS; i++)
+		UR.hold |= V.xfers[i].st == XS_RUNNING;
+	UR.left = 5;
+	U.buttons = true;
+}
+
+static void un_restart(void)
+{
+	if (!envIsHomebrew())
+		aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
+	U.quit = true;                 // abierta como .3dsx, el Homebrew Launcher carga la nueva al volver a abrirla
+}
+
 // el resultado se cierra con A, B o tocando la pantalla; devuelve true si lo estaba enseñando
 static bool un_result_input(void)
 {
 	if (!UR.on || guard_on())
 		return false;
+	if (UR.self) { // A (o el botón) reinicia ya; B lo deja para más tarde; si nadie toca nada, se reinicia sola
+		bool now = (g_kdown & KEY_A) || (g_touch.up && !g_touch.drag && touch_in(UN_BX, UN_BY, UN_BW, UN_BH));
+		if (!UR.hold)
+			UR.left -= g_dt;
+		if (now || (!UR.hold && UR.left <= 0))
+			un_restart();
+		else if (g_kdown & KEY_B)
+			UR.on = false;
+		g_kdown = g_kheld = g_krepeat = 0;
+		memset(&g_touch, 0, sizeof g_touch);
+		return true;
+	}
 	if ((g_kdown & (KEY_A | KEY_B)) || (g_touch.up && !g_touch.drag)) {
 		UR.on = false;
 		UN.ins_icon_id = -1;
@@ -11857,6 +11917,11 @@ static void settings_main(void)
 				draw_icon(IC_CHEV_RIGHT, right - 4, y + RH / 2, 12, T.text3);
 				right -= 16;
 			}
+			if (i == SET_UPDATE && U.upd.st == UPD_AVAILABLE && U.upd.has_file) { // la medalla de iOS
+				draw_circle(right - 9, y + RH / 2, 9, T.fill_danger);
+				text_draw_center("1", right - 9, y + RH / 2 - text_lineh(0.36f) / 2, 0.36f, 0xFFFFFFFF);
+				right -= 24;
+			}
 			if (val) {
 				float w = fminf(text_width(val, TS_BODY), 110);
 				text_draw_clip(val, right - w, y + (RH - text_lineh(TS_BODY)) / 2, 110, TS_BODY, T.text3);
@@ -13074,6 +13139,8 @@ static void hm_tile(int i, float x, float y, float s, bool sel, bool label, floa
 	if (i == AP_CONNECT || i == AP_DL)
 		for (int k = 0; k < MAX_XFERS; k++)
 			badge += V.xfers[k].st == XS_RUNNING && (i == AP_CONNECT) == (V.xfers[k].kind != XF_FETCH);
+	if (i == AP_SETTINGS && U.upd.st == UPD_AVAILABLE && U.upd.has_file) // hay una versión nueva de Cloud3DS
+		badge = 1;
 	if (badge > 0) {
 		char b[8];
 		snprintf(b, sizeof b, "%d", badge > 9 ? 9 : badge);
@@ -15648,9 +15715,8 @@ int main(int argc, char **argv)
 		WHERE("actualizaciones");
 		upd_get(&U.upd);
 		// actualizada desde un archivo o desde GitHub: se ofrece reiniciar ya (si se abrió como CIA)
-		if (U.upd.st == UPD_DONE && upd_was != UPD_DONE && !envIsHomebrew() && !g_dialog.open)
-			dialog_open(DLG_UPDRESTART, _("Cloud3DS se ha actualizado"), _("Se usará la nueva versión al volver a abrirla. ¿Reiniciar Cloud3DS ahora?"),
-			            _("Reiniciar"), false);
+		if (U.upd.st == UPD_DONE && upd_was != UPD_DONE)
+			un_result_self();
 		static int ins_tick;
 		WHERE("cola de instalación");
 		if (U.ins_pend || ins_busy() || ++ins_tick % 20 == 0) { // la cola solo se copia entera cuando hace falta
@@ -15660,9 +15726,9 @@ int main(int argc, char **argv)
 				U.buttons = true; // se decide con A, X o B
 		}
 		if (U.upd.st == UPD_AVAILABLE && U.upd_seen != U.upd.rev && !(U.tab == TAB_SETTINGS && U.page == PAGE_UPDATE)) {
-			char msg[80];
-			snprintf(msg, sizeof msg, _("Nueva versión %s disponible en Ajustes"), U.upd.latest);
-			toast_icon(msg, IC_DOWNLOAD, T.ok);
+			char ttl[64];
+			snprintf(ttl, sizeof ttl, _("Cloud3DS %s ya está disponible"), U.upd.latest);
+			banner_show(IC_CLOUD, T.fill, ttl, _("Instálala desde Ajustes → Actualizaciones."));
 		}
 		if (U.upd.st == UPD_AVAILABLE)
 			U.upd_seen = U.upd.rev;

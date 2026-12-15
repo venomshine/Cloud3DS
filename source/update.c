@@ -278,6 +278,60 @@ static bool sha_matches(const u8 *data, size_t n, const char *list, const char *
 	return false;
 }
 
+// antes de instalar, como 3dsDL: que el archivo sea de verdad Cloud3DS y que quepa en la SD
+static u32 rd32le(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+static u64 rd64be(const u8 *p)
+{
+	u64 v = 0;
+	for (int i = 0; i < 8; i++)
+		v = v << 8 | p[i];
+	return v;
+}
+static size_t al64(size_t v) { return (v + 63) & ~(size_t)63; }
+
+// el ID del título que lleva un CIA: cabecera, certificados y ticket alineados a 64 bytes; luego el TMD, cuya cabecera
+// (tras la firma) guarda el ID en el desplazamiento 0x4C
+static u64 cia_title_id(const u8 *d, size_t n)
+{
+	if (n < 0x20)
+		return 0;
+	size_t tmd = al64(rd32le(d)) + al64(rd32le(d + 0x08)) + al64(rd32le(d + 0x0C));
+	if (tmd + 4 > n)
+		return 0;
+	u32 sig = (u32)d[tmd] << 24 | d[tmd + 1] << 16 | d[tmd + 2] << 8 | d[tmd + 3];
+	// tipo de firma, la firma y su relleno: RSA-4096, RSA-2048 o ECDSA
+	size_t ss = sig == 0x10000 || sig == 0x10003 ? 0x240 : sig == 0x10001 || sig == 0x10004 ? 0x140 : sig == 0x10002 || sig == 0x10005 ? 0x80 : 0;
+	if (!ss)
+		return 0;
+	size_t hdr = tmd + ss;
+	if (hdr + 0x4C + 8 > n)
+		return 0;
+	return rd64be(d + hdr + 0x4C);
+}
+
+static bool sd_room(u64 need)
+{
+	FS_ArchiveResource r;
+	if (R_FAILED(FSUSER_GetArchiveResource(&r, SYSTEM_MEDIATYPE_SD)))
+		return true; // si no se sabe, que lo diga la propia instalación
+	return (u64)r.clusterSize * r.freeClusters >= need + 1024 * 1024;
+}
+
+static const char *precheck(const u8 *d, size_t n)
+{
+	if (envIsHomebrew()) {
+		if (n < 4 || memcmp(d, "3DSX", 4))
+			return "bad_file";
+	} else {
+		u64 id = cia_title_id(d, n);
+		if (!id)
+			return "bad_cia";
+		if (id != SELF_TID)
+			return "not_self";
+	}
+	return sd_room(n) ? NULL : "space";
+}
+
 static const char *install_cia(const u8 *data, size_t n)
 {
 	if (R_FAILED(amInit()))
@@ -350,6 +404,8 @@ static void do_install(void)
 	if (!e && !sha_matches(m.p, m.n, (const char *)sha.p, U.asset))
 		e = "sha";
 	free(sha.p);
+	if (!e)
+		e = precheck(m.p, m.n);
 	if (!e) {
 		set_state(UPD_INSTALLING, NULL);
 		LightLock_Lock(&U.lock);

@@ -1126,9 +1126,6 @@ TR = {
     'Espera a que termine la actualización':
         ('Wait for the update to finish',
          'アップデートが終わるまでお待ちください'),
-    'Nueva versión %s disponible en Ajustes':
-        ('Version %s is available in Settings',
-         '新しいバージョン%sを設定から入手できます'),
     'Instalado':
         ('Installed',
          'インストール済み'),
@@ -2149,15 +2146,6 @@ TR = {
     'Actualizando Cloud3DS…':
         ('Updating Cloud3DS…',
          'Cloud3DSを更新中…'),
-    'Cloud3DS se ha actualizado':
-        ('Cloud3DS has been updated',
-         'Cloud3DSを更新しました'),
-    'Se usará la nueva versión al volver a abrirla. ¿Reiniciar Cloud3DS ahora?':
-        ('The new version will be used when you open it again. Restart Cloud3DS now?',
-         '次に開いたときに新しいバージョンが使われます。今すぐCloud3DSを再起動しますか？'),
-    'Reiniciar':
-        ('Restart',
-         '再起動'),
     '¿Actualizar desde la SD?':
         ('Update from the SD card?',
          'SDカードから更新しますか？'),
@@ -3586,4 +3574,43 @@ TR = {
     'Texto, contraste y movimiento':
         ('Text, contrast and motion',
          '文字、コントラスト、動き'),
+    'No hay espacio suficiente en la tarjeta SD para la actualización. Libera espacio e inténtalo de nuevo.':
+        ("There isn't enough space on the SD card for the update. Free up some space and try again.",
+         'アップデートに必要な空き容量がSDカードにありません。空き容量を増やしてからもう一度お試しください。'),
+    'Cloud3DS actualizada':
+        ('Cloud3DS updated',
+         'Cloud3DSをアップデートしました'),
+    'Hay transferencias en curso. Cierra Cloud3DS cuando terminen para usar la nueva versión.':
+        ('Transfers are in progress. Close Cloud3DS when they finish to use the new version.',
+         '転送中です。終わったらCloud3DSを閉じると新しいバージョンになります。'),
+    'Hay transferencias en curso. Reinicia cuando terminen para usar la nueva versión.':
+        ('Transfers are in progress. Restart when they finish to use the new version.',
+         '転送中です。終わったら再起動すると新しいバージョンになります。'),
+    'Se cerrará en %d s; ábrela de nuevo desde el Homebrew Launcher.':
+        ('Closing in %d s; open it again from the Homebrew Launcher.',
+         '%d秒後に閉じます。Homebrew Launcherからもう一度開いてください。'),
+    'Se reiniciará en %d s con la nueva versión.':
+        ('Restarting with the new version in %d s.',
+         '%d秒後に新しいバージョンで再起動します。'),
+    'Más tarde':
+        ('Later',
+         'あとで'),
+    'Cerrar ahora':
+        ('Close now',
+         '今すぐ閉じる'),
+    'Reiniciar ahora':
+        ('Restart now',
+         '今すぐ再起動'),
+    'Actualizada · versión %s':
+        ('Updated · version %s',
+         'アップデート済み・バージョン%s'),
+    'Actualizada':
+        ('Updated',
+         'アップデート済み'),
+    'Cloud3DS %s ya está disponible':
+        ('Cloud3DS %s is available',
+         'Cloud3DS %sが利用できます'),
+    'Instálala desde Ajustes → Actualizaciones.':
+        ('Install it from Settings → Updates.',
+         '設定 → アップデートからインストールできます。'),
 }

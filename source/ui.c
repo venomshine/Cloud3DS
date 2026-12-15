@@ -428,8 +428,50 @@ float toast_header_alpha(void) {
     return s_toast_t < 0 ? 1 : 1 - toast_alpha();
 }
 
+// ------------------------------------------------------------ notificación (pantalla superior, estilo iOS)
+// Una tarjeta baja desde arriba con el icono de la app, un título y una línea; una raya bajo el texto se acaba en los
+// 6 s que se queda y luego sube. Con Reducir movimiento solo aparece y desaparece.
+#define BN_LIFE 6.0f
+#define BN_W 344.0f
+#define BN_H 52.0f
+static char s_bn_title[64], s_bn_text[128];
+static float s_bn_t = -1;
+static int s_bn_ic = IC_CLOUD;
+static u32 s_bn_col;
+
+void banner_show(int ic, u32 col, const char *title, const char *text) {
+    snprintf(s_bn_title, sizeof(s_bn_title), "%s", tr(title));
+    snprintf(s_bn_text, sizeof(s_bn_text), "%s", tr(text));
+    s_bn_ic = ic, s_bn_col = col;
+    if (s_bn_t < 0 || s_bn_t > BN_LIFE - 0.3f) s_bn_t = 0; // si ya hay una abajo, esta ocupa su sitio sin volver a bajar
+    else s_bn_t = fminf(s_bn_t, 0.3f);
+}
+
+static void banner_draw(void) {
+    if (s_bn_t < 0) return;
+    s_bn_t += g_dt;
+    if (s_bn_t > BN_LIFE) { s_bn_t = -1; return; }
+    float in = clampf(s_bn_t / 0.3f, 0, 1), out = clampf((BN_LIFE - s_bn_t) / 0.3f, 0, 1);
+    float k = fminf(ease_out_cubic(in), ease_out_cubic(out));
+    float a = g_a11y.reduce_motion ? k : fminf(1, k * 1.6f);
+    float x = (TOP_W - BN_W) / 2, y = g_a11y.reduce_motion ? 6 : -BN_H + (BN_H + 6) * k;
+    draw_rrect(x, y + 3, BN_W, BN_H, 14, col_alpha(T.shadow, a));
+    draw_rrect(x, y, BN_W, BN_H, 14, col_alpha(T.surface, a));
+    if (g_a11y.contrast || g_a11y.shapes) draw_rrect_outline(x, y, BN_W, BN_H, 14, 1, col_alpha(T.divider, a));
+    // el icono de la app: un cuadrado de su color con el símbolo en blanco
+    float s = 34, ix = x + 9, iy = y + (BN_H - s) / 2;
+    draw_rrect(ix, iy, s, s, 8, col_alpha(s_bn_col, a));
+    draw_icon((IconId)s_bn_ic, ix + s / 2, iy + s / 2, 18, col_alpha(0xFFFFFFFF, a));
+    float tx = ix + s + 10, tw = x + BN_W - 12 - tx;
+    text_draw_clip(s_bn_title, tx, y + 7, tw, 0.46f, col_alpha(T.text, a));
+    text_draw_clip(s_bn_text, tx, y + 27, tw, 0.40f, col_alpha(T.text2, a));
+    float left = 1 - s_bn_t / BN_LIFE;
+    draw_rrect(tx, y + BN_H - 5, tw * left, 2, 1, col_alpha(s_bn_col, a * 0.8f));
+}
+
 // el aviso ocupa la propia cabecera, con su icono, y una línea de su color marca el tiempo que le queda
 void toast_draw_top(void) {
+    banner_draw();
     if (s_toast_t < 0) return;
     s_toast_t += g_dt;
     if (s_toast_t > TOAST_LIFE) { s_toast_t = -1; return; }
@@ -442,6 +484,7 @@ void toast_draw_top(void) {
 
 // el mismo aviso, flotando abajo en una píldora (sobre una página web, que no tiene cabecera)
 void toast_draw_float(void) {
+    banner_draw();
     if (s_toast_t < 0) return;
     s_toast_t += g_dt;
     if (s_toast_t > TOAST_LIFE) { s_toast_t = -1; return; }
