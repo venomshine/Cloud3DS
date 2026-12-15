@@ -3,18 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d121c">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>Cloud3DS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%233b9cff'/%3E%3Cstop offset='1' stop-color='%237a5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='url(%23g)'%3E%3Ccircle cx='15.9' cy='26.6' r='9.2'/%3E%3Ccircle cx='35.1' cy='29.1' r='7.1'/%3E%3Ccircle cx='25.9' cy='22' r='11.7'/%3E%3Crect x='6.3' y='26.6' width='35.5' height='9.6' rx='4.8'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{
-  --bg:#f2f5fa;--card:#fff;--card2:#e9eef5;--line:#dbe2ec;--text:#161c2a;--muted:#667085;
-  --a:#3b9cff;--b:#7a5cff;--ok:#20b26c;--warn:#e9a21f;--err:#e5484d;--shadow:0 6px 24px rgba(16,32,64,.08);
-  --grad:linear-gradient(120deg,var(--a),var(--b));--r:14px;
+  /* Colores del sistema de iOS en su versión accesible (contraste AA o más) */
+  --bg:#f2f2f7;--card:#fff;--card2:#e5e5ea;--line:#c6c6c8;--text:#000;--muted:#636366;
+  --a:#0040dd;--b:#8944ab;--ok:#007d27;--warn:#a05a00;--err:#d70015;--shadow:0 6px 24px rgba(0,0,0,.08);
+  --fill:#0062cc;--grad:linear-gradient(120deg,#0a84ff,#5e5ce6);--r:14px;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#0d121c;--card:#161e2b;--card2:#1f2837;--line:#283244;--text:#ecf0f7;--muted:#8b96ab;--shadow:0 6px 24px rgba(0,0,0,.35);
+  --bg:#000;--card:#1c1c1e;--card2:#2c2c2e;--line:#38383a;--text:#fff;--muted:#aeaeb2;
+  --a:#409cff;--b:#da8fff;--ok:#30d158;--warn:#ff9f0a;--err:#ff6961;--shadow:0 6px 24px rgba(0,0,0,.5);
 }}
+@media (prefers-contrast:more){:root{--line:#8e8e93;--muted:#3a3a3c;--a:#0030a8;--fill:#0040dd}}
+@media (prefers-contrast:more) and (prefers-color-scheme:dark){:root{--line:#636366;--muted:#d1d1d6;--a:#70b7ff;--err:#ff8a84}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Hiragino Sans","Noto Sans JP",sans-serif}
 button,input{font:inherit;color:inherit}
@@ -54,17 +59,17 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .top .logo::before{inset:8px}
 .brand{flex:1;min-width:0}
 .brand b{display:block;font-size:17px;line-height:1.2}
-.brand span{display:block;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ibtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--text);transition:background .15s}
 .ibtn:hover,.ibtn.on{background:var(--card2)}
-.space{margin-top:12px;display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
+.space{margin-top:12px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
 .bar{flex:1;height:6px;border-radius:3px;background:var(--card2);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--grad);border-radius:3px;transition:width .3s}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 2px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:999px;background:var(--card);border:1px solid var(--line);white-space:nowrap;font-size:14px;transition:all .15s}
 .chip svg{width:17px;height:17px;color:var(--a)}
-.chip.on{background:var(--grad);color:#fff;border-color:transparent}
+.chip.on{background:var(--fill);color:#fff;border-color:transparent}
 .chip.on svg{color:#fff}
 .banner{margin-top:12px;padding:9px 14px;border-radius:12px;font-size:13.5px;display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);color:var(--muted)}
 .banner svg{width:18px;height:18px}
@@ -90,7 +95,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .search{position:absolute;right:0;top:0;height:40px;width:40px;display:flex;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;z-index:3;transition:width .28s cubic-bezier(.2,.9,.3,1),box-shadow .2s,border-color .2s}
 .search .lens{width:38px;height:38px;display:grid;place-items:center;flex:none;color:var(--text)}
 .search .lens svg{width:19px;height:19px}
-.search input{border:0;outline:0;background:none;flex:1;min-width:0;opacity:0;transition:opacity .2s;font-size:15px}
+.search input{border:0;outline:0;background:none;flex:1;min-width:0;opacity:0;transition:opacity .2s;font-size:16px}
 .search .x{width:34px;height:34px;display:grid;place-items:center;flex:none;color:var(--muted);opacity:0;pointer-events:none;transition:opacity .2s}
 .search .x svg{width:17px;height:17px}
 .search.open{width:100%;border-color:var(--a);box-shadow:0 6px 20px rgba(0,0,0,.18)}
@@ -99,7 +104,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 15px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:14.5px;font-weight:500;transition:all .15s;white-space:nowrap}
 .btn:hover{border-color:var(--a)}
-.btn.pri{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 4px 14px rgba(91,110,255,.3)}
+.btn.pri{background:var(--fill);color:#fff;border-color:transparent;box-shadow:0 4px 14px rgba(0,98,204,.3)}
 .btn.danger{color:var(--err)}
 .btn svg{width:18px;height:18px}
 .btn .lbl{display:inline}
@@ -137,7 +142,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .ic.rom{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
 .meta{flex:1;min-width:0}
 .meta b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta span{display:block;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chk{width:22px;height:22px;border-radius:7px;border:2px solid var(--line);display:grid;place-items:center;flex:none;transition:all .12s}
 .chk svg{width:14px;height:14px;stroke-width:3;color:#fff;opacity:0}
 .row.sel .chk{background:var(--a);border-color:var(--a)}
@@ -167,7 +172,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .dlg.hash{max-width:560px}
 .dlg.hash .hn{margin:-4px 0 10px;color:var(--muted);word-break:break-all}
 .hv{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
-.hv span{width:64px;flex:none;font-size:12.5px;color:var(--muted)}
+.hv span{width:64px;flex:none;font-size:13px;color:var(--muted)}
 .hv code{flex:1;font-size:13px;word-break:break-all;font-family:ui-monospace,Menlo,Consolas,monospace}
 .hv .btn{flex:none;padding:6px 8px}
 .hv .btn svg{width:16px;height:16px}
@@ -183,7 +188,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .empty b{display:block;color:var(--text);font-size:16px;margin-bottom:4px}
 .loading{padding:40px;text-align:center}
 
-.foot{margin:30px 0 0;text-align:center;font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:5px;align-items:center}
+.foot{margin:30px 0 0;text-align:center;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:5px;align-items:center}
 .foot a{color:var(--muted)}
 .social{display:flex;gap:10px;margin-bottom:6px}
 .social a{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--card);border:1px solid var(--line);transition:all .15s}
@@ -200,7 +205,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .selbar svg{width:18px;height:18px}
 
 /* botón flotante (móvil) */
-.fab{position:fixed;right:18px;bottom:22px;height:56px;padding:0 22px 0 18px;border-radius:18px;background:var(--grad);color:#fff;display:none;align-items:center;gap:8px;font-weight:600;box-shadow:0 10px 26px rgba(91,110,255,.45);z-index:30;transition:transform .2s}
+.fab{position:fixed;right:18px;bottom:22px;height:56px;padding:0 22px 0 18px;border-radius:18px;background:var(--fill);color:#fff;display:none;align-items:center;gap:8px;font-weight:600;box-shadow:0 10px 26px rgba(91,110,255,.45);z-index:30;transition:transform .2s}
 .fab svg{width:22px;height:22px}
 .fab.away{transform:translateY(160%)}
 
@@ -209,7 +214,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .queue.show{transform:none}
 .qh{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 16px;cursor:pointer}
 .qh b{flex:1;font-size:15px}
-.qh .muted{font-size:12.5px}
+.qh .muted{font-size:13px}
 .qsum{padding:0 16px 12px}
 .qlist{max-height:260px;overflow:auto;border-top:1px solid var(--line)}
 .queue.min .qlist{display:none}
@@ -221,7 +226,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .mup .cv svg{width:20px;height:20px}
 .mup .pr{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(127,127,127,.15)}
 .mup .pr i{display:block;height:100%;background:linear-gradient(90deg,var(--a),var(--b));transition:width 1s linear}
-.mup .src{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--b);font-weight:600}
+.mup .src{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--b);font-weight:600}
 .mup button.lk.on{color:#ff4d6a}
 .mup button.lk.on svg{fill:currentColor}
 body:has(.mup.show) #list{margin-bottom:96px}
@@ -229,7 +234,7 @@ body:has(.mup.show) #list{margin-bottom:96px}
 .mup.show{transform:translate(-50%,0)}
 .mup .mt{display:flex;flex-direction:column;min-width:0;max-width:240px;margin-right:4px}
 .mup .mt b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mup .mt span{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mup .mt span{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mup button{width:34px;height:34px;border-radius:17px;display:grid;place-items:center;color:var(--text)}
 .mup button svg{width:18px;height:18px}
 .mup button.pp{background:var(--a);color:#fff}
@@ -237,11 +242,11 @@ body:has(.mup.show) #list{margin-bottom:96px}
 #shotc .shimg canvas,#shotc .shimg img{display:block;width:100%;height:auto}
 #shotc .sha{display:flex;gap:8px;align-items:center;padding:10px 12px}
 #shotc .sha label{flex:1;display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
-.vtop .livep{font-size:12.5px;color:var(--ok);white-space:nowrap}
+.vtop .livep{font-size:13px;color:var(--ok);white-space:nowrap}
 .vtop .livep::before{content:"";display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--ok);margin-right:6px;animation:blink 1.4s infinite}
 @keyframes blink{50%{opacity:.3}}
 .vtop .btn.on{background:var(--ok);color:#fff;border-color:transparent}
-.dlf label{display:block;font-size:12.5px;color:var(--muted);margin:10px 0 4px}
+.dlf label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
 .dlf textarea.field{min-height:74px;resize:vertical;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
 .dlf .chk2{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}
 .dlf .chk2 input{width:18px;height:18px;accent-color:var(--a)}
@@ -340,6 +345,16 @@ body:has(.mup.show) #list{margin-bottom:96px}
   .mup{bottom:84px}
   .selbar span.n{display:none}
 }
+
+/* ---------- accesibilidad ---------- */
+:focus-visible{outline:3px solid var(--a);outline-offset:2px;border-radius:8px}
+.pin input:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+.search input:focus-visible{outline:0}
+.search:focus-within{box-shadow:0 0 0 3px var(--a)}
+.ibtn,.sq,.more{min-width:44px;min-height:44px}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
 </style>
 </head>
 <body>
@@ -356,7 +371,7 @@ body:has(.mup.show) #list{margin-bottom:96px}
     <div id="lkick" class="hide"></div>
     <div class="sub" id="lsub"></div>
     <div id="lpin">
-      <div class="pin" id="pin"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"></div>
+      <div class="pin" id="pin" role="group"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"><input inputmode="numeric" maxlength="1" autocomplete="off"></div>
     </div>
     <div class="lmsg" id="lmsg"></div>
     <div class="hint" id="lhint"></div>
@@ -378,7 +393,7 @@ body:has(.mup.show) #list{margin-bottom:96px}
   <div class="bar2">
     <button class="sq" id="bUp"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
     <div class="crumbs" id="crumbs"></div>
-    <div class="search" id="search"><button class="lens" id="sLens"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><input id="q" type="text" autocomplete="off" enterkeyhint="search"><button class="x" id="sX"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="search" id="search"><button class="lens" id="sLens"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><input id="q" type="search" autocomplete="off" enterkeyhint="search"><button class="x" id="sX"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   </div>
   <div class="tools" id="tools"></div>
   <div id="list"></div>
@@ -410,7 +425,7 @@ es:{
  noConsole:"No se encuentra la consola. Comprueba que Cloud3DS sigue abierto y que ambos dispositivos están en la misma red Wi-Fi.", qrOld:"Este código QR ha caducado. Introduce el PIN de la consola.",
  home:"Inicio", shots:"Capturas", photos:"Fotos", cias:"CIAs", hb:"Homebrew", saves:"Partidas",
  free:"%1 libres de %2", upload:"Subir", uploadFolder:"Subir carpeta", newFolder:"Nueva carpeta", select:"Seleccionar",
- sortName:"Nombre", sortDate:"Fecha", sortSize:"Tamaño", search:"Buscar aquí",
+ sortName:"Nombre", sortDate:"Fecha", sortSize:"Tamaño", search:"Buscar aquí", clearQ:"Borrar la búsqueda", pinDigit:"Cifra %1 del PIN",
  emptyT:"Carpeta vacía", emptyD:"Se eliminarán definitivamente %1 elementos.", emptyRO:"No hay nada en esta carpeta.",
  noMatch:"No hay resultados para «%1».", missingT:"Esta carpeta aún no existe", missingD:"Puedes crearla ahora para subir tus archivos.", create:"Crear carpeta",
  savesT:"Todavía no hay copias de seguridad", savesD:"Las partidas de los juegos se guardan cifradas dentro de «Nintendo 3DS» y no se pueden abrir como archivos. Crea una copia con Checkpoint o JKSM en la consola y aparecerá aquí.",
@@ -453,7 +468,7 @@ en:{
  noConsole:"Can't find the console. Make sure Cloud3DS is still open and that both devices are on the same Wi-Fi network.", qrOld:"This QR code has expired. Enter the console's PIN.",
  home:"Home", shots:"Screenshots", photos:"Photos", cias:"CIAs", hb:"Homebrew", saves:"Saves",
  free:"%1 free of %2", upload:"Upload", uploadFolder:"Upload folder", newFolder:"New folder", select:"Select",
- sortName:"Name", sortDate:"Date", sortSize:"Size", search:"Search here",
+ sortName:"Name", sortDate:"Date", sortSize:"Size", search:"Search here", clearQ:"Clear search", pinDigit:"PIN digit %1",
  emptyT:"Empty folder", emptyD:"Drag files here or tap “Upload”.", emptyRO:"There's nothing in this folder.",
  noMatch:"No results for “%1”.", missingT:"This folder doesn't exist yet", missingD:"You can create it now to upload your files.", create:"Create folder",
  savesT:"No backups yet", savesD:"Game saves are encrypted inside “Nintendo 3DS” and can't be opened as files. Back them up with Checkpoint or JKSM on the console and they'll show up here.",
@@ -496,7 +511,7 @@ ja:{
  noConsole:"本体が見つかりません。Cloud3DSが開いていて、同じWi-Fiにつながっているか確認してください。", qrOld:"このQRコードは期限切れです。本体のPINを入力してください。",
  home:"ホーム", shots:"スクショ", photos:"写真", cias:"CIA", hb:"Homebrew", saves:"セーブ",
  free:"空き %1 / %2", upload:"アップロード", uploadFolder:"フォルダをアップロード", newFolder:"新しいフォルダ", select:"選択",
- sortName:"名前", sortDate:"日付", sortSize:"サイズ", search:"このフォルダを検索",
+ sortName:"名前", sortDate:"日付", sortSize:"サイズ", search:"このフォルダを検索", clearQ:"検索をクリア", pinDigit:"PINの%1桁目",
  emptyT:"空のフォルダ", emptyD:"ここにファイルをドラッグするか、「アップロード」を押してください。", emptyRO:"このフォルダには何もありません。",
  noMatch:"「%1」に一致する項目はありません。", missingT:"このフォルダはまだありません", missingD:"今すぐ作成して、ファイルをアップロードできます。", create:"フォルダを作成",
  savesT:"バックアップはまだありません", savesD:"ゲームのセーブデータは「Nintendo 3DS」の中で暗号化されていて、ファイルとして開けません。本体でCheckpointかJKSMを使ってバックアップすると、ここに表示されます。",
@@ -687,6 +702,7 @@ function showLogin(connecting,kicked){
 }
 (function pinBoxes(){
  const ins=[...document.querySelectorAll("#pin input")];
+ ins.forEach((el,i)=>el.setAttribute("aria-label",t("pinDigit",String(i+1))));
  ins.forEach((el,i)=>{
   el.addEventListener("input",()=>{
    const v=el.value.replace(/\D/g,"");
@@ -920,7 +936,7 @@ function renderChrome(){
  $("#bUp").disabled=S.path==="/"&&!S.trash&&!S.find&&!S.titles&&!(S.origin&&S.origin.from===S.path);$("#bUp").title=t("back");
  $("#sLens").title=t("search");
  $("#fab").innerHTML=svg("up")+t("upload");$("#fab").classList.toggle("hide",ro||S.trash||$("#app").classList.contains("hide"));
- $("#q").placeholder=t("search");
+ $("#q").placeholder=t("search");$("#q").setAttribute("aria-label",t("search"));$("#search #sX")&&$("#search #sX").setAttribute("aria-label",t("clearQ"));
  $("#foot").innerHTML=`<div class="social">
   <a href="https://github.com/venomshine/Cloud3DS" target="_blank" rel="noopener" title="GitHub" class="gh">${BRAND.gh}</a>
   <a href="https://discord.com/invite/yVKp8JwV4e" target="_blank" rel="noopener" title="Discord" class="dc">${BRAND.dc}</a>
@@ -1004,8 +1020,8 @@ function renderSel(){
   `<button id="sAll">${svg("selall")}${t("all2")}</button>`+
   `<button id="sDl" title="${t(n===1&&files.length===1?"download":"dlZip")}">${svg("down")}</button>`+
   (!S.info.readonly&&files.length&&files.length===n&&files.every(i=>ext(i.n)==="cia")?`<button id="sIns" title="${t("insConsole")}">${svg("app")}</button>`:"")+
-  (S.info.readonly?"":`<button id="sMv" title="${t("moveTo")}">${svg("mv")}</button><button id="sCp" title="${t("copyTo")}">${svg("copy")}</button><button id="sDel">${svg("trash")}</button>`)+
-  `<button id="sX">${svg("x")}</button>`;
+  (S.info.readonly?"":`<button id="sMv" title="${t("moveTo")}">${svg("mv")}</button><button id="sCp" title="${t("copyTo")}">${svg("copy")}</button><button id="sDel" title="${t("del")}">${svg("trash")}</button>`)+
+  `<button id="sX" title="${t("cancel")}">${svg("x")}</button>`;
 }
 $("#selbar").addEventListener("click",e=>{
  const id=(e.target.closest("button")||{}).id;
@@ -1745,6 +1761,9 @@ window.addEventListener("hashchange",()=>{if(/k=[0-9a-f]+/.test(location.hash))b
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("#app").classList.contains("hide"))refreshInfo()});
 
 boot();
+// Nombre para VoiceOver en los botones que solo muestran un icono
+function a11yNames(){document.querySelectorAll("button[title]").forEach(b=>{if(!b.textContent.trim()&&b.getAttribute("aria-label")!==b.title)b.setAttribute("aria-label",b.title)})}
+new MutationObserver(a11yNames).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["title"]});a11yNames();
 </script>
 </body>
 </html>
