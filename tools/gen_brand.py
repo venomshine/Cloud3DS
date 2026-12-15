@@ -2,7 +2,7 @@
 """Genera la marca de i3DS: el icono (48x48) y el banner (256x128) del menú HOME, con la 3DS en dos mitades
 y el corte en la esquina, y los sonidos de banner propuestos (estéreo, 32728 Hz, menos de 3 s).
 Uso: python3 tools/gen_brand.py            -> cia/icon.png y cia/banner.png
-     python3 tools/gen_brand.py --sonidos  -> además, los tres sonidos propuestos en build/marca/
+     python3 tools/gen_brand.py --sonidos  -> además, cia/banner.wav («Cielo», sin eco) y los tres sonidos propuestos en build/marca/
 (el resto de imágenes de la app sale de tools/gen_art.py)"""
 import os, sys, numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -102,18 +102,24 @@ def icon():
     out = Image.new("RGBA", (W, W), (0, 0, 0, 0)); out.paste(im, (0, 0), m)
     out.resize((48, 48), Image.LANCZOS).save(os.path.join(ROOT, "cia", "icon.png"))
 
+def nunito():
+    """Nunito Light (licencia OFL, Google Fonts): NUNITO=/ruta/Nunito-Light.ttf, o instalada en el sistema"""
+    import glob
+    for p in [os.environ.get("NUNITO", "")] + glob.glob("/usr/share/fonts/**/Nunito*Light*.ttf", recursive=True) + glob.glob(os.path.expanduser("~/.fonts/**/Nunito*.ttf"), recursive=True):
+        if p and os.path.exists(p):
+            return p
+    sys.exit("Falta la fuente Nunito Light (Google Fonts). Indica su ruta con NUNITO=/ruta/Nunito-Light.ttf")
+
 def banner():
+    """minimalista: la 3DS en negro a la izquierda e «i3DS» en letra fina y redonda a la derecha, sobre blanco"""
     S = 4; BW, BH = 256 * S, 128 * S
-    b = lin(BW, BH, VIV, 20)
-    sh = Image.new("RGBA", (BW, BH), (255, 255, 255, 0)); ImageDraw.Draw(sh).ellipse([-BW * .2, -BH * .9, BW * .7, BH * .5], fill=(255, 255, 255, 40))
-    b.alpha_composite(sh.filter(ImageFilter.GaussianBlur(20 * S)))
-    gw = 58 * S; cx = BW / 2 - 62 * S; cy = 56 * S
-    g = ds_glyph((BW, BH), cx, cy, gw, BITE)
-    shadow(b, g, 2 * S, 4 * S, 0.22)
-    b.alpha_composite(solid((BW, BH), (255, 255, 255), g))
+    b = lin(BW, BH, [(0, (255, 255, 255)), (1, hexc("#F2F2F7"))], 90)
+    gw = 46 * S; f = F(nunito(), 44 * S)
+    d = ImageDraw.Draw(b); tw = d.textlength("i3DS", font=f)
+    gap = 16 * S; x0 = (BW - (gw + gap + tw)) / 2; cy = BH / 2 + 1 * S
+    b.alpha_composite(solid((BW, BH), (17, 17, 17), ds_glyph((BW, BH), x0 + gw / 2, cy, gw, BITE)))
     d = ImageDraw.Draw(b)
-    word(d, (cx + gw * 0.5 + 12 * S, cy + 2 * S), "i3DS", 42 * S, (255, 255, 255))
-    word(d, (BW / 2, 104 * S), "Tu nube en la consola", 12 * S, (240, 244, 255), "mm", FS)
+    d.text((x0 + gw + gap, cy), "i3DS", font=f, fill=(17, 17, 17), anchor="lm")
     b.resize((256, 128), Image.LANCZOS).convert("RGB").save(os.path.join(ROOT, "cia", "banner.png"))
 
 icon()
@@ -136,13 +142,13 @@ def pad(fs, dur, a=0.25, d=1.6):
     for f in fs:
         for det in (-0.6, 0.6): s += np.sin(2 * np.pi * (f + det) * t)
     return s / (2 * len(fs)) * np.minimum(1, t / a) * np.exp(-np.maximum(0, t - a) / d)
-def mix(total, parts):
+def mix(total, parts, echo=True):
     n = int(total * SR); L = np.zeros(n); R = np.zeros(n)
     for start, sig, gain, pan in parts:
         i = int(start * SR); sig = sig[:max(0, n - i)]
         L[i:i + len(sig)] += sig * gain * (1 - pan) ** .5; R[i:i + len(sig)] += sig * gain * (1 + pan) ** .5 / 1.0
     # un poco de eco, como una sala
-    for dl, g in ((0.11, .22), (0.23, .12)):
+    for dl, g in (((0.11, .22), (0.23, .12)) if echo else ()):
         k = int(dl * SR); L[k:] += R[:-k] * g; R[k:] += L[:-k] * g
     st = np.stack([L, R], 1)
     fade = int(0.25 * SR); st[-fade:] *= np.linspace(1, 0, fade)[:, None]
@@ -158,6 +164,10 @@ save_wav(mix(2.4, [(0.00, bell(N(76), 1.6, .45), .8, -.3), (0.13, bell(N(83), 2.
 # 2 · «Cielo»: un arpegio mayor que sube y se queda flotando
 seq = [N(72), N(76), N(79), N(84), N(88)]
 save_wav(mix(2.8, [(i * 0.085, bell(f, 2.4, .55 + i * .15, bright=.8), .7, -.4 + i * .2) for i, f in enumerate(seq)] + [(0.3, pad([N(60), N(67), N(76)], 2.4, .4, 1.4), .5, 0)]), "sonido-2")
+# el elegido para i3DS: «Cielo», sin eco -> cia/banner.wav
+OUT = os.path.join(ROOT, "cia")
+save_wav(mix(2.8, [(i * 0.085, bell(f, 2.4, .55 + i * .15, bright=.8), .7, -.4 + i * .2) for i, f in enumerate(seq)] + [(0.3, pad([N(60), N(67), N(76)], 2.4, .4, 1.4), .5, 0)], echo=False), "banner")
+OUT = os.path.join(ROOT, "build", "marca")
 # 3 · «Consola»: un clic suave, como abrir la tapa, y un acorde brillante
 n = int(0.03 * SR); click = np.random.default_rng(1).standard_normal(n) * np.exp(-np.arange(n) / (0.004 * SR))
 save_wav(mix(2.5, [(0.0, click, .5, 0), (0.06, bell(N(67), 1.8, .5), .6, -.4), (0.06, bell(N(74), 1.9, .55), .55, .4), (0.20, bell(N(79), 2.1, .7), .8, 0), (0.20, bell(N(86), 2.0, .6, bright=.6), .35, .2), (0.2, pad([N(55), N(62), N(71)], 2.2), .35, 0)]), "sonido-3")
