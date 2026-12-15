@@ -29,18 +29,13 @@ jobs:
           # .zcia: con la libzstd de devkitPro si está; sin ella se compila igual
           dkp-pacman -S --noconfirm --needed 3ds-zstd || echo "::warning::sin 3ds-zstd: los .zcia no se podrán instalar"
       - name: bannertool y makerom
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /opt/ctrtools && cd /opt/ctrtools
-          asset() { # la primera descarga de la última versión de $1 cuyo nombre encaja con $2
-            curl -sSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$1/releases/latest" |
-              python3 -c "import json,re,sys; a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(sys.argv[1], x['name'], re.I)]; print(a[0] if a else '')" "$2"
-          }
-          M=$(asset 3DSGuy/Project_CTR 'makerom.*(ubuntu|linux).*zip')
-          echo "makerom: $M"
-          curl -sSL -o m.zip "$M" && unzip -o -q m.zip -d m
-          cp "$(find m -type f -name makerom | head -1)" /usr/local/bin/makerom
+          # makerom: el binario publicado pide una glibc más nueva que la de la imagen, así que se compila aquí
+          git clone --depth 1 https://github.com/3DSGuy/Project_CTR ctr
+          make -C ctr/makerom deps -j"$(nproc)" >/dev/null || true
+          make -C ctr/makerom -j"$(nproc)" >/dev/null
+          cp "$(find ctr/makerom -type f -name makerom -perm -u+x | head -1)" /usr/local/bin/makerom
           # bannertool: su última versión solo trae Windows ya compilado, así que se compila aquí
           git clone --depth 1 --recursive https://github.com/carstene1ns/3ds-bannertool bt
           cmake -S bt -B bt/build -DCMAKE_BUILD_TYPE=Release >/dev/null
