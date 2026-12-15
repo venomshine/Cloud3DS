@@ -157,7 +157,11 @@ def sprites():
     halo_png(256, os.path.join(g, "halo.png"))
 
 if __name__ == "__main__":
-    icon()
-    banner()
+    # el icono y el banner del menú HOME son ahora los de i3DS: tools/gen_brand.py
+    # (icon() y banner() se quedan para rehacer los de Cloud3DS con --cloud3ds)
+    import sys
+    if "--cloud3ds" in sys.argv:
+        icon()
+        banner()
     sprites()
     print("ok")
