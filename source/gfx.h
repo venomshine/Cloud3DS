@@ -20,8 +20,21 @@ typedef struct {
     u32 accent, accent_soft, divider, code_bg, code_text, user_bubble, user_text;
     u32 danger, ok, link, dim, quote_bar;
     u32 warn, accent2, shadow;
+    u32 fill, fill_ok, fill_danger; // fondo de los botones rellenos (con texto blanco encima: 4,5:1 o más)
     bool dark;
 } Theme;
+
+/* Accesibilidad (Ajustes › Accesibilidad). gfx la aplica al dibujar el texto y al animar */
+typedef struct {
+    int text;           // tamaño del texto: 0 normal, 1 grande, 2 muy grande
+    bool bold;          // texto en negrita
+    bool contrast;      // aumentar el contraste
+    bool reduce_motion; // reducir el movimiento
+    bool shapes;        // formas de botón (contorno en los botones de solo texto)
+} A11y;
+extern A11y g_a11y;
+void a11y_set(const A11y *a);   // aplica las opciones (y vuelve a poner el tema)
+float a11y_anim(float speed);   // velocidad de una animación de adorno: 0 con Reducir movimiento
 
 extern Theme T;
 extern C3D_RenderTarget *g_top, *g_bot;
@@ -52,6 +65,7 @@ static inline u32 RGBA(u8 r, u8 g, u8 b, u8 a) { return C2D_Color32(r, g, b, a);
 u32 col_alpha(u32 c, float a);     // multiplica alfa
 u32 col_lerp(u32 a, u32 b, float t);
 u32 col_hex(u32 rgb);              // 0xRRGGBB -> opaco
+u32 col_on(u32 bg);                // blanco o negro: el que mejor se lee sobre bg
 
 // formas
 void draw_rect(float x, float y, float w, float h, u32 c);

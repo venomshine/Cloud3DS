@@ -88,6 +88,8 @@ typedef struct {
 	/* ajustes */
 	int  lang;        /* 0 sistema, 1 es, 2 en, 3 ja */
 	bool light;       /* tema claro */
+	int  a11y_text;   /* Accesibilidad: tamaño del texto (0 normal, 1 grande, 2 muy grande) */
+	bool a11y_bold, a11y_contrast, a11y_motion, a11y_shapes; /* negrita, más contraste, reducir movimiento, formas de botón */
 	bool readonly;
 	bool protect_sys; /* pedir confirmación en carpetas del sistema */
 	bool mdns;        /* responder a «net_name.local» */

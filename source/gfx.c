@@ -42,27 +42,50 @@ static C2D_SpriteSheet s_sprites;   // logo, resplandor y halo (romfs:/gfx/sprit
 static void sprites_load(void);
 
 // colores propios de Cloud3DS (azul marino, tarjetas, azul cielo y violeta)
+A11y g_a11y;
+
+/* paleta inspirada en los colores del sistema de iOS (variantes accesibles): el texto secundario y los colores de
+   estado llegan a 4,5:1 sobre su fondo; con «Aumentar contraste», todos se acercan al texto principal */
 void theme_set(bool dark) {
+    bool hc = g_a11y.contrast;
     T.dark = dark;
     if (dark) {
-        T.bg = col_hex(0x0D121C);       T.bg2 = col_hex(0x131A27);
-        T.surface = col_hex(0x18202E);  T.surface2 = col_hex(0x222B3B);
-        T.pill = col_hex(0x18202E);     T.pill_hi = col_hex(0x2A3446);
-        T.text = col_hex(0xECF0F7);     T.text2 = col_hex(0xB9C2D3);  T.text3 = col_hex(0x8B96AB);
-        T.divider = col_hex(0x2A3446);  T.dim = RGBA(0, 0, 0, 140);   T.shadow = RGBA(0, 0, 0, 70);
+        T.bg = col_hex(0x000000);       T.bg2 = col_hex(0x111113);
+        T.surface = col_hex(0x1C1C1E);  T.surface2 = col_hex(0x2C2C2E);
+        T.pill = col_hex(0x1C1C1E);     T.pill_hi = col_hex(0x3A3A3C);
+        T.text = col_hex(0xFFFFFF);
+        T.text2 = col_hex(hc ? 0xD1D1D6 : 0xAEAEB2);
+        T.text3 = col_hex(hc ? 0xC7C7CC : 0x98989F);
+        T.divider = col_hex(hc ? 0x636366 : 0x38383A);
+        T.dim = RGBA(0, 0, 0, 150);     T.shadow = RGBA(0, 0, 0, 70);
+        T.accent = col_hex(hc ? 0x70B7FF : 0x409CFF); T.accent2 = col_hex(0xDA8FFF);
+        T.ok = col_hex(0x30D158);       T.warn = col_hex(0xFF9F0A);   T.danger = col_hex(hc ? 0xFF8A84 : 0xFF6961);
     } else {
-        T.bg = col_hex(0xF2F5FA);       T.bg2 = col_hex(0xE9EEF6);
-        T.surface = col_hex(0xFFFFFF);  T.surface2 = col_hex(0xE7ECF4);
-        T.pill = col_hex(0xFFFFFF);     T.pill_hi = col_hex(0xD9E0EA);
-        T.text = col_hex(0x161C2A);     T.text2 = col_hex(0x3A4356);  T.text3 = col_hex(0x667085);
-        T.divider = col_hex(0xD9E0EA);  T.dim = RGBA(10, 20, 40, 90); T.shadow = RGBA(16, 32, 64, 28);
+        T.bg = col_hex(0xF2F2F7);       T.bg2 = col_hex(0xE5E5EA);
+        T.surface = col_hex(0xFFFFFF);  T.surface2 = col_hex(0xE5E5EA);
+        T.pill = col_hex(0xFFFFFF);     T.pill_hi = col_hex(0xD1D1D6);
+        T.text = col_hex(0x000000);
+        T.text2 = col_hex(hc ? 0x2C2C2E : 0x48484D);
+        T.text3 = col_hex(hc ? 0x3A3A3C : 0x636366);
+        T.divider = col_hex(hc ? 0x8E8E93 : 0xC6C6C8);
+        T.dim = RGBA(0, 0, 0, 100);     T.shadow = RGBA(0, 0, 0, 28);
+        T.accent = col_hex(0x0040DD);   T.accent2 = col_hex(0x8944AB);
+        T.ok = col_hex(0x007D27);       T.warn = col_hex(0xA05A00);   T.danger = col_hex(0xD70015);
     }
-    T.accent = col_hex(0x3B9CFF);  T.accent2 = col_hex(0x7A5CFF);
-    T.accent_soft = RGBA(0x3B, 0x9C, 0xFF, dark ? 46 : 36);
-    T.ok = col_hex(0x2EC47A);      T.warn = col_hex(0xF5B02E);    T.danger = col_hex(0xF04A5A);
+    T.fill = col_hex(0x0062CC);         T.fill_ok = col_hex(0x248A3D); T.fill_danger = col_hex(0xC0262D);
+    T.accent_soft = col_alpha(T.accent, dark ? 0.22f : 0.14f);
     T.link = T.accent;             T.quote_bar = T.divider;
     T.code_bg = T.bg2;             T.code_text = T.text;          T.user_bubble = T.surface2; T.user_text = T.text;
 }
+
+void a11y_set(const A11y *a) {
+    g_a11y = *a;
+    if (g_a11y.text < 0) g_a11y.text = 0;
+    if (g_a11y.text > 2) g_a11y.text = 2;
+    theme_set(T.dark);
+}
+
+float a11y_anim(float speed) { return g_a11y.reduce_motion ? 0 : speed; }
 
 void gfx_init(void) {
     gfxInitDefault();
@@ -190,6 +213,13 @@ u32 col_lerp(u32 a, u32 b, float t) {
     return r;
 }
 u32 col_hex(u32 rgb) { return C2D_Color32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0xFF); }
+
+static float lin(u32 v) { float c = v / 255.0f; return c <= 0.03928f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
+u32 col_on(u32 bg) {
+    // texto sobre un fondo de color: blanco o negro, el que más contraste dé (WCAG)
+    float L = 0.2126f * lin(bg & 0xFF) + 0.7152f * lin((bg >> 8) & 0xFF) + 0.0722f * lin((bg >> 16) & 0xFF);
+    return (1.05f / (L + 0.05f)) >= ((L + 0.05f) / 0.05f) ? 0xFFFFFFFF : 0xFF000000;
+}
 
 u32 brand_grad(float t) {
     // azul cielo -> violeta -> azul claro -> azul cielo (cíclico)
@@ -392,9 +422,17 @@ u32 utf8_next(const char **pp) {
     return cp;
 }
 
+static float text_lineh_r(float scale);
+static float glyph_w_r(u32 cp, float scale);
+static float text_width_n_r(const char *s, int n, float scale);
+static float text_width_r(const char *s, float scale);
+static void text_draw_r(const char *s, float x, float y, float scale, u32 c);
+static void text_draw_n_r(const char *s, int n, float x, float y, float scale, u32 c);
+static void text_draw_ticker_r(const char *s, float x, float y, float maxw, float scale, u32 c, float t);
+static void text_draw_clip_r(const char *s, float x, float y, float maxw, float scale, u32 c);
 static float cjk_scale(float s);
 // en japonés los kanji van más grandes (ver cjk_scale), así que las líneas necesitan algo más de aire
-float text_lineh(float scale) { return s_lineFeed * (g_lang == LANG_JA ? 0.12f * scale + 0.88f * cjk_scale(scale) : scale); }
+static float text_lineh_r(float scale) { return s_lineFeed * (g_lang == LANG_JA ? 0.12f * scale + 0.88f * cjk_scale(scale) : scale); }
 
 // glifos que la fuente no tiene (p. ej. «¡» en la fuente de algunos emuladores): no se dibujan
 static int s_alter = -1;
@@ -443,8 +481,8 @@ static float cjk_dy(float s) {            // desplazamiento para que compartan l
     return (s - cjk_scale(s)) * s_base * 0.55f;   // se reparte el crecimiento arriba y abajo
 }
 
-float glyph_w(u32 cp, float scale) {
-    if (cp == '\t') return glyph_w(' ', scale) * 4;
+static float glyph_w_r(u32 cp, float scale) {
+    if (cp == '\t') return glyph_w_r(' ', scale) * 4;
     if (is_cjk(cp)) scale = cjk_scale(scale);
     if (cp < 0x800 && s_cw_ok[cp]) return s_cw[cp] * scale;
     if (cp >= 0x800) { GlyphC *g = gcache(cp); if (g->wok) return g->w * scale; }
@@ -496,19 +534,19 @@ static bool text_special(const char *s, int n, float scale) {
     return false;
 }
 
-float text_width_n(const char *s, int n, float scale) {
+static float text_width_n_r(const char *s, int n, float scale) {
     float w = 0;
     const char *p = s, *e = s + n;
     u32 prev = 0;
     while (p < e && *p) {
         u32 cp = utf8_next(&p);
         if (cp == '\n') break;
-        w += glyph_w(cp, scale) - kern_pair(prev, cp, scale);
+        w += glyph_w_r(cp, scale) - kern_pair(prev, cp, scale);
         prev = cp;
     }
     return w;
 }
-float text_width(const char *s, float scale) { return text_width_n(s, (int)strlen(s), scale); }
+static float text_width_r(const char *s, float scale) { return text_width_n_r(s, (int)strlen(s), scale); }
 
 // el búfer de órdenes de la GPU de este fotograma: una página web con mucho texto pide muchas (cada cambio
 // de hoja de letras es una). Lleno del todo, libctru para la consola: casi lleno, lo que falta no se pinta
@@ -525,9 +563,11 @@ static void text_draw_raw(const char *s, float x, float y, float scale, u32 c) {
         C2D_TextParse(&t, s_tbuf, s);
     }
     C2D_DrawText(&t, C2D_WithColor, x, y, Z, scale, scale, c);
+    if (g_a11y.bold) // negrita: el mismo texto otra vez, medio píxel a la derecha
+        C2D_DrawText(&t, C2D_WithColor, x + 0.6f, y, Z, scale, scale, c);
 }
 
-void text_draw(const char *s, float x, float y, float scale, u32 c) {
+static void text_draw_r(const char *s, float x, float y, float scale, u32 c) {
     if (!s || !*s) return;
     int n = (int)strlen(s);
     if (!text_special(s, n, scale)) { text_draw_raw(s, x, y, scale, c); return; }
@@ -541,7 +581,7 @@ void text_draw(const char *s, float x, float y, float scale, u32 c) {
     float bs = cjk_scale(scale), dy = cjk_dy(scale);
 #define FLUSH() do { if (sl) { seg[sl] = 0; \
         if (segcjk) text_draw_raw(seg, cx, y + dy, bs, c); else text_draw_raw(seg, cx, y, scale, c); \
-        cx += text_width_n(seg, sl, scale); sl = 0; } } while (0)
+        cx += text_width_n_r(seg, sl, scale); sl = 0; } } while (0)
     while (*p) {
         const char *q = p;
         u32 cp = utf8_next(&q);
@@ -551,7 +591,7 @@ void text_draw(const char *s, float x, float y, float scale, u32 c) {
         if (cp == '\n' || k > 0 || miss || sl > 500 || (sl && cj != segcjk)) {
             FLUSH();
             cx -= k;
-            if (cp == '\n') { y += text_lineh(scale); cx = x; prev = 0; p = q; continue; }
+            if (cp == '\n') { y += text_lineh_r(scale); cx = x; prev = 0; p = q; continue; }
         }
         if (!sl) segcjk = cj;
         if (!miss) { memcpy(seg + sl, p, q - p); sl += (int)(q - p); }
@@ -563,20 +603,20 @@ void text_draw(const char *s, float x, float y, float scale, u32 c) {
 #undef FLUSH
 }
 
-void text_draw_n(const char *s, int n, float x, float y, float scale, u32 c) {
+static void text_draw_n_r(const char *s, int n, float x, float y, float scale, u32 c) {
     char tmp[512];
     if (n <= 0) return;
     if (n > (int)sizeof(tmp) - 1) n = sizeof(tmp) - 1;
     memcpy(tmp, s, n);
     tmp[n] = 0;
-    text_draw(tmp, x, y, scale, c);
+    text_draw_r(tmp, x, y, scale, c);
 }
 
-void text_draw_center(const char *s, float cx, float y, float scale, u32 c) {
-    text_draw(s, cx - text_width(s, scale) / 2, y, scale, c);
+static void text_draw_center_r(const char *s, float cx, float y, float scale, u32 c) {
+    text_draw_r(s, cx - text_width_r(s, scale) / 2, y, scale, c);
 }
-void text_draw_right(const char *s, float rx, float y, float scale, u32 c) {
-    text_draw(s, rx - text_width(s, scale), y, scale, c);
+static void text_draw_right_r(const char *s, float rx, float y, float scale, u32 c) {
+    text_draw_r(s, rx - text_width_r(s, scale), y, scale, c);
 }
 
 bool g_clip_ell;
@@ -586,16 +626,17 @@ bool g_clip_ell;
 
 #define TICK_SPEED 32.0f /* píxeles por segundo */
 
-float text_ticker_time(const char *s, float maxw, float scale) {
-    float over = text_width(s, scale) - maxw;
+static float text_ticker_time_r(const char *s, float maxw, float scale) {
+    float over = text_width_r(s, scale) - maxw;
     return over > 0 ? 2 * TICK_HOLD + over / TICK_SPEED : 0;
 }
 
 /* un texto que no cabe se desplaza solo para poder leerlo entero: parado, se desliza suave (píxel a píxel, recortado
  * por los bordes de su hueco) hasta el final, parado otra vez y vuelve a empezar (t: segundos) */
-void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, u32 c, float t) {
-    float tw = text_width(s, scale);
-    if (tw <= maxw) { text_draw(s, x, y, scale, c); return; }
+static void text_draw_ticker_r(const char *s, float x, float y, float maxw, float scale, u32 c, float t) {
+    float tw = text_width_r(s, scale);
+    if (tw <= maxw) { text_draw_r(s, x, y, scale, c); return; }
+    if (g_a11y.reduce_motion) t = 0; // Reducir movimiento: quieto, con el principio a la vista
     float over = tw - maxw, run = over / TICK_SPEED, cycle = 2 * TICK_HOLD + run, ph = fmodf(t, cycle);
     float u = ph < TICK_HOLD ? 0 : ph < TICK_HOLD + run ? (ph - TICK_HOLD) / run : 1;
     u = u * u * (3 - 2 * u); // (arranca y frena suave)
@@ -605,7 +646,7 @@ void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, 
     float skip = 0;
     while (*p) {
         const char *q = p;
-        float gw = glyph_w(utf8_next(&q), scale);
+        float gw = glyph_w_r(utf8_next(&q), scale);
         if (skip + gw > off)
             break;
         skip += gw, p = q;
@@ -617,10 +658,10 @@ void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, 
         u32 cp = utf8_next(&q);
         if (cp == '\n')
             break;
-        w += glyph_w(cp, scale), e = q;
+        w += glyph_w_r(cp, scale), e = q;
     }
     // el recorte: el hueco del texto, dentro del que ya hubiera
-    float lh = text_lineh(scale), cx0 = x, cy0 = y - 2, cx1 = x + maxw, cy1 = y + lh + 2;
+    float lh = text_lineh_r(scale), cx0 = x, cy0 = y - 2, cx1 = x + maxw, cy1 = y + lh + 2;
     if (s_clipr.on) {
         cx0 = fmaxf(cx0, s_clipr.x), cy0 = fmaxf(cy0, s_clipr.y);
         cx1 = fminf(cx1, s_clipr.x + s_clipr.w), cy1 = fminf(cy1, s_clipr.y + s_clipr.h);
@@ -628,7 +669,7 @@ void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, 
     if (cx1 <= cx0 || cy1 <= cy0)
         return;
     scissor(cx0, cy0, cx1 - cx0, cy1 - cy0);
-    text_draw_n(p, (int)(e - p), x - (off - skip), y, scale, c);
+    text_draw_n_r(p, (int)(e - p), x - (off - skip), y, scale, c);
     if (s_clipr.on)
         scissor(s_clipr.x, s_clipr.y, s_clipr.w, s_clipr.h);
     else {
@@ -637,20 +678,20 @@ void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, 
     }
 }
 
-void text_draw_clip(const char *s, float x, float y, float maxw, float scale, u32 c) {
-    if (text_width(s, scale) <= maxw) { text_draw(s, x, y, scale, c); return; }
-    if (!g_clip_ell) { // se lee entero desplazándose (salvo en las filas no marcadas de una lista)
-        text_draw_ticker(s, x, y, maxw, scale, c, (float)(osGetTime() % 3600000) / 1000.0f);
+static void text_draw_clip_r(const char *s, float x, float y, float maxw, float scale, u32 c) {
+    if (text_width_r(s, scale) <= maxw) { text_draw_r(s, x, y, scale, c); return; }
+    if (!g_clip_ell && !g_a11y.reduce_motion) { // se lee entero desplazándose (salvo en las filas no marcadas de una lista)
+        text_draw_ticker_r(s, x, y, maxw, scale, c, (float)(osGetTime() % 3600000) / 1000.0f);
         return;
     }
-    float ell = glyph_w('.', scale) * 3;
+    float ell = glyph_w_r('.', scale) * 3;
     float w = 0;
     const char *p = s, *last = s;
     while (*p) {
         const char *q = p;
         u32 cp = utf8_next(&q);
         if (cp == '\n') break;
-        float gw = glyph_w(cp, scale);
+        float gw = glyph_w_r(cp, scale);
         if (w + gw + ell > maxw) break;
         w += gw; p = q; last = p;
     }
@@ -659,12 +700,12 @@ void text_draw_clip(const char *s, float x, float y, float maxw, float scale, u3
     if (n > 500) n = 500;
     memcpy(tmp, s, n);
     strcpy(tmp + n, "...");
-    text_draw(tmp, x, y, scale, c);
+    text_draw_r(tmp, x, y, scale, c);
 }
 
 // texto con degradado animado (cada glifo un color)
-void text_draw_grad(const char *s, float x, float y, float scale, float phase, float alpha) {
-    float total = text_width(s, scale);
+static void text_draw_grad_r(const char *s, float x, float y, float scale, float phase, float alpha) {
+    float total = text_width_r(s, scale);
     float cx = x;
     const char *p = s;
     char g[8];
@@ -677,7 +718,7 @@ void text_draw_grad(const char *s, float x, float y, float scale, float phase, f
         if (glyph_missing(cp) && glyph_subst(cp)) g[utf8_encode(glyph_subst(cp), g)] = 0;
         cx -= kern_pair(prev, cp, scale);
         prev = cp;
-        float gw = glyph_w(cp, scale);
+        float gw = glyph_w_r(cp, scale);
         float t = total > 0 ? (cx - x) / total : 0;
         u32 c = col_alpha(brand_grad(t * 0.6f + phase), alpha);
         if (cp != ' ' && gw > 0) {
@@ -690,10 +731,10 @@ void text_draw_grad(const char *s, float x, float y, float scale, float phase, f
 }
 
 // envoltura simple de palabras (para etiquetas/descripciones); devuelve nº de líneas
-int text_wrap_lines(const char *s, float maxw, float scale, int maxlines, float x, float y, u32 c, bool draw) {
+static int text_wrap_lines_r(const char *s, float maxw, float scale, int maxlines, float x, float y, u32 c, bool draw) {
     int lines = 0;
     const char *p = s;
-    float lh = text_lineh(scale);
+    float lh = text_lineh_r(scale);
     while (*p && lines < maxlines) {
         const char *ls = p, *lastbreak = NULL, *q = p;
         float w = 0;
@@ -701,7 +742,7 @@ int text_wrap_lines(const char *s, float maxw, float scale, int maxlines, float 
             const char *n = q;
             u32 cp = utf8_next(&n);
             if (cp == '\n') { lastbreak = q; break; }
-            float gw = glyph_w(cp, scale);
+            float gw = glyph_w_r(cp, scale);
             if (w + gw > maxw) break;
             if (cp == ' ') lastbreak = q;
             w += gw; q = n;
@@ -718,13 +759,39 @@ int text_wrap_lines(const char *s, float maxw, float scale, int maxlines, float 
             char tmp[512]; int n = (int)(strlen(ls) < 500 ? strlen(ls) : 500);
             memcpy(tmp, ls, n); tmp[n] = 0;
             for (int i = 0; i < n; i++) if (tmp[i] == '\n') tmp[i] = ' ';
-            text_draw_clip(tmp, x, y + lines * lh, maxw, scale, c);
-        } else if (draw) text_draw_n(ls, (int)(le - ls), x, y + lines * lh, scale, c);
+            text_draw_clip_r(tmp, x, y + lines * lh, maxw, scale, c);
+        } else if (draw) text_draw_n_r(ls, (int)(le - ls), x, y + lines * lh, scale, c);
         lines++;
         p = le;
         while (*p == ' ' || *p == '\n') p++;
     }
     return lines;
+}
+
+
+/* ---------------------------------------------------------------- tamaño del texto (Accesibilidad)
+ * Cada función pública convierte la escala una sola vez y trabaja con la versión _r (escala ya convertida):
+ * el texto pequeño de la interfaz no baja de TS_MIN y todo crece con «Texto más grande» */
+#define TS_MIN 0.40f
+static float fs(float s) {
+    static const float mult[3] = {1.0f, 1.15f, 1.3f};
+    if (s >= 0.3f && s < TS_MIN) s = TS_MIN;
+    return s * mult[g_a11y.text];
+}
+float text_lineh(float scale) { return text_lineh_r(fs(scale)); }
+float glyph_w(u32 cp, float scale) { return glyph_w_r(cp, fs(scale)); }
+float text_width_n(const char *s, int n, float scale) { return text_width_n_r(s, n, fs(scale)); }
+float text_width(const char *s, float scale) { return text_width_r(s, fs(scale)); }
+void text_draw(const char *s, float x, float y, float scale, u32 c) { text_draw_r(s, x, y, fs(scale), c); }
+void text_draw_n(const char *s, int n, float x, float y, float scale, u32 c) { text_draw_n_r(s, n, x, y, fs(scale), c); }
+void text_draw_center(const char *s, float cx, float y, float scale, u32 c) { text_draw_center_r(s, cx, y, fs(scale), c); }
+void text_draw_right(const char *s, float rx, float y, float scale, u32 c) { text_draw_right_r(s, rx, y, fs(scale), c); }
+void text_draw_clip(const char *s, float x, float y, float maxw, float scale, u32 c) { text_draw_clip_r(s, x, y, maxw, fs(scale), c); }
+void text_draw_ticker(const char *s, float x, float y, float maxw, float scale, u32 c, float t) { text_draw_ticker_r(s, x, y, maxw, fs(scale), c, t); }
+float text_ticker_time(const char *s, float maxw, float scale) { return g_a11y.reduce_motion ? 0 : text_ticker_time_r(s, maxw, fs(scale)); }
+void text_draw_grad(const char *s, float x, float y, float scale, float phase, float alpha) { text_draw_grad_r(s, x, y, fs(scale), phase, alpha); }
+int text_wrap_lines(const char *s, float maxw, float scale, int maxlines, float x, float y, u32 c, bool draw) {
+    return text_wrap_lines_r(s, maxw, fs(scale), maxlines, x, y, c, draw);
 }
 
 // ---------------------------------------------------------------- animación

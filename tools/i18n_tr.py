@@ -2035,9 +2035,6 @@ TR = {
     'No hay juegos ni apps instalados en la SD':
         ('No games or apps installed on the SD',
          'SDにインストールされたゲームやアプリはありません'),
-    'Desinstalado: %s':
-        ('Uninstalled: %s',
-         'アンインストールしました：%s'),
     'No se pudo desinstalar':
         ("Couldn't uninstall it",
          'アンインストールできませんでした'),
@@ -2512,15 +2509,6 @@ TR = {
     'Contenido descargable':
         ('Downloadable content',
          '追加コンテンツ'),
-    'Desinstalando «%s»':
-        ('Uninstalling "%s"',
-         '「%s」をアンインストール中'),
-    'Borrando: %s (%s) · paso %d de %d · %s':
-        ('Deleting: %s (%s) · step %d of %d · %s',
-         '削除中: %s (%s) · %d/%d · %s'),
-    'Borrando: %s (%s) · %s':
-        ('Deleting: %s (%s) · %s',
-         '削除中: %s (%s) · %s'),
     'Servidor apagado':
         ('Server off',
          'サーバーはオフ'),
@@ -2545,21 +2533,6 @@ TR = {
     'Actualizando Cloud3DS':
         ('Updating Cloud3DS',
          'Cloud3DSを更新中'),
-    'Datos extra de «%s»':
-        ('Extra data of "%s"',
-         '「%s」の追加データ'),
-    'Actualización de «%s»':
-        ('Update of "%s"',
-         '「%s」の更新データ'),
-    'DLC de «%s»':
-        ('DLC of "%s"',
-         '「%s」のDLC'),
-    'Copiando los datos extra (%s) · %s':
-        ('Copying the extra data (%s) · %s',
-         '追加データをコピー中(%s)· %s'),
-    'Borrando los datos extra · %s':
-        ('Deleting the extra data · %s',
-         '追加データを削除中 · %s'),
     'Actualización desinstalada':
         ('Update uninstalled',
          '更新データを削除しました'),
@@ -3037,9 +3010,6 @@ TR = {
     'y %d más en espera':
         ('and %d more waiting',
          'ほか%d件が待機中'),
-    'Eliminar el archivo .cia después de instalarlo':
-        ('Delete the .cia after installing it',
-         'インストール後に .cia を削除'),
     'Instalando. El archivo .cia se eliminará al terminar.':
         ('Installing. The .cia file will be deleted when finished.',
          'インストール中… 完了後に .cia を削除します'),
@@ -3067,18 +3037,6 @@ TR = {
     'Apoyar el desarrollo':
         ('Support development',
          '開発を支援'),
-    'NO INTERRUMPAS LA OPERACIÓN':
-        ('DO NOT INTERRUPT',
-         '操作を中断しないでください'),
-    'Instalación en curso. No apagues la consola, no extraigas la tarjeta SD ni pulses HOME: si se interrumpe, la instalación podría quedar dañada.':
-        ('Installation in progress. Do not turn off the console, remove the SD card or press HOME: if interrupted, the installation could be damaged.',
-         'インストール中です。電源を切ったり、SDカードを抜いたり、HOMEボタンを押したりしないでください。中断するとインストールが破損するおそれがあります。'),
-    'No apagues la consola, no extraigas la tarjeta SD ni pulses HOME. Si se interrumpe, la lista de títulos de la consola podría quedar dañada.':
-        ("Do not turn off the console, remove the SD card or press HOME. If interrupted, the console's title list could be damaged.",
-         '電源を切ったり、SDを抜いたり、HOMEを押したりしないでください。途中で止まると、本体のソフト一覧が壊れることがあります。'),
-    'Cloud3DS continuará automáticamente al terminar.':
-        ('Cloud3DS will continue automatically when finished.',
-         '終わるとCloud3DSは自動で戻ります。'),
     'No se pudo crear la copia de seguridad. No se ha eliminado nada.':
         ('The backup could not be created. Nothing was deleted.',
          'バックアップできなかったため、何も削除していません'),
@@ -3493,4 +3451,139 @@ TR = {
     'Descarga archivos desde un enlace o un código QR y consulta los archivos descargados (carpeta /Downloads). Los CIA se instalan durante la descarga.':
         ('Download files from a link or a QR code and browse downloaded files (/Downloads folder). CIA files are installed while downloading.',
          'リンクやQRコードからダウンロードし、ダウンロードしたものを開けます(/Downloadsフォルダ)。CIAはダウンロード中にインストールされます。'),
+    '¿Instalar «%s»?':
+        ('Install «%s»?',
+         '「%s」をインストールしますか?'),
+    'Borrar el .cia al terminar':
+        ('Delete the .cia when done',
+         '完了後に.ciaを削除'),
+    '%s · quedan %d s':
+        ('%s · %d s left',
+         '%s · 残り%d秒'),
+    '%s · quedan %d min':
+        ('%s · %d min left',
+         '%s · 残り%d分'),
+    'Tardó %d:%02d':
+        ('Took %d:%02d',
+         '所要時間 %d:%02d'),
+    'Instalación':
+        ('Installation',
+         'インストール'),
+    'Desinstalación':
+        ('Uninstall',
+         'アンインストール'),
+    'Descargando e instalando':
+        ('Downloading and installing',
+         'ダウンロードしながらインストール中'),
+    '%d %% · %s de %s':
+        ('%d %% · %s of %s',
+         '%d %% · %s / %s'),
+    'Preparando…':
+        ('Preparing…',
+         '準備中…'),
+    'Borrando los datos extra':
+        ('Deleting extra data',
+         '追加データを削除中'),
+    'Desinstalando':
+        ('Uninstalling',
+         'アンインストール中'),
+    'Paso %d de %d':
+        ('Step %d of %d',
+         'ステップ %d / %d'),
+    'No se instaló':
+        ('Not installed',
+         'インストールできませんでした'),
+    'Desinstalado':
+        ('Uninstalled',
+         'アンインストールしました'),
+    'Ya está en el menú HOME.':
+        ('It is now on the HOME Menu.',
+         'HOMEメニューに追加されました。'),
+    'No apagues la consola':
+        ('Do not turn off the console',
+         '本体の電源を切らないでください'),
+    'Tampoco quites la tarjeta SD ni pulses HOME. Cloud3DS seguirá solo al terminar.':
+        ('Do not remove the SD card or press HOME either. Cloud3DS will continue on its own when it finishes.',
+         'SDカードを抜いたりHOMEボタンを押したりしないでください。完了するとCloud3DSは自動で続行します。'),
+    'Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. Cloud3DS seguirá solo al terminar.':
+        ('Do not remove the SD card or press HOME either: the title list could be damaged. Cloud3DS will continue on its own when it finishes.',
+         'SDカードを抜いたりHOMEボタンを押したりしないでください。タイトル一覧が破損するおそれがあります。完了するとCloud3DSは自動で続行します。'),
+    'Instalado · versión %s':
+        ('Installed · version %s',
+         'インストール済み · バージョン %s'),
+    'No se pudo completar la instalación. El juego no ha cambiado.':
+        ('The installation could not be completed. The game has not changed.',
+         'インストールを完了できませんでした。ゲームは変更されていません。'),
+    'Descarga cancelada. No se ha instalado nada.':
+        ('Download canceled. Nothing was installed.',
+         'ダウンロードをキャンセルしました。何もインストールされていません。'),
+    'Se ha borrado de la consola.':
+        ('It has been removed from the console.',
+         '本体から削除しました。'),
+    'No se ha completado. Vuelve a intentarlo desde Títulos.':
+        ('It did not finish. Try again from Titles.',
+         '完了しませんでした。「タイトル」からもう一度お試しください。'),
+    'Muy grande':
+        ('Extra large',
+         '特大'),
+    'Grande':
+        ('Large',
+         '大'),
+    'Ahora: %s':
+        ('Now: %s',
+         '現在: %s'),
+    'Texto más grande':
+        ('Larger Text',
+         'さらに大きな文字'),
+    'Agranda el texto de toda la consola. Lo que no quepa en su sitio se desplaza para leerlo entero o pasa a la línea siguiente.':
+        ('Makes text larger across the console. Text that does not fit scrolls so you can read it all, or wraps to the next line.',
+         '本体全体の文字を大きくします。収まらない文字はスクロールして全体を読めるか、次の行に折り返します。'),
+    'Texto en negrita':
+        ('Bold Text',
+         '文字を太くする'),
+    'Dibuja todo el texto más grueso, para leerlo mejor en las pantallas pequeñas.':
+        ('Draws all text thicker so it is easier to read on the small screens.',
+         '小さな画面でも読みやすいよう、すべての文字を太く表示します。'),
+    'Aumentar contraste':
+        ('Increase Contrast',
+         'コントラストを上げる'),
+    'Oscurece o aclara los textos secundarios y las líneas para que se distingan mejor del fondo.':
+        ('Darkens or lightens secondary text and lines so they stand out from the background.',
+         '補助的な文字や線を濃く(または明るく)して、背景と区別しやすくします。'),
+    'Reducir movimiento':
+        ('Reduce Motion',
+         '視差効果を減らす'),
+    'Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...».':
+        ('Removes spinning, pulsing and self-scrolling text. Long names end in «...».',
+         '回転や点滅、自動でスクロールする文字をなくします。長い名前は「...」で省略します。'),
+    'Formas de botón':
+        ('Button Shapes',
+         'ボタンの形'),
+    'Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado.':
+        ('Outlines buttons that are only text, and marks switches with «I» and «O» for on and off.',
+         '文字だけのボタンを枠で囲み、スイッチのオン・オフを「I」と「O」で示します。'),
+    'Accesibilidad':
+        ('Accessibility',
+         'アクセシビリティ'),
+    'A para cambiar el tamaño':
+        ('A to change the size',
+         'Aでサイズを変更'),
+    'Todo el texto más grueso':
+        ('All text thicker',
+         'すべての文字を太く'),
+    'Textos y líneas más marcados':
+        ('Stronger text and lines',
+         '文字と線をくっきり'),
+    'Sin giros ni texto que se mueve':
+        ('No spinning or moving text',
+         '回転や動く文字なし'),
+    'Contornos e interruptores I/O':
+        ('Outlines and I/O switches',
+         '枠とI/Oスイッチ'),
+    'Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS.':
+        ('Larger or bold text, more contrast, less motion and button shapes, like on iOS.',
+         'iOSのように、大きな文字や太字、コントラスト、視差効果の軽減、ボタンの形を設定できます。'),
+    'Texto, contraste y movimiento':
+        ('Text, contrast and motion',
+         '文字、コントラスト、動き'),
 }

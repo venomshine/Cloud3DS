@@ -109,9 +109,9 @@ static void settings_sub_top(float a);
 #define ABOUT_TEXT "Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones."
 
 enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
-enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN };
+enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y };
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
-enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
+enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
 enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL };
 
@@ -167,7 +167,7 @@ static void cl_bottom(void);
 static struct {
 	int tab, page;
 	float tab_anim;
-	List list[TAB_COUNT + 5];   // una por pestaña y por subpágina de Ajustes
+	List list[TAB_COUNT + 6];   // una por pestaña y por subpágina de Ajustes
 	bool buttons;                // la última interacción fue con botones (se ve la selección)
 	float t_ro, t_prot;          // animación de los interruptores
 	int dlg_arg;
@@ -372,7 +372,13 @@ static void toggle(float x, float y, float anim)
 {
 	float w = 36, h = 20;
 	u32 off = col_lerp(T.surface2, T.text3, 0.45f);
-	draw_rrect(x, y, w, h, h / 2, col_lerp(off, T.accent, anim));
+	draw_rrect(x, y, w, h, h / 2, col_lerp(off, T.fill_ok, anim)); // (verde, como en iOS)
+	if (g_a11y.shapes) { // Formas de botón: «I» encendido, «O» apagado, sin depender del color
+		if (anim > 0.5f)
+			draw_rect(x + 9, y + 6, 1.5f, h - 12, 0xFFFFFFFF);
+		else
+			draw_ring(x + w - 10, y + h / 2, 3.5f, 1.2f, T.text);
+	}
 	draw_circle(x + 10 + (w - 20) * anim, y + h / 2, 7.5f, 0xFFFFFFFF);
 }
 
@@ -736,7 +742,7 @@ static void install_top(float a)
 static void ins_button(float y, const char *glyph, const char *label, u32 fg, u32 bg, bool on)
 {
 	bool p = on && touch_in(INS_BX, y, INS_BW, 36);
-	draw_rrect(INS_BX, y, INS_BW, 36, 18, p ? col_lerp(bg, T.text, 0.15f) : on ? bg : T.surface2);
+	draw_rrect(INS_BX, y, INS_BW, 36, 12, p ? col_lerp(bg, T.text, 0.15f) : on ? bg : T.surface2);
 	char t[96];
 	snprintf(t, sizeof t, "%s %s", glyph, label);
 	text_draw_center(t, BOT_W / 2, y + (36 - text_lineh(0.48f)) / 2, 0.48f, on ? fg : T.text3);
@@ -762,10 +768,10 @@ static int ins_buttons(InsBtn *b)
 		}
 	int n = 0;
 	const InsReq *f = ins_first_pending();
-	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar Cloud3DS") : _("Instalar"), 0xFFFFFFFF, T.ok, can, INS_ACCEPT, KEY_A};
+	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar Cloud3DS") : _("Instalar"), 0xFFFFFFFF, T.fill, can, INS_ACCEPT, KEY_A};
 	if (up) {
 		b[n++] = (InsBtn){GLYPH_X, _("Solo guardar en la SD"), T.text, T.surface2, true, INS_KEEP, KEY_X};
-		b[n++] = (InsBtn){GLYPH_B, _("Cancelar la copia"), T.danger, col_alpha(T.danger, 0.16f), true, INS_REJECT, KEY_B};
+		b[n++] = (InsBtn){GLYPH_B, _("Cancelar la copia"), T.danger, T.surface2, true, INS_REJECT, KEY_B};
 	} else {
 		b[n++] = (InsBtn){GLYPH_B, _("Cerrar"), T.text, T.surface2, true, INS_REJECT, KEY_B};
 	}
@@ -788,7 +794,7 @@ static float ins_card_h(int n)
 
 static float ins_card_y(int n)
 {
-	return (SCR_H - ins_card_h(n)) / 2;
+	return SCR_H - 8 - ins_card_h(n); // abajo, como una hoja de iOS
 }
 
 static void install_card(void)
@@ -801,19 +807,28 @@ static void install_card(void)
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 	InsBtn b[3];
 	int n = ins_buttons(b);
-	float y = ins_card_y(n) + (1 - a) * 30, ch = ins_card_h(n);
-	draw_rrect(10, y + 3, BOT_W - 20, ch, 16, col_alpha(T.shadow, a));
-	draw_rrect(10, y, BOT_W - 20, ch, 16, T.surface);
+	float y = ins_card_y(n) + (g_a11y.reduce_motion ? 0 : (1 - a) * 30), ch = ins_card_h(n);
+	draw_rrect(8, y + 3, BOT_W - 16, ch, 20, col_alpha(T.shadow, a));
+	draw_rrect(8, y, BOT_W - 16, ch, 20, T.surface);
 	if (!r)
 		return;
 	char title[96];
 	if (U.ins_pend > 1)
 		snprintf(title, sizeof title, _("%d CIA para instalar"), U.ins_pend);
+	else if (r->title[0])
+		snprintf(title, sizeof title, _("¿Instalar «%s»?"), r->title);
 	else
 		util_strlcpy(title, _("¿Instalar este CIA?"), sizeof title);
-	text_draw_center(title, BOT_W / 2, y + 12, TS_TITLE, T.text);
-	// nombres de los que esperan
+	text_draw_center_clip(title, BOT_W / 2, y + 12, BOT_W - 40, TS_TITLE, T.text);
+	// nombres de los que esperan (con uno solo, ya va en la pregunta: quién lo publica y cuánto ocupa)
 	int shown = 0;
+	if (U.ins_pend == 1 && r->title[0]) {
+		char sz[24], l[120];
+		util_fmt_size(sz, sizeof sz, r->size);
+		snprintf(l, sizeof l, "%s%s%s", r->publisher, r->publisher[0] ? " · " : "", sz);
+		text_draw_center_clip(l, BOT_W / 2, y + 36, BOT_W - 60, TS_SUB, T.text2);
+		shown = 2;
+	}
 	for (int i = 0; i < U.ins_n && shown < 2; i++)
 		if (U.ins[i].st == INS_PENDING) {
 			text_draw_center_clip(U.ins[i].title, BOT_W / 2, y + 36 + shown * 16, BOT_W - 60, TS_SUB, T.text3);
@@ -822,13 +837,11 @@ static void install_card(void)
 	float by = y + 76;
 	if (ins_up()) { // lo recibido: ¿se borra el .cia al instalarlo? (lo decide quien instala; se recuerda)
 		bool on = V.ins_del;
-		float cx = INS_BX + 10, cy = by + 4;
-		draw_rrect(cx, cy, 16, 16, 4, on ? T.ok : T.surface2);
-		if (on)
-			draw_icon(IC_CHECK, cx + 8, cy + 8, 11, 0xFFFFFFFF);
+		float cy = by + 2;
+		toggle(INS_BX + INS_BW - 36, cy, on ? 1 : 0); // un interruptor, como en Ajustes
 		char t[96];
-		snprintf(t, sizeof t, "%s %s", GLYPH_Y, _("Eliminar el archivo .cia después de instalarlo"));
-		text_draw_clip(t, cx + 24, cy + (16 - text_lineh(TS_SUB)) / 2, INS_BW - 40, TS_SUB, on ? T.text : T.text2);
+		snprintf(t, sizeof t, "%s %s", GLYPH_Y, _("Borrar el .cia al terminar"));
+		text_draw_clip(t, INS_BX + 4, cy + (20 - text_lineh(TS_SUB)) / 2, INS_BW - 50, TS_SUB, T.text);
 		by += INS_DEL_H;
 	}
 	for (int k = 0; k < n; k++)
@@ -1581,21 +1594,149 @@ static void un_title(const char *t, float cx, float y, float a)
 	text_draw_center_clip(t, cx, y + (text_lineh(TS_TITLE) - text_lineh(sc)) / 2, mw, sc, col_alpha(T.text, a));
 }
 
-// arriba, a pantalla completa: el juego en el centro con anillos girando (se está trabajando)
+// ---- la pantalla de espera, al estilo de iOS (y del orden de pantallas de 3dsDL): arriba, el juego con su progreso
+// (un anillo que se llena sobre el icono, los pasos, la barra, la velocidad y el tiempo que falta); abajo, el aviso de
+// no apagar. Al terminar, el resultado se queda hasta pulsar A (antes solo salía un aviso que se iba solo)
+static struct {
+	bool on;        // enseñando el resultado
+	bool ok;
+	bool ins;       // de una instalación (si no, de una desinstalación)
+	float anim;     // entrada del círculo con la marca
+	char title[64]; // el juego
+	char line[160]; // «Instalado · versión 1.2.0», el motivo del fallo…
+	u64 secs;       // lo que tardó
+} UR;
+
+static bool un_screen(void)
+{
+	return guard_on() || UR.on;
+}
+
+// la progresión, suave (con Reducir movimiento, tal cual)
+static float un_ease(float *v, float target)
+{
+	if (g_a11y.reduce_motion || target < *v)
+		*v = target;
+	else
+		*v = approach(*v, target, 6);
+	return *v;
+}
+
+// indicador de actividad de iOS: ocho rayos que se van apagando en círculo
+static void un_spinner(float cx, float cy, float r, u32 c, float a)
+{
+	int head = g_a11y.reduce_motion ? 0 : (int)(g_time * 10) % 8;
+	for (int k = 0; k < 8; k++) {
+		float ang = k * (float)M_PI / 4 - (float)M_PI / 2;
+		float fade = 1 - ((k - head + 8) % 8) / 8.0f * 0.8f;
+		if (g_a11y.reduce_motion)
+			fade = 0.75f;
+		draw_line(cx + cosf(ang) * r * 0.45f, cy + sinf(ang) * r * 0.45f, cx + cosf(ang) * r, cy + sinf(ang) * r, r * 0.22f, col_alpha(c, a * fade));
+	}
+}
+
+// los pasos: ✓ hechos, ● el de ahora, ○ los que faltan, centrados en cx
+static void un_steps(const char *const *names, int n, int cur, float cx, float y, float a)
+{
+	const float gap = 10, sep = 14, mk = 12;
+	float w = 0;
+	for (int i = 0; i < n; i++)
+		w += mk + 4 + text_width(names[i], TS_SUB) + (i < n - 1 ? 2 * gap + sep : 0);
+	float x = cx - w / 2, my = y + text_lineh(TS_SUB) / 2;
+	for (int i = 0; i < n; i++) {
+		bool done = i < cur, now = i == cur;
+		u32 c = done ? T.ok : now ? T.text : T.text3;
+		if (done)
+			draw_icon(IC_CHECK, x + mk / 2, my, mk, col_alpha(T.ok, a));
+		else if (now)
+			draw_circle(x + mk / 2, my, 4.5f, col_alpha(T.accent, a));
+		else
+			draw_ring(x + mk / 2, my, 4, 1.3f, col_alpha(T.text3, a));
+		x += mk + 4;
+		text_draw(names[i], x, y, TS_SUB, col_alpha(c, a));
+		x += text_width(names[i], TS_SUB);
+		if (i < n - 1) {
+			draw_rect(x + gap, my - 0.75f, sep, 1.5f, col_alpha(T.divider, a));
+			x += 2 * gap + sep;
+		}
+	}
+}
+
+// el icono del juego en su baldosa (o uno genérico)
+static void un_icon(Texture *tex, IconId fb, float x, float y, float s, float a)
+{
+	draw_rrect(x, y, s, s, s * 0.23f, col_alpha(T.surface2, a));
+	if (tex && tex->ok)
+		draw_texture_round(tex, x, y, s, s, s * 0.23f, a);
+	else
+		draw_icon(fb, x + s / 2, y + s / 2, s * 0.45f, col_alpha(T.text2, a));
+}
+
+// «1,2 MB/s · quedan 12 s» (vacío si aún no se sabe)
+static void un_rate(u64 done, u64 tot, char *out, size_t n)
+{
+	static u64 t0, d0;
+	static float sp;
+	u64 now = util_ms();
+	if (done < d0 || !t0) // otra operación: se empieza a medir de nuevo
+		t0 = now, d0 = done, sp = 0;
+	if (now - t0 >= 1000) {
+		float inst = (float)(done - d0) * 1000.0f / (float)(now - t0);
+		sp = sp > 0 ? sp * 0.6f + inst * 0.4f : inst;
+		t0 = now, d0 = done;
+	}
+	out[0] = 0;
+	if (sp < 1 || !tot || done >= tot)
+		return;
+	char s1[24];
+	util_fmt_speed(s1, sizeof s1, (u64)sp);
+	u64 left = (u64)((tot - done) / sp) + 1;
+	if (left < 60)
+		snprintf(out, n, _("%s · quedan %d s"), s1, (int)left);
+	else
+		snprintf(out, n, _("%s · quedan %d min"), s1, (int)((left + 59) / 60));
+}
+
+static void un_top_status(const char *label, float a)
+{
+	text_draw(label, 14, 8, TS_SUB, col_alpha(T.text2, a));
+	char el[24];
+	un_elapsed(el, sizeof el);
+	if (guard_on())
+		text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
+}
+
+// arriba: el resultado
+static void un_result_top(float a)
+{
+	const float cx = TOP_W / 2, S = 76, ix = cx - S / 2, iy = 40;
+	un_icon(UR.ins ? &UN.ins_icon : &UN.icon, UR.ins ? IC_DOWNLOAD : IC_GAMEPAD, ix, iy, S, a);
+	// la marca en la esquina
+	float bx = ix + S - 6, by = iy + S - 6;
+	draw_circle(bx, by, 15, col_alpha(T.bg, a));
+	draw_circle(bx, by, 12, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
+	draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, bx, by, 14, col_alpha(0xFFFFFFFF, a));
+	un_title(UR.title, cx, iy + S + 14, a);
+	wrap_center(UR.line, cx, iy + S + 18 + text_lineh(TS_TITLE), TOP_W - 60, TS_SUB, 2, col_alpha(UR.ok ? T.ok : T.danger, a));
+	if (UR.secs) {
+		char t[48];
+		snprintf(t, sizeof t, _("Tardó %d:%02d"), (int)(UR.secs / 60), (int)(UR.secs % 60));
+		text_draw_center(t, cx, SCR_H - 24, TS_SUB, col_alpha(T.text3, a));
+	}
+}
+
 static void un_top(void)
 {
 	float a = ease_out_cubic(UN.anim);
-	draw_rect(0, 0, TOP_W, SCR_H, guard_on() ? T.bg : col_alpha(T.bg, a)); // (puesta, se dibuja sola: el fondo, entero)
-	const float cx = TOP_W / 2, cy = 92;
-	draw_halo(cx, cy, 110, 0.35f * a);
-	float pulse = 1 + 0.04f * sinf(g_time * 3);
-	draw_ring(cx, cy, 58, 5, col_alpha(T.surface2, a));
-	draw_arc(cx, cy, 58, 5, g_time * 4.5f, g_time * 4.5f + 2.0f, col_alpha(T.accent, a));
-	draw_arc(cx, cy, 68, 2, -g_time * 2.6f, -g_time * 2.6f + 1.3f, col_alpha(T.accent2, a * 0.7f));
-	draw_arc(cx, cy, 68, 2, -g_time * 2.6f + 3.14f, -g_time * 2.6f + 4.44f, col_alpha(T.accent2, a * 0.7f));
-	float is = 64 * pulse;
-	draw_rrect(cx - 40, cy - 40, 80, 80, 20, col_alpha(T.surface, a));
-	if (UN.ins_mode) { // instalando un CIA: su icono, su nombre y cuánto lleva
+	draw_rect(0, 0, TOP_W, SCR_H, un_screen() ? T.bg : col_alpha(T.bg, a)); // (puesta, se dibuja sola: el fondo, entero)
+	if (UR.on && !guard_on()) {
+		un_top_status(UR.ins ? _("Instalación") : _("Desinstalación"), a);
+		un_result_top(a);
+		return;
+	}
+	const float cx = TOP_W / 2;
+	static float shown; // la parte hecha, suavizada
+	if (UN.ins_mode) { // instalando un CIA: su icono con el anillo, su nombre, los pasos y cuánto lleva
 		const InsReq *ir = NULL;
 		for (int i = 0; i < U.ins_n && !ir; i++)
 			if (U.ins[i].st == INS_RUNNING)
@@ -1608,101 +1749,214 @@ static void un_top(void)
 			UN.ins_icon_id = ir->id;
 			tex_from_rgb565(&UN.ins_icon, ir->icon, 48, 48);
 		}
-		if (ir && ir->has_icon && UN.ins_icon.ok)
-			draw_texture(&UN.ins_icon, cx - is / 2, cy - is / 2, is, is, a);
-		else
-			draw_icon(IC_DOWNLOAD, cx, cy, 34, col_alpha(T.accent, a));
-		char t[120], l[120];
+		bool icon = ir && ir->has_icon && UN.ins_icon.ok;
+		char t[120], l[120], r[64];
 		u64 done = ir ? ir->done : xs ? xs->done : 0, tot = ir ? ir->size : xs ? xs->total : 0;
-		snprintf(t, sizeof t, _("Instalando «%s»"), ir ? ir->title : xs ? xs->name : "CIA");
-		if (!ir && !xs && UN.upd) { // la actualización de Cloud3DS
+		snprintf(t, sizeof t, "%s", ir ? ir->title : xs ? xs->name : "CIA");
+		const char *steps[3];
+		int ns, cur;
+		const char *label;
+		if (!ir && !xs && UN.upd) { // la actualización de Cloud3DS: primero se descarga y luego se instala
 			UpdInfo ui;
 			upd_get(&ui);
 			done = ui.done, tot = ui.total;
-			snprintf(t, sizeof t, "%s", _("Actualizando Cloud3DS"));
+			snprintf(t, sizeof t, "%s", "Cloud3DS");
+			steps[0] = _("Descargar"), steps[1] = _("Instalar"), steps[2] = _("Listo"), ns = 3;
+			cur = ui.st == UPD_DOWNLOADING ? 0 : 1;
+			label = _("Actualizando Cloud3DS");
+		} else if (xs || ins_streaming()) { // se instala según llega
+			steps[0] = _("Descargar e instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
+			label = _("Descargando e instalando");
+		} else {
+			steps[0] = _("Instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
+			label = _("Instalando");
 		}
-		un_title(t, cx, cy + 84, a);
+		un_top_status(label, a);
+		const float S = 76, ix = cx - S / 2, iy = 32;
+		un_icon(icon ? &UN.ins_icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
 		float f = tot ? clampf((float)((double)done / tot), 0, 1) : 0;
-		float bw = 220, bx = cx - bw / 2, by = cy + 84 + text_lineh(TS_TITLE) + 8;
+		un_ease(&shown, f);
+		// encima del icono, oscurecido: el anillo que se llena (como al descargar una app en el iPhone)
+		draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(0xFF000000, 0.5f * a));
+		float rcx = cx, rcy = iy + S / 2;
+		draw_ring(rcx, rcy, 20, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
+		if (tot)
+			draw_arc(rcx, rcy, 20, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, shown), col_alpha(0xFFFFFFFF, a));
+		else // aún no se sabe cuánto ocupa
+			un_spinner(rcx, rcy, 14, 0xFFFFFFFF, a);
+		un_title(t, cx, iy + S + 10, a);
+		un_steps(steps, ns, cur, cx, iy + S + 14 + text_lineh(TS_TITLE), a);
+		float bw = 300, bx = cx - bw / 2, by = SCR_H - 46;
 		draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
-		draw_grad_h(bx, by, fmaxf(6, bw * f), 6, col_alpha(T.accent, a), col_alpha(T.accent2, a));
+		if (tot)
+			draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(T.accent, a));
 		char d1[24], d2[24];
 		util_fmt_size(d1, sizeof d1, done), util_fmt_size(d2, sizeof d2, tot);
-		snprintf(l, sizeof l, "%d%% · %s / %s", (int)(f * 100), d1, d2);
-		text_draw_center(l, cx, by + 12, TS_SUB, col_alpha(T.text3, a));
+		if (tot)
+			snprintf(l, sizeof l, _("%d %% · %s de %s"), (int)(f * 100), d1, d2);
+		else
+			snprintf(l, sizeof l, "%s", _("Preparando…"));
+		text_draw(l, bx, by + 12, TS_SUB, col_alpha(T.text, a));
+		un_rate(done, tot, r, sizeof r);
+		if (r[0])
+			text_draw_right(r, bx + bw, by + 12, TS_SUB, col_alpha(T.text3, a));
 		return;
 	}
-	if (UN.icon.ok)
-		draw_texture(&UN.icon, cx - is / 2, cy - is / 2, is, is, a);
+	// desinstalando o borrando: por partes (AM no dice cuánto lleva), cada una con su tamaño
+	un_top_status(UN.kind == UN_EXT ? _("Borrando los datos extra") : _("Desinstalando"), a);
+	const float S = 76, ix = 34, iy = 44;
+	un_icon(&UN.icon, IC_GAMEPAD, ix, iy, S, a);
+	un_spinner(ix + S / 2, iy + S + 30, 12, T.text2, a);
+	int parts[3], np = 0;
+	if (UN.kind == UN_ALL) {
+		for (int k = 0; k < 3; k++)
+			if (UN.has[k])
+				parts[np++] = k;
+		if (!np)
+			parts[np++] = 0;
+	} else if (UN.kind == UN_UPD)
+		parts[np++] = 1;
+	else if (UN.kind == UN_DLC)
+		parts[np++] = 2;
 	else
-		draw_icon(IC_GAMEPAD, cx, cy, 34, col_alpha(T.text3, a));
-	char t[120], l[160], sz[24], el[24];
-	if (UN.kind == UN_ALL)
-		snprintf(t, sizeof t, _("Desinstalando «%s»"), UN.name);
-	else if (UN.kind == UN_EXT)
-		snprintf(t, sizeof t, _("Datos extra de «%s»"), UN.name);
-	else
-		snprintf(t, sizeof t, UN.kind == UN_UPD ? _("Actualización de «%s»") : _("DLC de «%s»"), UN.name);
-	un_title(t, cx, cy + 84, a);
-	int np = UN.has[0] + UN.has[1] + UN.has[2], k = UN.part, idx = 0;
-	for (int i = 0; i < k && i < 3; i++)
-		idx += UN.has[i];
-	util_fmt_size(sz, sizeof sz, UN.size[k < 3 ? k : 0]);
-	un_elapsed(el, sizeof el);
-	if (UN.kind == UN_EXT)
-		snprintf(l, sizeof l, k == 3 ? _("Copiando los datos extra (%s) · %s") : _("Borrando los datos extra · %s"), k == 3 ? sz : el, el);
-	else if (UN.kind != UN_ALL)
-		snprintf(l, sizeof l, _("Borrando: %s (%s) · %s"), un_part_name(k), sz, el);
-	else if (np > 1)
-		snprintf(l, sizeof l, _("Borrando: %s (%s) · paso %d de %d · %s"), un_part_name(k), sz, idx + 1, np, el);
-	else
-		snprintf(l, sizeof l, _("Borrando: %s (%s) · %s"), un_part_name(k), sz, el);
-	text_draw_center_clip(l, cx, cy + 84 + text_lineh(TS_TITLE) + 4, TOP_W - 40, TS_SUB, col_alpha(T.text3, a));
-}
-
-// cinta azul y negra que avanza, medio transparente
-static void un_tape(float y, float h, float a)
-{
-	gfx_clip(0, y, BOT_W, h);
-	draw_rect(0, y, BOT_W, h, col_alpha(0xFF000000, a * 0.35f));
-	float sw = h * 0.9f, off = fmodf(g_time * 24, 2 * sw);
-	for (float x = -2 * sw - h + off; x < BOT_W + h; x += 2 * sw) {
-		u32 c = col_alpha(T.accent, a * 0.45f);
-		draw_tri(x, y + h, x + sw, y + h, x + sw + h, y, c);
-		draw_tri(x, y + h, x + sw + h, y, x + h, y, c);
+		parts[np++] = 3, parts[np++] = 4;
+	int cur = 0;
+	for (int i = 0; i < np; i++)
+		if (parts[i] == UN.part)
+			cur = i;
+	float rx = ix + S + 24, rw = TOP_W - 18 - rx, y = iy - 4;
+	text_draw_clip(UN.name, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
+	y += text_lineh(TS_TITLE) + 2;
+	char st[48];
+	snprintf(st, sizeof st, _("Paso %d de %d"), cur + 1, np);
+	text_draw(st, rx, y, TS_SUB, col_alpha(T.text3, a));
+	y += text_lineh(TS_SUB) + 10;
+	const float RH = 30;
+	draw_rrect(rx - 6, y, rw + 6, RH * np, 12, col_alpha(T.surface, a));
+	for (int i = 0; i < np; i++) {
+		int k = parts[i];
+		float ry = y + i * RH, my = ry + RH / 2;
+		bool done = i < cur, now = i == cur;
+		if (i)
+			draw_rect(rx + 18, ry, rw - 24, 1, col_alpha(T.divider, a));
+		if (done)
+			draw_icon(IC_CHECK, rx + 6, my, 12, col_alpha(T.ok, a));
+		else if (now)
+			draw_circle(rx + 6, my, 4.5f, col_alpha(T.accent, a));
+		else
+			draw_ring(rx + 6, my, 4, 1.3f, col_alpha(T.text3, a));
+		u32 c = now ? T.text : done ? T.text2 : T.text3;
+		char sz[24] = "";
+		if (k < 3 || k == 3)
+			util_fmt_size(sz, sizeof sz, UN.size[k < 3 ? k : 0]);
+		float sw = sz[0] ? text_width(sz, TS_SUB) : 0;
+		text_draw_clip(un_part_name(k), rx + 18, my - text_lineh(TS_BODY) / 2, rw - 34 - sw, TS_BODY, col_alpha(c, a));
+		if (sz[0])
+			text_draw_right(sz, rx + rw - 8, my - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(T.text3, a));
 	}
-	gfx_clip_off();
 }
 
-// abajo, a pantalla completa: el cartel de no tocar nada
+// el botón ancho de abajo (Cancelar la descarga, Aceptar)
+#define UN_BX 16.0f
+#define UN_BW (BOT_W - 32.0f)
+#define UN_BY (SCR_H - 54.0f)
+#define UN_BH 40.0f
+static void un_button(const char *glyph, const char *label, u32 fg, u32 bg, bool focus, float a)
+{
+	bool p = touch_in(UN_BX, UN_BY, UN_BW, UN_BH);
+	draw_rrect(UN_BX, UN_BY, UN_BW, UN_BH, 12, col_alpha(p ? col_lerp(bg, T.text, 0.15f) : bg, a));
+	if (focus)
+		draw_rrect_outline(UN_BX - 3, UN_BY - 3, UN_BW + 6, UN_BH + 6, 15, 2, col_alpha(T.accent, a));
+	char t[96];
+	snprintf(t, sizeof t, "%s %s", glyph, label);
+	text_draw_center_clip(t, BOT_W / 2, UN_BY + (UN_BH - text_lineh(TS_BODY)) / 2, UN_BW - 16, TS_BODY, col_alpha(fg, a));
+}
+
+// abajo: el aviso de no apagar (sin mayúsculas ni cintas que se mueven), o el resultado
 static void un_card(void)
 {
-	if (guard_on())
+	bool g = guard_on();
+	if (g) {
 		UN.ins_mode = !UN.busy, UN.upd = upd_installing();
-	UN.anim = approach(UN.anim, guard_on() ? 1 : 0, 10);
+	}
+	UN.anim = approach(UN.anim, un_screen() ? 1 : 0, g_a11y.reduce_motion ? 40 : 10);
 	if (UN.anim < 0.01f)
 		return;
 	float a = ease_out_cubic(UN.anim);
-	draw_rect(0, 0, BOT_W, SCR_H, guard_on() ? T.bg : col_alpha(T.bg, a * 0.93f)); // (al irse, se adivina lo de debajo)
-	un_tape(0, 18, a);
-	un_tape(SCR_H - 18, 18, a);
+	draw_rect(0, 0, BOT_W, SCR_H, un_screen() ? T.bg : col_alpha(T.bg, a * 0.93f)); // (al irse, se adivina lo de debajo)
 	const float cx = BOT_W / 2;
-	float k = 0.5f + 0.5f * sinf(g_time * 4);
-	draw_circle(cx, 62, 28 + 3 * k, col_alpha(T.accent, a * (0.15f + 0.1f * k)));
-	draw_circle(cx, 62, 22, col_alpha(T.accent, a));
-	draw_icon(IC_POWER, cx, 62, 22, col_alpha(0xFFFFFFFF, a));
-	text_draw_center(_("NO INTERRUMPAS LA OPERACIÓN"), cx, 98, 0.85f, col_alpha(T.text, a));
-	wrap_center(UN.ins_mode ? _("Instalación en curso. No apagues la consola, no extraigas la tarjeta SD ni pulses HOME: si se interrumpe, la instalación podría quedar dañada.")
-	                     : _("No apagues la consola, no extraigas la tarjeta SD ni pulses HOME. Si se interrumpe, la lista de títulos de la consola podría quedar dañada."), cx,
-	            132, BOT_W - 40, TS_SUB, 4, col_alpha(T.text, a));
-	if (UN.ins_mode && ins_streaming()) { // descargando e instalando a la vez: se puede cancelar sin riesgo
-		char cl[64];
-		snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cancelar la descarga"));
-		float cw = text_width(cl, TS_SUB) + 28;
-		draw_rrect(cx - cw / 2, SCR_H - 54, cw, 26, 13, col_alpha(T.surface2, a));
-		text_draw_center(cl, cx, SCR_H - 41 - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(T.text, a));
-	} else
-		wrap_center(_("Cloud3DS continuará automáticamente al terminar."), cx, SCR_H - 44, BOT_W - 40, TS_SUB, 1, col_alpha(T.text3, a));
+	if (UR.on && !g) { // el resultado: un círculo con la marca, lo que pasó y Aceptar
+		UR.anim = g_a11y.reduce_motion ? 1 : approach(UR.anim, 1, 7);
+		float k = g_a11y.reduce_motion ? 1 : ease_out_back(UR.anim);
+		draw_circle(cx, 72, 30 * k, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
+		draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, cx, 72, 30 * k, col_alpha(0xFFFFFFFF, a));
+		const char *h = UR.ins ? (UR.ok ? _("Instalado") : _("No se instaló")) : (UR.ok ? _("Desinstalado") : _("No se pudo desinstalar"));
+		text_draw_center(h, cx, 114, TS_TITLE, col_alpha(T.text, a));
+		if (UR.ok && UR.ins)
+			wrap_center(_("Ya está en el menú HOME."), cx, 114 + text_lineh(TS_TITLE) + 4, BOT_W - 40, TS_BODY, 2, col_alpha(T.text2, a));
+		un_button(GLYPH_A, _("Aceptar"), 0xFFFFFFFF, T.fill, U.buttons, a);
+		return;
+	}
+	draw_circle(cx, 58, 26, col_alpha(T.warn, 0.18f * a));
+	draw_icon(IC_POWER, cx, 58, 26, col_alpha(T.warn, a));
+	text_draw_center(_("No apagues la consola"), cx, 94, TS_TITLE, col_alpha(T.text, a));
+	wrap_center(UN.ins_mode ? _("Tampoco quites la tarjeta SD ni pulses HOME. Cloud3DS seguirá solo al terminar.")
+	                        : _("Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. Cloud3DS seguirá solo al terminar."),
+	            cx, 98 + text_lineh(TS_TITLE), BOT_W - 40, TS_BODY, 4, col_alpha(T.text2, a));
+	if (UN.ins_mode && ins_streaming()) // descargando e instalando a la vez: se puede cancelar sin riesgo
+		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.16f), false, a);
+}
+
+// al terminar una instalación: su resultado (el de la última que acabó)
+static void un_result_install(void)
+{
+	if (UN.upd) // la de Cloud3DS sigue con su propio aviso (reiniciar)
+		return;
+	const InsReq *best = NULL;
+	for (int i = 0; i < U.ins_n; i++)
+		if ((U.ins[i].st == INS_DONE || U.ins[i].st == INS_FAILED) && U.ins[i].t_end >= UN.t0 && (!best || U.ins[i].t_end > best->t_end))
+			best = &U.ins[i];
+	memset(&UR, 0, sizeof UR);
+	if (best) {
+		UR.ok = best->st == INS_DONE;
+		util_strlcpy(UR.title, best->title, sizeof UR.title);
+		char v[16];
+		ins_ver_text(best->ver, v, sizeof v);
+		if (UR.ok)
+			snprintf(UR.line, sizeof UR.line, _("Instalado · versión %s"), v);
+		else
+			snprintf(UR.line, sizeof UR.line, "%s", _("No se pudo completar la instalación. El juego no ha cambiado."));
+		if (!best->has_icon)
+			tex_free(&UN.ins_icon);
+	} else { // se instalaba según se descargaba
+		const Xfer *x = NULL;
+		for (int i = 0; i < MAX_XFERS; i++)
+			if (V.xfers[i].kind == XF_FETCH && V.xfers[i].st != XS_RUNNING && V.xfers[i].t_end >= UN.t0 && (!x || V.xfers[i].t_end > x->t_end))
+				x = &V.xfers[i];
+		if (!x)
+			return;
+		UR.ok = x->st == XS_DONE;
+		util_strlcpy(UR.title, x->name, sizeof UR.title);
+		snprintf(UR.line, sizeof UR.line, "%s", UR.ok ? _("Instalado") : x->st == XS_CANCELED ? _("Descarga cancelada. No se ha instalado nada.") : _("No se pudo completar la instalación. El juego no ha cambiado."));
+		tex_free(&UN.ins_icon);
+	}
+	UR.ins = true;
+	UR.secs = (util_ms() - UN.t0) / 1000;
+	UR.on = true;
+}
+
+// el resultado se cierra con A, B o tocando la pantalla; devuelve true si lo estaba enseñando
+static bool un_result_input(void)
+{
+	if (!UR.on || guard_on())
+		return false;
+	if ((g_kdown & (KEY_A | KEY_B)) || (g_touch.up && !g_touch.drag)) {
+		UR.on = false;
+		UN.ins_icon_id = -1;
+	}
+	g_kdown = g_kheld = g_krepeat = 0;
+	memset(&g_touch, 0, sizeof g_touch);
+	return true;
 }
 
 // cada vuelta: al terminar el hilo, se avisa y se vuelve a leer la lista
@@ -1715,24 +1969,26 @@ static void un_poll(void)
 	threadJoin(UN.thr, U64_MAX);
 	threadFree(UN.thr);
 	UN.busy = false;
-	if (UN.kind != UN_ALL) { // por partes: su aviso
+	// el resultado se queda en pantalla hasta pulsar A
+	memset(&UR, 0, sizeof UR);
+	UR.on = true, UR.ok = UN.res == 0, UR.secs = (util_ms() - UN.t0) / 1000;
+	util_strlcpy(UR.title, UN.name, sizeof UR.title);
+	if (UN.kind != UN_ALL) { // por partes
 		const char *ok = UN.kind == UN_UPD ? _("Actualización desinstalada") : UN.kind == UN_DLC ? _("DLC desinstalados") : _("Datos extra borrados (con copia en la SD)");
 		const char *ko = UN.res == -3 ? _("No se pudo crear la copia de seguridad. No se ha eliminado nada.")
 		               : UN.res == -4 ? _("Otro título instalado usa estos datos extra. No se han eliminado.")
 		                              : _("No se pudo completar");
-		toast_icon(UN.res == 0 ? ok : ko, UN.res == 0 ? IC_TRASH : IC_CLOSE, UN.res == 0 ? T.ok : T.danger);
+		util_strlcpy(UR.line, UN.res == 0 ? ok : ko, sizeof UR.line);
 		titles_reload();
 		return;
 	}
 	if (UN.res == 0) {
-		char m[120];
-		snprintf(m, sizeof m, _("Desinstalado: %s"), UN.name);
-		toast_icon(m, IC_TRASH, T.ok);
+		util_strlcpy(UR.line, _("Se ha borrado de la consola."), sizeof UR.line);
 		state_lock();
 		event_add(EV_DELETE, UN.name, G.console, 0);
 		state_unlock();
 	} else
-		toast_icon(_("No se pudo desinstalar"), IC_CLOSE, T.danger);
+		util_strlcpy(UR.line, _("No se ha completado. Vuelve a intentarlo desde Títulos."), sizeof UR.line);
 	titles_reload();
 }
 
@@ -1840,7 +2096,7 @@ static void draw_top(void)
 		splash_top(1);
 		return;
 	}
-	if (UN.anim > 0.99f || guard_on()) { // instalando o borrando: solo la pantalla de espera (lo de debajo podría esperar a la SD)
+	if (UN.anim > 0.99f || un_screen()) { // instalando o borrando (o su resultado): solo esa pantalla (lo de debajo podría esperar a la SD)
 		un_top();
 		return;
 	}
@@ -1926,7 +2182,7 @@ static void draw_top(void)
 			sd_bar(1);
 	} else if (U.tab == TAB_SETTINGS && U.page == PAGE_MAIN)
 		settings_top(1);
-	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_CONN))
+	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_CONN || U.page == PAGE_A11Y))
 		settings_sub_top(1);
 	else if (U.tab == TAB_SETTINGS)
 		app_idle_top(IC_GEAR, _("Ajustes"), NULL);
@@ -1957,6 +2213,8 @@ static List *cur_list(void)
 		return &U.list[TAB_COUNT + 3];
 	if (U.tab == TAB_SETTINGS && U.page == PAGE_CONN)
 		return &U.list[TAB_COUNT + 4];
+	if (U.tab == TAB_SETTINGS && U.page == PAGE_A11Y)
+		return &U.list[TAB_COUNT + 5];
 	return &U.list[U.tab];
 }
 
@@ -2007,8 +2265,11 @@ static bool row(List *l, int i, float y, float h)
 	bool vis = y + h > VIEW_Y && y < VIEW_Y + VIEW_H;
 	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
 	bool press = vis && inview && touch_in(6, y, BOT_W - 12, h);
-	if (press || (U.buttons && i == l->sel && !g_dialog.open))
+	bool focus = U.buttons && i == l->sel && !g_dialog.open;
+	if (press || focus)
 		draw_rrect(6, y + 1, BOT_W - 12, h - 2, 10, T.surface);
+	if (focus) // con la cruceta: un contorno del color de acento, que se ve sin depender del tono del fondo
+		draw_rrect_outline(6, y + 1, BOT_W - 12, h - 2, 10, 2, T.accent);
 	bool t = vis && inview && !g_dialog.open && tap(6, y, BOT_W - 12, h);
 	if (t)
 		l->sel = i;
@@ -2038,7 +2299,9 @@ static bool hdr_hit(float x, float y, float w, float h)
 	bool f = HB.fire == i;
 	if (f)
 		HB.fire = -1;
-	return tap(x, y, w, h) || f;
+	// la zona que responde al toque mide al menos 32 × 32 (el dedo tapa más que el dibujo)
+	float tw = fmaxf(w, 32), th = fmaxf(h, 32), tx = x - (tw - w) / 2, ty = fmaxf(0, y - (th - h) / 2);
+	return tap(tx, ty, tw, th) || f;
 }
 
 // ↑ en lo primero de una lista: a la cabecera (al botón de más a la derecha, el principal)
@@ -2091,9 +2354,12 @@ static void tab_header_w(const char *title, bool back, float maxw)
 		}
 		x = 40;
 	} else {
+		float pw = fminf(text_width(title, TS_TITLE), maxw) + 36;
 		if (touch_in(0, 0, 170, VIEW_Y))
-			draw_rrect(6, 4, fminf(text_width(title, TS_TITLE), maxw) + 36, 24, 12, T.surface);
-		draw_icon(IC_CHEV_LEFT, 20, 16, 14, T.text2);
+			draw_rrect(6, 4, pw, 24, 12, T.surface);
+		else if (g_a11y.shapes) // Formas de botón: «‹ Título» se ve como un botón
+			draw_rrect_outline(6, 4, pw, 24, 12, 1.5f, T.divider);
+		draw_icon(IC_CHEV_LEFT, 20, 16, 14, T.accent);
 		if (hdr_hit(8, 6, 24, 20) && !g_touch.up) // (con A en la cabecera: como B, atrás; el toque lo mira cada pantalla)
 			g_kdown |= KEY_B, HB.focus = -1;
 		x = 32;
@@ -2436,7 +2702,7 @@ static void cl_top(void)
 		float h = SDB_H, y = SCR_H - 8 - h;
 		draw_rrect(CARD_X, y + 3, CARD_W, h, 14, T.shadow);
 		draw_rrect(CARD_X, y, CARD_W, h, 14, T.surface);
-		draw_circle(CARD_X + 26, y + h / 2, 13, T.accent);
+		draw_circle(CARD_X + 26, y + h / 2, 13, T.fill);
 		char ini[8] = "?";
 		const char *src = ci->name[0] ? ci->name : ci->email;
 		if (src[0])
@@ -2796,7 +3062,7 @@ static void cl_bottom(void)
 			int cn = CC.mode ? CC.n : fp_count();
 			float y = SCR_H - 40, w = BOT_W - 20;
 			draw_rrect(10, y + 2, w, 30, 15, T.shadow);
-			draw_rrect(10, y, w, 30, 15, T.accent);
+			draw_rrect(10, y, w, 30, 15, T.fill);
 			char t[96];
 			const char *what = CC.mode == CC_CUT ? _("Mover aquí") : CC.mode ? _("Pegar aquí") : _("Subir aquí");
 			if (cn > 1)
@@ -2863,7 +3129,7 @@ static void cl_bottom(void)
 		float bx = 40, bw = BOT_W - 80, by = SCR_H - TABBAR_H - QR_PAD - 6 - 32;
 		if (cfg) {
 			bool busy = ci->busy;
-			draw_rrect(bx, by, bw, 32, 16, busy ? T.surface2 : touch_in(bx, by, bw, 32) ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
+			draw_rrect(bx, by, bw, 32, 16, busy ? T.surface2 : touch_in(bx, by, bw, 32) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
 			char b[64];
 			snprintf(b, sizeof b, "%s %s", GLYPH_A, busy ? _("Solicitando el código…") : _("Conectar"));
 			text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, busy ? T.text3 : 0xFFFFFFFF);
@@ -3766,7 +4032,7 @@ static void sr_filter_row(float y, bool inview)
 		char t[64];
 		snprintf(t, sizeof t, "%s %d", sr_kind_name(ks[i]), ks[i] < 0 ? SR.n : SR.cnt[ks[i]]);
 		bool tp = inview && touch_in(cx, y + 4, ws[i], 22);
-		draw_rrect(cx, y + 4, ws[i], 22, 11, on ? T.accent : tp ? T.surface2 : T.surface);
+		draw_rrect(cx, y + 4, ws[i], 22, 11, on ? T.fill : tp ? T.surface2 : T.surface);
 		text_draw_center(t, cx + ws[i] / 2, y + 15 - text_lineh(TS_SUB) / 2, TS_SUB, on ? 0xFFFFFFFF : T.text2);
 		if (inview && tap(cx, y + 4, ws[i], 22) && !on) {
 			SR.kind = ks[i];
@@ -4644,7 +4910,7 @@ static void vw_bottom_text(void)
 	bool save = false;
 	if (ed) {
 		bool dirty = VW.doc.dirty, sp = dirty && touch_in(svx, my - 13, svw, 26);
-		draw_rrect(svx, my - 13, svw, 26, 13, dirty ? (sp ? col_lerp(T.accent, T.text, 0.15f) : T.accent) : T.surface);
+		draw_rrect(svx, my - 13, svw, 26, 13, dirty ? (sp ? col_lerp(T.fill, T.text, 0.15f) : T.fill) : T.surface);
 		text_draw_center_clip(_("Guardar"), svx + svw / 2, my - text_lineh(TS_SUB) / 2, svw - 8, TS_SUB, dirty ? 0xFFFFFFFF : col_alpha(T.text3, 0.7f));
 		save = dirty && tap(svx, my - 13, svw, 26);
 	}
@@ -5287,7 +5553,7 @@ static int segmented(float x, float y, float w, float h, const char *const *opts
 	for (int k = 0; k < n; k++) {
 		float sx = x + k * sw;
 		if (k == cur)
-			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, T.accent);
+			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, T.fill);
 		else if (touch_in(sx, y, sw, h))
 			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, T.surface2);
 		text_draw_center_clip(opts[k], sx + sw / 2, y + (h - text_lineh(TS_SUB)) / 2, sw - 6, TS_SUB, k == cur ? 0xFFFFFFFF : T.text2);
@@ -6171,7 +6437,7 @@ static void zs_draw(void)
 	snprintf(t1, sizeof t1, "%s %s", GLYPH_A, _("Extraer aquí"));
 	snprintf(t2, sizeof t2, "%s %s", GLYPH_X, _("En carpeta nueva"));
 	bool p1 = can && touch_in(14, by, bw, 32), p2 = can && touch_in(22 + bw, by, bw, 32);
-	draw_rrect(14, by, bw, 32, 16, !can ? T.surface2 : p1 ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
+	draw_rrect(14, by, bw, 32, 16, !can ? T.surface2 : p1 ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
 	draw_rrect(22 + bw, by, bw, 32, 16, p2 ? T.surface : T.surface2);
 	text_draw_center_clip(t1, 14 + bw / 2, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? 0xFFFFFFFF : T.text3);
 	text_draw_center_clip(t2, 22 + bw * 1.5f, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? T.text : T.text3);
@@ -6749,7 +7015,7 @@ static void eq_bars(void)
 	draw_rrect(rx, by, rw, 22, 11, touch_in(rx, by, rw, 22) ? T.surface2 : T.bg);
 	text_draw_center(rl, rx + rw / 2, by + 11 - text_lineh(TS_SUB) / 2, TS_SUB, T.text2);
 	draw_rrect(okx, by, okw, 22, 11, MU_ACC);
-	text_draw_center(ok, okx + okw / 2, by + 11 - text_lineh(TS_SUB) / 2, TS_SUB, 0xFFFFFFFF);
+	text_draw_center(ok, okx + okw / 2, by + 11 - text_lineh(TS_SUB) / 2, TS_SUB, col_on(MU_ACC));
 	bool changed = false;
 	if (tap(rx, by, rw, 22) || (g_kdown & KEY_X)) {
 		memset(EQB.g, 0, sizeof EQB.g);
@@ -9989,7 +10255,7 @@ static void tab_files(void)
 		draw_rrect(BOT_W / 2 - 70, my + 50, 140, 32, 16, bp ? col_lerp(MU_ACC, T.text, 0.15f) : MU_ACC);
 		char t[64];
 		snprintf(t, sizeof t, "%s %s", GLYPH_A, _("Crear carpeta"));
-		text_draw_center(t, BOT_W / 2, my + 50 + (32 - text_lineh(TS_BODY)) / 2, TS_BODY, 0xFFFFFFFF);
+		text_draw_center(t, BOT_W / 2, my + 50 + (32 - text_lineh(TS_BODY)) / 2, TS_BODY, col_on(MU_ACC));
 		if (tap(BOT_W / 2 - 70, my + 50, 140, 32) || (U.buttons && (g_kdown & KEY_A))) {
 			if (fsx_mkdirs(F.path) == 0) {
 				state_lock();
@@ -10647,7 +10913,7 @@ static void f_pick_bar(void)
 	if (!FP.mode && CC.mode && !F.trash && !F.search && !F.titles && !F.nosaves && F.path[0] == '/') { // de la nube: se descarga aquí
 		float y = VIEW_Y + VIEW_H - QR_PAD - 34, w = BOT_W - 20;
 		draw_rrect(10, y + 2, w, 30, 15, T.shadow);
-		draw_rrect(10, y, w, 30, 15, T.accent);
+		draw_rrect(10, y, w, 30, 15, T.fill);
 		char t[96];
 		if (CC.n > 1)
 			snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, _("Descargar aquí"), CC.n);
@@ -10671,7 +10937,7 @@ static void f_pick_bar(void)
 		return;
 	float y = VIEW_Y + VIEW_H - QR_PAD - 34, w = BOT_W - 20; // por encima del botón del QR
 	draw_rrect(10, y + 2, w, 30, 15, T.shadow);
-	draw_rrect(10, y, w, 30, 15, T.accent);
+	draw_rrect(10, y, w, 30, 15, T.fill);
 	char t[96];
 	int cn = FP.n > 1 ? FP.n : 1;
 	if (cn > 1)
@@ -11264,6 +11530,11 @@ static void settings_action(int i)
 		set_flag(&G.light);
 		theme_set(!V.light);
 		break;
+	case SET_A11Y:
+		U.page = PAGE_A11Y;
+		U.list[TAB_COUNT + 5].sel = 0;
+		U.list[TAB_COUNT + 5].off = U.list[TAB_COUNT + 5].target = 0;
+		break;
 	case SET_UPDATE:
 		U.page = PAGE_UPDATE;
 		U.list[TAB_COUNT + 3].sel = 0;
@@ -11302,10 +11573,122 @@ static void explain_top(float a, IconId ic, u32 col, const char *title, const ch
 	}
 }
 
+// ------------------------------------------------------------ Ajustes › Accesibilidad (como en iOS)
+enum { AX_TEXT, AX_BOLD, AX_CONTRAST, AX_MOTION, AX_SHAPES, AX_COUNT };
+
+// pone en gfx lo guardado (al arrancar y al cambiar algo)
+static void a11y_apply(void)
+{
+	state_lock();
+	A11y a = {G.a11y_text, G.a11y_bold, G.a11y_contrast, G.a11y_motion, G.a11y_shapes};
+	state_unlock();
+	a11y_set(&a);
+}
+
+static const char *ax_text_name(int t)
+{
+	return t == 2 ? _("Muy grande") : t == 1 ? _("Grande") : _("Normal");
+}
+
+// arriba: qué hace la opción marcada
+static void a11y_top(float a)
+{
+	int i = U.list[TAB_COUNT + 5].sel;
+	bool on = i == AX_BOLD ? V.a11y_bold : i == AX_CONTRAST ? V.a11y_contrast : i == AX_MOTION ? V.a11y_motion : V.a11y_shapes;
+	const char *foot = on ? _("Activado") : _("Desactivado");
+	u32 fc = on ? T.ok : T.text3;
+	switch (i) {
+	case AX_TEXT: {
+		char f[64];
+		snprintf(f, sizeof f, _("Ahora: %s"), ax_text_name(V.a11y_text));
+		explain_top(a, IC_TEXTSIZE, T.accent, _("Texto más grande"),
+		            _("Agranda el texto de toda la consola. Lo que no quepa en su sitio se desplaza para leerlo entero o pasa a la línea siguiente."), f, T.text3);
+		break;
+	}
+	case AX_BOLD:
+		explain_top(a, IC_FONT, T.accent, _("Texto en negrita"), _("Dibuja todo el texto más grueso, para leerlo mejor en las pantallas pequeñas."), foot, fc);
+		break;
+	case AX_CONTRAST:
+		explain_top(a, IC_PALETTE, T.accent, _("Aumentar contraste"),
+		            _("Oscurece o aclara los textos secundarios y las líneas para que se distingan mejor del fondo."), foot, fc);
+		break;
+	case AX_MOTION:
+		explain_top(a, IC_BOLT, T.accent, _("Reducir movimiento"),
+		            _("Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...»."), foot, fc);
+		break;
+	default:
+		explain_top(a, IC_EDIT, T.accent, _("Formas de botón"),
+		            _("Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado."), foot, fc);
+	}
+}
+
+static void a11y_flag(bool *f)
+{
+	set_flag(f);
+	a11y_apply();
+	theme_set(!V.light);
+}
+
+static void settings_a11y(void)
+{
+	List *l = cur_list();
+	tab_header(_("Accesibilidad"), true);
+	const float RH = 48;
+	list_update(l, AX_COUNT, RH);
+	static float t[AX_COUNT];
+	bool v[AX_COUNT] = {V.a11y_text > 0, V.a11y_bold, V.a11y_contrast, V.a11y_motion, V.a11y_shapes};
+	for (int i = 1; i < AX_COUNT; i++)
+		t[i] = V.a11y_motion ? (v[i] ? 1 : 0) : approach(t[i], v[i] ? 1 : 0, 14);
+	static const IconId IC[AX_COUNT] = {IC_TEXTSIZE, IC_FONT, IC_PALETTE, IC_BOLT, IC_EDIT};
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	for (int i = 0; i < AX_COUNT; i++) {
+		float y = VIEW_Y + i * RH - l->off;
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		bool tp = row(l, i, y, RH);
+		const char *title = i == AX_TEXT ? _("Texto más grande") : i == AX_BOLD ? _("Texto en negrita") : i == AX_CONTRAST ? _("Aumentar contraste")
+		                  : i == AX_MOTION ? _("Reducir movimiento") : _("Formas de botón");
+		const char *sub = i == AX_TEXT ? _("A para cambiar el tamaño") : i == AX_BOLD ? _("Todo el texto más grueso") : i == AX_CONTRAST ? _("Textos y líneas más marcados")
+		                : i == AX_MOTION ? _("Sin giros ni texto que se mueve") : _("Contornos e interruptores I/O");
+		row_icon(28, y + RH / 2, IC[i], T.fill);
+		float right = BOT_W - 16;
+		if (i == AX_TEXT) {
+			const char *val = ax_text_name(V.a11y_text);
+			draw_icon(IC_CHEV_RIGHT, right - 4, y + RH / 2, 12, T.text3);
+			right -= 16;
+			float w = fminf(text_width(val, TS_BODY), 100);
+			text_draw_clip(val, right - w, y + (RH - text_lineh(TS_BODY)) / 2, 100, TS_BODY, T.text3);
+			right -= w + 10;
+		} else {
+			toggle(right - 36, y + RH / 2 - 10, t[i]);
+			right -= 46;
+		}
+		text_draw_clip(title, 50, y + 7, right - 50, TS_BODY, T.text);
+		text_draw_clip(sub, 50, y + 25, right - 50, TS_SUB, T.text3);
+		if (tp || activate(l, i)) {
+			if (i == AX_TEXT) { // normal → grande → muy grande → normal
+				state_lock();
+				G.a11y_text = (G.a11y_text + 1) % 3;
+				G.dirty_cfg = true;
+				G.rev++;
+				memcpy(&V, &G, sizeof G);
+				state_unlock();
+				a11y_apply();
+			} else
+				a11y_flag(i == AX_BOLD ? &G.a11y_bold : i == AX_CONTRAST ? &G.a11y_contrast : i == AX_MOTION ? &G.a11y_motion : &G.a11y_shapes);
+		}
+	}
+	gfx_clip_off();
+}
+
 // Ajustes → PIN y → Conexión: arriba, lo que hace la opción marcada
 static void settings_sub_top(float a)
 {
 	char foot[96];
+	if (U.page == PAGE_A11Y) {
+		a11y_top(a);
+		return;
+	}
 	if (U.page == PAGE_PIN) {
 		int i = U.list[TAB_COUNT + 2].sel;
 		snprintf(foot, sizeof foot, _("PIN actual: %s"), V.pin);
@@ -11353,10 +11736,10 @@ static void settings_top(float a)
 	float y0 = BODY_Y, h = BODY_B - y0;
 	draw_rrect(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
 	draw_rrect(CARD_X, y0, CARD_W, h, 16, col_alpha(T.surface, a));
-	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_REFRESH, IC_INFO, IC_POWER};
-	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.ok, T.text3, T.danger};
+	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_TEXTSIZE, IC_REFRESH, IC_INFO, IC_POWER};
+	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.accent, T.ok, T.text3, T.danger};
 	const char *TT_[SET_COUNT] = {_("Solo lectura"), _("Proteger carpetas del sistema"), _("PIN"), _("Conexión"), _("Capturas al instante"),
-	                              _("Idioma"), _("Tema"), _("Actualizaciones"), _("Acerca de Cloud3DS"), _("Salir")};
+	                              _("Idioma"), _("Tema"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de Cloud3DS"), _("Salir")};
 	const char *D[SET_COUNT] = {
 	    _("Con «Solo lectura», los dispositivos pueden ver y descargar archivos, pero no subir, renombrar ni eliminar."),
 	    _("Las carpetas del sistema (Nintendo 3DS, 3ds, luma, boot.firm…) no se pueden renombrar, mover ni borrar, ni desde la consola ni desde la web."),
@@ -11365,6 +11748,7 @@ static void settings_top(float a)
 	    _("Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar."),
 	    _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC."),
 	    _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC."),
+	    _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS."),
 	    _("Busca versiones nuevas de Cloud3DS y las instala sin salir de la app."),
 	    _("Versión, créditos y enlaces a la comunidad."),
 	    _("Cierra Cloud3DS. Se detendrán las copias e instalaciones en curso."),
@@ -11441,6 +11825,9 @@ static void settings_main(void)
 			break;
 		case SET_THEME:
 			title = _("Tema"); ic = IC_PALETTE; col = T.accent2; val = V.light ? _("Claro") : _("Oscuro");
+			break;
+		case SET_A11Y:
+			title = _("Accesibilidad"); sub = _("Texto, contraste y movimiento"); ic = IC_TEXTSIZE; col = T.accent; chev = true;
 			break;
 		case SET_UPDATE:
 			title = _("Actualizaciones"); ic = IC_REFRESH; col = T.ok; chev = true;
@@ -12522,7 +12909,7 @@ static void soon_bottom(void)
 	char b[64];
 	snprintf(b, sizeof b, "%s %s", GLYPH_A, bl);
 	float bw = text_width(b, TS_BODY) + 36, bx = BOT_W / 2 - bw / 2, by = y + 140;
-	draw_rrect(bx, by, bw, 32, 16, touch_in(bx, by, bw, 32) ? T.accent2 : T.accent);
+	draw_rrect(bx, by, bw, 32, 16, touch_in(bx, by, bw, 32) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
 	text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, 0xFFFFFFFF);
 	bool back = tap(bx, by, bw, 32) || tap(0, 0, 170, VIEW_Y) || (g_kdown & (KEY_A | KEY_B | KEY_SELECT));
 	if (back) {
@@ -12534,7 +12921,7 @@ static void soon_bottom(void)
 
 static u32 ap_col(int i)
 {
-	static const u32 hex[AP_N] = {0x3B9CFF, 0xFF5E8A, 0x2EC47A, 0xF5B02E, 0x7A5CFF, 0x2BC0D6, 0xFF7A59, 0xC27BF0, 0x21C7A8, 0x9AA6BA};
+	static const u32 hex[AP_N] = {0x0062CC, 0xC0262D, 0x1E7B34, 0xB25000, 0x5856D6, 0x0E7C86, 0xC2185B, 0x7A3EB1, 0x1E7B34, 0x636366}; // (blanco encima: 4,5:1 o más)
 	return col_hex(hex[i]);
 }
 static const char *ap_name(int i)
@@ -12691,7 +13078,7 @@ static void hm_tile(int i, float x, float y, float s, bool sel, bool label, floa
 		char b[8];
 		snprintf(b, sizeof b, "%d", badge > 9 ? 9 : badge);
 		float bw = fmaxf(15, text_width(b, 0.36f) + 8), bx = x + s - bw + 5, by = y - 5;
-		u32 bc = T.danger;
+		u32 bc = T.fill_danger;
 		draw_rrect(bx - 2, by - 2, bw + 4, 19, 9.5f, col_alpha(T.bg, a));
 		draw_rrect(bx, by, bw, 15, 7.5f, col_alpha(bc, a));
 		text_draw_center(b, bx + bw / 2, by + 7.5f - text_lineh(0.36f) / 2, 0.36f, col_alpha(0xFFFFFFFF, a));
@@ -14145,7 +14532,7 @@ static void draw_bottom(void)
 		splash_bot(1);
 		return;
 	}
-	if (UN.anim > 0.99f || guard_on()) {
+	if (UN.anim > 0.99f || un_screen()) {
 		un_card();
 		return;
 	}
@@ -14241,6 +14628,8 @@ static void draw_bottom(void)
 		settings_update();
 	else if (U.page == PAGE_CONN)
 		settings_conn();
+	else if (U.page == PAGE_A11Y)
+		settings_a11y();
 	else
 		settings_main();
 	bool lf = g_touch.long_fired; // una pulsación larga ya usada no vuelve a contar al soltar
@@ -14592,8 +14981,15 @@ static void update(void)
 	}
 	un_poll();
 	tl_poll();
-	static bool home_blocked;
+	static bool home_blocked, was_g;
 	bool g = guard_on();
+	if (was_g && !g && UN.ins_mode) // acabó una instalación: su resultado
+		un_result_install();
+	if (g && !was_g && !UN.busy) // empieza una instalación: desde ahora cuenta su tiempo
+		UN.t0 = util_ms();
+	was_g = g;
+	if (un_result_input())
+		return;
 	if (g != home_blocked) // HOME a mitad de instalar o borrar sería peligroso
 		aptSetHomeAllowed(!g), home_blocked = g;
 	if (g) { // nada de debajo responde hasta que termine (tampoco al dibujar)
@@ -15106,7 +15502,7 @@ static void update(void)
 	bool editor = VW.kind == VW_TXT && U.tab == TAB_FILES;
 	// atrás: de una subpágina a Ajustes (y la pantalla de arriba vuelve al QR)
 	if (U.page != PAGE_MAIN && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
-		U.list[TAB_SETTINGS].sel = U.page == PAGE_LANG ? SET_LANG : U.page == PAGE_PIN ? SET_PIN : U.page == PAGE_UPDATE ? SET_UPDATE : U.page == PAGE_CONN ? SET_CONN : SET_ABOUT;
+		U.list[TAB_SETTINGS].sel = U.page == PAGE_LANG ? SET_LANG : U.page == PAGE_PIN ? SET_PIN : U.page == PAGE_UPDATE ? SET_UPDATE : U.page == PAGE_CONN ? SET_CONN : U.page == PAGE_A11Y ? SET_A11Y : SET_ABOUT;
 		U.page = PAGE_MAIN;
 	}
 	if ((g_kdown & KEY_START) && !(U.tab == TAB_FILES && VW.kind == VW_TXT)) // en el editor, START guarda
@@ -15191,6 +15587,7 @@ int main(int argc, char **argv)
 	state_init();
 	config_load();
 	i18n_apply(G.lang);
+	a11y_apply();
 	theme_set(!G.light);
 	load_console_name();
 	fsx_init();
