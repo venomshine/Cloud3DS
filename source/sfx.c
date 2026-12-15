@@ -9,11 +9,12 @@
 #include "music.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RATE  22050
 #define LANES 2   /* dos canales por sonido, por turnos: uno que se repite no corta al anterior (eso hace «clac») */
-#define CH0   16  /* la música usa el 0 */
+#define CH0   8   /* la música usa el 0; ndsp tiene 24 (8 + SFX_COUNT × LANES ≤ 24) */
 #define MOVE_GAP_MS 55 /* con la cruceta mantenida, el tic no se vuelve un zumbido */
 
 static struct {
@@ -47,6 +48,34 @@ static void synth(int k, float f0, float f1, float ms, float vol)
 	S.n[k] = n;
 }
 
+/* notas de campanilla (fundamental y un armónico que se apaga antes), cada una gap ms después de la anterior y
+ * sonando por encima de ella: el aviso de «listo» o de «no se pudo», como los del sistema */
+static void chime(int k, const float *f, int nf, float gap_ms, float ring_ms, float vol)
+{
+	u32 step = (u32)(RATE * gap_ms / 1000), ring = (u32)(RATE * ring_ms / 1000), n = step * (nf - 1) + ring;
+	float *acc = calloc(n, sizeof(float));
+	s16 *p = linearAlloc(n * sizeof(s16));
+	if (!acc || !p) {
+		free(acc);
+		if (p)
+			linearFree(p);
+		return;
+	}
+	for (int j = 0; j < nf; j++)
+		for (u32 i = 0; i < ring; i++) {
+			float t = (float)i / RATE, ph = 2 * (float)M_PI * f[j] * t;
+			float att = fminf(1, i / (RATE * 0.003f));
+			float v = sinf(ph) * expf(-7 * t) + 0.3f * sinf(2 * ph) * expf(-14 * t) + 0.12f * sinf(3 * ph) * expf(-20 * t);
+			acc[j * step + i] += v * att * (1 - (float)i / ring);
+		}
+	for (u32 i = 0; i < n; i++)
+		p[i] = (s16)(fmaxf(-1, fminf(1, acc[i] * vol / 1.42f)) * 32767);
+	free(acc);
+	DSP_FlushDataCache(p, n * sizeof(s16));
+	S.pcm[k] = p;
+	S.n[k] = n;
+}
+
 static bool start(void)
 {
 	if (S.tried)
@@ -58,6 +87,9 @@ static bool start(void)
 	synth(SFX_OK, 880, 1320, 55, 0.22f);
 	synth(SFX_BACK, 760, 480, 55, 0.20f);
 	synth(SFX_LIFT, 520, 780, 70, 0.20f);
+	static const float DONE[] = {1318.5f, 1975.5f}, ERR[] = {440.0f, 349.2f}; /* mi–si (una quinta) / la–fa */
+	chime(SFX_DONE, DONE, 2, 90, 420, 0.24f);
+	chime(SFX_ERROR, ERR, 2, 120, 360, 0.26f);
 	float mix[12] = {0};
 	mix[0] = mix[1] = 1;
 	for (int k = 0; k < SFX_COUNT; k++)

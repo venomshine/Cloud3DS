@@ -279,7 +279,7 @@ int dl_op(u32 id, int op)
 			else if (it->st == DL_RUN && D.cur == id)
 				D.pause = true;
 			else if (it->st == DL_QUEUED)
-				it->st = DL_PAUSED;
+				it->st = DL_PAUSED, it->retry_at = 0;
 			break;
 		case DL_INSECURE: // solo tras un error de certificado, y solo esta descarga
 			if (it->st == DL_FAIL && !strcmp(it->err, "tls")) {
@@ -289,9 +289,10 @@ int dl_op(u32 id, int op)
 			}
 			break;
 		case DL_RESUME:
-			if (it->st == DL_PAUSED || it->st == DL_FAIL) {
+			if (it->st == DL_PAUSED || it->st == DL_FAIL || (it->st == DL_QUEUED && it->retry_at)) {
 				it->st = DL_QUEUED;
 				it->err[0] = 0;
+				it->tries = 0, it->retry_at = 0; // (pedida a mano: ya, y con sus reintentos de nuevo)
 			}
 			break;
 		case DL_CANCEL:
@@ -978,6 +979,7 @@ typedef struct {
 	int xid;
 	u64 t_last, d_last, speed;
 	bool no_space;
+	bool too_big;      /* 4 GB o más: no cabe en un archivo de la SD (FAT32) */
 	/* instalar mientras baja: primero se juntan los primeros KB para saber qué CIA es */
 	int smode;         /* SM_* */
 	u8 *hb;
@@ -1081,6 +1083,10 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
 		}
 		// no es un CIA o ahora no se puede (otra instalación, Cloud3DS…): se guarda y se ofrece al terminar
 		j->smode = SM_FILE;
+		if (j->snap->total > DL_MAX_FILE) { // (y no cabe en un archivo de la SD)
+			j->too_big = true;
+			return 0;
+		}
 		size_t hn = j->hn;
 		u8 *hb = j->hb;
 		j->hb = NULL, j->hn = 0;
@@ -1121,6 +1127,10 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 				x->total = total;
 			state_unlock();
 			u64 fr = 0, tot = 0, have = (j->status == 206 ? j->base : 0) + (u64)dn;
+			if (total > DL_MAX_FILE && j->smode == SM_FILE) { // como 3dsDL: se avisa enseguida, no al llegar a los 4 GB
+				j->too_big = true;
+				return 1;
+			}
 			if (fsx_space(&fr, &tot) && fr < total - have + 512 * 1024) {
 				j->no_space = true;
 				return 1;
@@ -1469,6 +1479,11 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	}
 	util_strlcpy(eff, url, en);
 	j->smode = SM_FILE;
+	if (total > DL_MAX_FILE) {
+		j->too_big = true;
+		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
+		return true;
+	}
 	u64 fr = 0, tot = 0;
 	if (fsx_space(&fr, &tot) && fr < total + 512 * 1024) {
 		j->no_space = true;
@@ -1724,9 +1739,9 @@ static void run(DlItem *s)
 	} else if (D.pause) {
 		set_state(s->id, DL_PAUSED, NULL, s);
 		xs = XS_PAUSED;
-	} else if (j.no_space) {
+	} else if (j.no_space || j.too_big) {
 		remove(sp);
-		set_state(s->id, DL_FAIL, "no_space", s);
+		set_state(s->id, DL_FAIL, j.too_big ? "too_big" : "no_space", s);
 	} else if (r != CURLE_OK || !wrote_ok || (code && (code < 200 || code >= 300))) {
 		const char *er = !wrote_ok || r == CURLE_WRITE_ERROR ? "io" : curl_err(r == CURLE_HTTP_RETURNED_ERROR ? CURLE_OK : r, code);
 		if (!s->resumable)
@@ -1784,6 +1799,29 @@ static void run(DlItem *s)
 	state_unlock();
 }
 
+/* un corte de la red (el Wi-Fi que se va un momento, un servidor que no contesta) no la da por perdida: vuelve a la cola
+ * y lo intenta sola, cada vez un poco más tarde, siguiendo donde iba si el servidor lo permite (3dsDL la deja fallida
+ * hasta que se reintenta a mano) */
+static bool dl_transient(const char *e)
+{
+	return !strcmp(e, "offline") || !strcmp(e, "net");
+}
+
+static void dl_retry_later(u32 id)
+{
+	static const int WAIT_S[DL_RETRIES] = {3, 10, 30};
+	lock();
+	DlItem *it = find(id);
+	if (it && it->st == DL_FAIL && !D.quit && it->tries < DL_RETRIES && dl_transient(it->err)) {
+		it->retry_at = util_ms() + WAIT_S[it->tries] * 1000ull;
+		it->tries++;
+		it->st = DL_QUEUED; // (err se queda: la consola y la web dicen por qué se reintenta)
+		D.rev++;
+		util_log("dl %lu: %s; reintento %d de %d en %d s", (unsigned long)id, it->err, it->tries, DL_RETRIES, WAIT_S[it->tries - 1]);
+	}
+	unlock();
+}
+
 static void dl_thread(void *arg)
 {
 	(void)arg;
@@ -1791,8 +1829,10 @@ static void dl_thread(void *arg)
 		DlItem s;
 		bool have = false;
 		lock();
+		u64 now = util_ms();
 		for (int i = 0; i < D.n; i++)
-			if (D.it[i].st == DL_QUEUED) {
+			if (D.it[i].st == DL_QUEUED && D.it[i].retry_at <= now) {
+				D.it[i].retry_at = 0;
 				D.it[i].st = DL_RUN;
 				D.it[i].err[0] = 0;
 				s = D.it[i];
@@ -1816,6 +1856,7 @@ static void dl_thread(void *arg)
 		else
 			run(&s);
 		D.cur = 0;
+		dl_retry_later(s.id);
 	}
 }
 

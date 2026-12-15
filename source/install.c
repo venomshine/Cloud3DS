@@ -488,6 +488,8 @@ static const char *am_error(Result r)
 	int d = R_DESCRIPTION(r);
 	if (d == 39)
 		return "newer";
+	if (d == 1020) // (0xC8E083FC) esa misma versión ya está instalada
+		return "same";
 	if (d == 37)
 		return "damaged";
 	if (d == 4)

@@ -42,7 +42,12 @@ typedef struct {
 	bool installing;   /* se está instalando mientras baja (no se puede pausar) */
 	bool installed;    /* se instaló mientras bajaba: no hay archivo en la SD */
 	bool fixed_name;   /* el nombre lo puso quien la pidió (la nube): manda sobre el del servidor */
+	u8   tries;        /* reintentos solos tras un corte de la red (0 a DL_RETRIES) */
+	u64  retry_at;     /* en cola, pero no antes de este momento (util_ms) */
 } DlItem;
+
+#define DL_RETRIES 3       /* tras un corte, vuelve a intentarlo sola hasta 3 veces (y sigue donde iba) */
+#define DL_MAX_FILE 0xFFFFFFFFull /* FAT32: ningún archivo de 4 GB o más */
 
 void dl_init(void);
 void dl_exit(void);

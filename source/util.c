@@ -153,6 +153,13 @@ void util_battery_exit(void)
 	s_mcu = false;
 }
 
+bool util_mcu(void)
+{
+	if (!s_bat_init)
+		util_battery_init();
+	return s_mcu;
+}
+
 int util_battery(bool *charging)
 {
 	static u64 last;

@@ -15,6 +15,8 @@
 #include "ops.h"
 #include "hist.h"
 #include "sfx.h"
+#include "led.h"
+#include "lcd.h"
 #include "update.h"
 #include "install.h"
 #include "img.h"
@@ -1690,6 +1692,8 @@ static struct {
 	bool self;      // la actualización de Cloud3DS: se reinicia sola
 	bool hold;      // …salvo si hay transferencias en marcha
 	float left;     // segundos hasta reiniciar
+	u64 tid;        // lo que se instaló, para Abrir (como en 3dsDL)
+	bool can_open;  // es un juego o una demo y Cloud3DS está instalada como CIA (abierta como .3dsx no puede saltar)
 } UR;
 
 static bool un_screen(void)
@@ -1961,6 +1965,25 @@ static void un_button(const char *glyph, const char *label, u32 fg, u32 bg, bool
 	text_draw_center_clip(t, BOT_W / 2, UN_BY + (UN_BH - text_lineh(TS_BODY)) / 2, UN_BW - 16, TS_BODY, col_alpha(fg, a));
 }
 
+// Abrir lo recién instalado sale de Cloud3DS: solo si no queda nada a medias (descargas, copias, instalaciones)
+static bool un_open_ok(void)
+{
+	return UR.can_open && !xfer_active() && !dl_active() && !ins_busy() && !upd_busy();
+}
+
+// los dos botones del resultado (Aceptar | Abrir), lado a lado
+#define UN_B2W ((UN_BW - 10) / 2)
+static void un_button_at(float x, float w, const char *glyph, const char *label, u32 fg, u32 bg, bool focus, float a)
+{
+	bool p = touch_in(x, UN_BY, w, UN_BH);
+	draw_rrect(x, UN_BY, w, UN_BH, 12, col_alpha(p ? col_lerp(bg, T.text, 0.15f) : bg, a));
+	if (focus)
+		draw_rrect_outline(x - 3, UN_BY - 3, w + 6, UN_BH + 6, 15, 2, col_alpha(T.accent, a));
+	char t[96];
+	snprintf(t, sizeof t, "%s %s", glyph, label);
+	text_draw_center_clip(t, x + w / 2, UN_BY + (UN_BH - text_lineh(TS_BODY)) / 2, w - 12, TS_BODY, col_alpha(fg, a));
+}
+
 // abajo: el aviso de no apagar (sin mayúsculas ni cintas que se mueven), o el resultado
 static void un_card(void)
 {
@@ -1975,6 +1998,10 @@ static void un_card(void)
 	draw_rect(0, 0, BOT_W, SCR_H, un_screen() ? T.bg : col_alpha(T.bg, a * 0.93f)); // (al irse, se adivina lo de debajo)
 	const float cx = BOT_W / 2;
 	if (UR.on && !g) { // el resultado: un círculo con la marca, lo que pasó y Aceptar
+		if (UR.anim == 0) { // (la primera vez que se ve) su sonido y, con la tapa cerrada, la luz
+			sfx_play(UR.ok ? SFX_DONE : SFX_ERROR);
+			led_finished(UR.ok);
+		}
 		UR.anim = g_a11y.reduce_motion ? 1 : approach(UR.anim, 1, 7);
 		float k = g_a11y.reduce_motion ? 1 : ease_out_back(UR.anim);
 		draw_circle(cx, 72, 30 * k, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
@@ -1999,7 +2026,11 @@ static void un_card(void)
 		text_draw_center(h, cx, 114, TS_TITLE, col_alpha(T.text, a));
 		if (UR.ok && UR.ins)
 			wrap_center(_("Ya está en el menú HOME."), cx, 114 + text_lineh(TS_TITLE) + 4, BOT_W - 40, TS_BODY, 2, col_alpha(T.text2, a));
-		un_button(GLYPH_A, _("Aceptar"), 0xFFFFFFFF, T.fill, U.buttons, a);
+		if (un_open_ok()) { // como en 3dsDL: abrirlo ya, sin pasar por el menú HOME
+			un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Aceptar"), T.text, T.surface2, false, a);
+			un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_A, _("Abrir"), 0xFFFFFFFF, T.fill, U.buttons, a);
+		} else
+			un_button(GLYPH_A, _("Aceptar"), 0xFFFFFFFF, T.fill, U.buttons, a);
 		return;
 	}
 	draw_circle(cx, 58, 26, col_alpha(T.warn, 0.18f * a));
@@ -2010,6 +2041,26 @@ static void un_card(void)
 	            cx, 98 + text_lineh(TS_TITLE), BOT_W - 40, TS_BODY, 4, col_alpha(T.text2, a));
 	if (UN.ins_mode && ins_streaming()) // descargando e instalando a la vez: se puede cancelar sin riesgo
 		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.16f), false, a);
+}
+
+// por qué no se instaló, en palabras (como 3dsDL: cada error de AM con lo que significa y qué hacer)
+static const char *ins_fail_text(const char *e)
+{
+	static const struct { const char *k, *v; } E[] = {
+		{"no_zstd", N_("Esta versión de Cloud3DS no puede descomprimir archivos .zcia.")},
+		{"bad_zcia", N_("El archivo .zcia está dañado o incompleto.")},
+		{"memory", N_("No hay memoria suficiente para descomprimir este archivo.")},
+		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Títulos si quieres volver a esta.")},
+		{"same", N_("Esta misma versión ya está instalada.")},
+		{"damaged", N_("El CIA está dañado o incompleto. Vuelve a descargarlo.")},
+		{"am_busy", N_("El servicio de instalación estaba ocupado. Reinicia la consola y vuelve a intentarlo.")},
+		{"no_space", N_("No hay espacio suficiente en la tarjeta SD.")},
+		{"not_found", N_("El archivo ya no está en la tarjeta SD.")},
+		{"io", N_("No se pudo leer el archivo de la tarjeta SD.")}};
+	for (size_t i = 0; e && i < ARRAY_LEN(E); i++)
+		if (!strcmp(e, E[i].k))
+			return tr(E[i].v);
+	return _("No se pudo completar la instalación. El juego no ha cambiado.");
 }
 
 // al terminar una instalación: su resultado (el de la última que acabó)
@@ -2027,13 +2078,14 @@ static void un_result_install(void)
 		util_strlcpy(UR.title, best->title, sizeof UR.title);
 		char v[16];
 		ins_ver_text(best->ver, v, sizeof v);
-		if (UR.ok)
+		if (UR.ok) {
 			snprintf(UR.line, sizeof UR.line, _("Instalado · versión %s"), v);
+			u32 hi = (u32)(best->tid >> 32);
+			UR.tid = best->tid;
+			UR.can_open = !envIsHomebrew() && (hi == 0x00040000 || hi == 0x00040002);
+		}
 		else
-			snprintf(UR.line, sizeof UR.line, "%s", !strcmp(best->err, "no_zstd") ? _("Esta versión de Cloud3DS no puede descomprimir archivos .zcia.")
-			                                      : !strcmp(best->err, "bad_zcia") ? _("El archivo .zcia está dañado o incompleto.")
-			                                      : !strcmp(best->err, "memory") ? _("No hay memoria suficiente para descomprimir este archivo.")
-			                                      : _("No se pudo completar la instalación. El juego no ha cambiado."));
+			snprintf(UR.line, sizeof UR.line, "%s", ins_fail_text(best->err));
 		if (!best->has_icon)
 			tex_free(&UN.ins_icon);
 	} else { // se instalaba según se descargaba
@@ -2093,7 +2145,12 @@ static bool un_result_input(void)
 		memset(&g_touch, 0, sizeof g_touch);
 		return true;
 	}
-	if ((g_kdown & (KEY_A | KEY_B)) || (g_touch.up && !g_touch.drag)) {
+	if (un_open_ok() && ((g_kdown & KEY_A) || (g_touch.up && !g_touch.drag && touch_in(UN_BX + UN_B2W + 10, UN_BY, UN_B2W, UN_BH)))) {
+		util_log("abrir %016llX tras instalarlo", (unsigned long long)UR.tid);
+		aptSetChainloader(UR.tid, MEDIATYPE_SD); // al cerrar Cloud3DS, el sistema salta al juego
+		U.quit = true;
+		UR.on = false;
+	} else if ((g_kdown & (KEY_A | KEY_B)) || (g_touch.up && !g_touch.drag)) {
 		UR.on = false;
 		UN.ins_icon_id = -1;
 	}
@@ -2561,7 +2618,7 @@ static const char *dl_err_text(const char *e)
 		{"offline", N_("Sin conexión a Internet")}, {"tls", N_("No se pudo comprobar el certificado")}, {"net", N_("Error de red")},
 		{"not_found", N_("No existe (404)")}, {"denied", N_("El servidor ha denegado el acceso")}, {"http", N_("Error del servidor")},
 		{"no_space", N_("No hay espacio en la SD")}, {"io", N_("No se pudo escribir en la SD")}, {"no_cia", N_("Esa versión de GitHub no incluye ningún archivo .cia")},
-		{"unzip", N_("No se pudo descomprimir")}};
+		{"unzip", N_("No se pudo descomprimir")}, {"too_big", N_("Pesa 4 GB o más: la tarjeta SD no admite archivos tan grandes")}};
 	for (size_t i = 0; i < ARRAY_LEN(E); i++)
 		if (!strcmp(e, E[i].k))
 			return tr(E[i].v);
@@ -2586,7 +2643,15 @@ static void dl_status(const DlItem *d, char *out, size_t n, u32 *col)
 		} else
 			snprintf(out, n, "%s · %s", a, d->host);
 		break;
-	case DL_QUEUED: snprintf(out, n, "%s · %s", _("En cola"), d->host); break;
+	case DL_QUEUED:
+		if (d->tries) { // se cortó: la vuelve a intentar sola
+			*col = T.warn;
+			char rt[48];
+			snprintf(rt, sizeof rt, _("Reintentando (%d de %d)"), d->tries, DL_RETRIES);
+			snprintf(out, n, "%s · %s", rt, dl_err_text(d->err));
+		} else
+			snprintf(out, n, "%s · %s", _("En cola"), d->host);
+		break;
 	case DL_PAUSED: snprintf(out, n, d->total ? "%s · %s / %s" : "%s · %s", _("En pausa"), a, b); break;
 	case DL_CANCELED: snprintf(out, n, "%s", _("Cancelada")); break;
 	case DL_FAIL:
@@ -14930,6 +14995,396 @@ static void dl_view_close(void)
 	ms_end();
 }
 
+// ------------------------------------------------------------ Centro de control (como en iOS)
+// Se baja deslizando desde la esquina de arriba a la derecha de la pantalla táctil (o con L y R a la vez, sin tocar la
+// pantalla). Solo dentro de Cloud3DS: la 3DS no deja poner nada encima del sistema. El volumen va con su deslizador
+// físico y la temperatura o el uso del procesador no se pueden leer, así que no están.
+enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_BRIGHT, CC_TOP, CC_THEME, CC_TEXT, CC_DL, CC_N };
+
+static struct {
+	bool open, pulling, n3ds_known, n3ds, fast;
+	float anim, pull;
+	int sel;
+	bool focus;            // con la cruceta: se ve el contorno
+	u32 kd, kr;            // la entrada de esta vuelta (lo de debajo no recibe nada)
+	Touch t;
+	bool slide;            // arrastrando el brillo
+	u64 sd_free, sd_tot, sd_at;
+	u32 dl_rev;
+	int dl_run, dl_paused;
+} CCP = {.fast = true, .sel = CC_SERVER};
+
+typedef struct {
+	float x, y, w, h;
+} CcRect;
+
+#define CC_M  10.0f
+#define CC_TOP_Y 24.0f
+static CcRect cc_rect(int i)
+{
+	const float W = BOT_W - 2 * CC_M, half = (W - 8) / 2, q = (half - 8) / 2, y1 = CC_TOP_Y, h1 = 100, y2 = y1 + h1 + 8, h2 = 48;
+	switch (i) {
+	case CC_SERVER: return (CcRect){CC_M, y1, half / 2, h1 / 2};
+	case CC_QR:     return (CcRect){CC_M + half / 2, y1, half / 2, h1 / 2};
+	case CC_FAST:   return (CcRect){CC_M, y1 + h1 / 2, half / 2, h1 / 2};
+	case CC_SOUND:  return (CcRect){CC_M + half / 2, y1 + h1 / 2, half / 2, h1 / 2};
+	case CC_BRIGHT: return (CcRect){CC_M + half + 8, y1, q, h1};
+	case CC_TOP:    return (CcRect){CC_M + half + 16 + q, y1, q, h1};
+	case CC_THEME:  return (CcRect){CC_M, y2, q, h2};
+	case CC_TEXT:   return (CcRect){CC_M + q + 8, y2, q, h2};
+	default:        return (CcRect){CC_M + half + 8, y2, half, h2}; // CC_DL
+	}
+}
+
+static bool cc_can_open(void)
+{
+	return U.splash < 0 && !guard_on() && !UR.on && !g_dialog.open && !U.want_pin;
+}
+
+static void cc_show(bool on)
+{
+	if (on == CCP.open)
+		return;
+	CCP.open = on;
+	CCP.pulling = CCP.slide = false;
+	if (on) {
+		CCP.sd_at = 0, CCP.dl_rev = ~dl_rev();
+		if (!CCP.n3ds_known)
+			APT_CheckNew3DS(&CCP.n3ds), CCP.n3ds_known = true;
+	}
+	sfx_play(on ? SFX_LIFT : SFX_BACK);
+}
+
+static bool cc_in(const Touch *t, CcRect r)
+{
+	return t->x >= r.x && t->x < r.x + r.w && t->y >= r.y && t->y < r.y + r.h;
+}
+static bool cc_tap(CcRect r)
+{
+	const Touch *t = &CCP.t;
+	return t->up && !t->drag && t->sx >= r.x && t->sx < r.x + r.w && t->sy >= r.y && t->sy < r.y + r.h;
+}
+
+// cada vuelta, antes que nada: abrirlo (el gesto o L+R) y, abierto, quedarse con la entrada
+static void cc_input(void)
+{
+	if (!CCP.open && !cc_can_open()) {
+		CCP.pulling = false;
+		return;
+	}
+	bool lr = (g_kheld & KEY_L) && (g_kheld & KEY_R) && (g_kdown & (KEY_L | KEY_R));
+	if (!CCP.open) {
+		if (lr) {
+			cc_show(true);
+			CCP.focus = true;
+			g_kdown = g_kheld = g_krepeat = 0;
+			return;
+		}
+		// desde el borde de arriba, a la derecha: hacia abajo (un toque ahí sigue siendo de lo de debajo)
+		if (g_touch.held && g_touch.sy <= 18 && g_touch.sx >= BOT_W - 120 && g_touch.y - g_touch.sy >= 10)
+			CCP.pulling = true;
+		if (!CCP.pulling)
+			return;
+		CCP.pull = clampf((g_touch.y - g_touch.sy) / 140.0f, 0, 1);
+		if (g_touch.up || !g_touch.held) {
+			CCP.pulling = false;
+			if (CCP.pull > 0.3f)
+				cc_show(true), CCP.focus = false;
+		}
+		memset(&g_touch, 0, sizeof g_touch);
+		return;
+	}
+	CCP.kd = g_kdown, CCP.kr = g_krepeat, CCP.t = g_touch;
+	g_kdown = g_kheld = g_krepeat = 0;
+	memset(&g_touch, 0, sizeof g_touch);
+	if (!cc_can_open() || (CCP.kd & (KEY_B | KEY_START | KEY_SELECT)) || lr) {
+		cc_show(false);
+		return;
+	}
+	// hacia arriba en cualquier sitio (menos en el brillo), se cierra
+	const Touch *t = &CCP.t;
+	if (t->up && t->drag && t->sy - t->y > 30 && !cc_in(&(Touch){.x = t->sx, .y = t->sy}, cc_rect(CC_BRIGHT)))
+		cc_show(false);
+}
+
+// con la cruceta: al más cercano en esa dirección
+static void cc_nav(void)
+{
+	int dx = (CCP.kr & KEY_RIGHT) ? 1 : (CCP.kr & KEY_LEFT) ? -1 : 0, dy = (CCP.kr & KEY_DOWN) ? 1 : (CCP.kr & KEY_UP) ? -1 : 0;
+	if (CCP.sel == CC_BRIGHT && dy) { // en el brillo, arriba y abajo lo cambian
+		lcd_set_level(lcd_level() - dy);
+		CCP.focus = true;
+		return;
+	}
+	if (!dx && !dy)
+		return;
+	CCP.focus = true;
+	CcRect a = cc_rect(CCP.sel);
+	float ax = a.x + a.w / 2, ay = a.y + a.h / 2, best = 1e9f;
+	int to = CCP.sel;
+	for (int i = 0; i < CC_N; i++) {
+		if (i == CCP.sel)
+			continue;
+		CcRect b = cc_rect(i);
+		float bx = b.x + b.w / 2 - ax, by = b.y + b.h / 2 - ay;
+		float along = dx ? bx * dx : by * dy, across = dx ? fabsf(by) : fabsf(bx);
+		if (along <= 4)
+			continue;
+		float d = along + across * 2;
+		if (d < best)
+			best = d, to = i;
+	}
+	if (to != CCP.sel)
+		CCP.sel = to, sfx_play(SFX_MOVE);
+}
+
+static bool cc_on(int i)
+{
+	switch (i) {
+	case CC_SERVER: return !V.srv_off;
+	case CC_FAST: return CCP.n3ds ? CCP.fast : V.a11y_motion;
+	case CC_SOUND: return V.a11y_sounds;
+	case CC_TOP: return lcd_top_off();
+	case CC_THEME: return !V.light;
+	default: return false;
+	}
+}
+
+static void cc_do(int i)
+{
+	switch (i) {
+	case CC_SERVER: srv_set(V.srv_off); break;
+	case CC_QR:
+		cc_show(false);
+		qrs_open();
+		break;
+	case CC_FAST:
+		if (CCP.n3ds) {
+			CCP.fast = !CCP.fast;
+			osSetSpeedupEnable(CCP.fast);
+			toast_icon(CCP.fast ? _("Modo rápido: 804 MHz") : _("Modo ahorro: 268 MHz"), IC_BOLT, CCP.fast ? T.accent : T.text3);
+		} else
+			a11y_flag(&G.a11y_motion);
+		break;
+	case CC_SOUND: a11y_flag(&G.a11y_sounds); break;
+	case CC_TOP: lcd_set_top_off(!lcd_top_off()); break;
+	case CC_THEME:
+		set_flag(&G.light);
+		theme_set(!V.light);
+		break;
+	case CC_TEXT:
+		state_lock();
+		G.a11y_text = (G.a11y_text + 1) % 3;
+		G.dirty_cfg = true;
+		G.rev++;
+		memcpy(&V, &G, sizeof G);
+		state_unlock();
+		a11y_apply();
+		break;
+	case CC_DL: {
+		static DlItem it[DL_MAX];
+		int n = dl_list(it, DL_MAX);
+		if (CCP.dl_run)
+			for (int k = 0; k < n; k++) {
+				if (it[k].st == DL_RUN || it[k].st == DL_QUEUED)
+					dl_op(it[k].id, DL_PAUSE);
+			}
+		else if (CCP.dl_paused)
+			for (int k = 0; k < n; k++) {
+				if (it[k].st == DL_PAUSED)
+					dl_op(it[k].id, DL_RESUME);
+			}
+		else {
+			cc_show(false);
+			hm_launch(AP_HIST);
+		}
+		break;
+	}
+	}
+}
+
+static void cc_focus_ring(CcRect r, float rad, float a)
+{
+	if (CCP.focus && U.buttons)
+		draw_rrect_outline(r.x - 2, r.y - 2, r.w + 4, r.h + 4, rad + 2, 2, col_alpha(T.accent, a));
+}
+
+static void cc_tile(CcRect r, float a, bool on)
+{
+	draw_rrect(r.x, r.y, r.w, r.h, 16, col_alpha(on ? T.fill : T.surface, a));
+}
+
+static void cc_draw(void)
+{
+	float target = CCP.pulling ? CCP.pull : CCP.open ? 1 : 0;
+	CCP.anim = CCP.pulling ? CCP.pull : approach(CCP.anim, target, g_a11y.reduce_motion ? 40 : 14);
+	if (CCP.anim < 0.01f)
+		return;
+	gfx_clip_off();
+	float e = ease_out_cubic(CCP.anim), a = e;
+	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, 0.94f * e));
+	float oy = g_a11y.reduce_motion ? 0 : -(1 - e) * 36;
+	if (!CCP.open && !CCP.pulling) // cerrándose: sin tocar nada
+		memset(&CCP.t, 0, sizeof CCP.t), CCP.kd = CCP.kr = 0;
+	CCP.t.y -= (int)oy, CCP.t.sy -= (int)oy; // (los toques, en el sitio del panel)
+	if (CCP.open) {
+		cc_nav();
+		if (CCP.kd & KEY_A)
+			cc_do(CCP.sel), CCP.focus = true;
+		if (CCP.t.down)
+			CCP.focus = false;
+	}
+	// arriba: la hora, el Wi-Fi y la batería
+	{
+		char tm[16] = "";
+		time_t now = time(NULL);
+		struct tm *lt = localtime(&now);
+		if (lt)
+			strftime(tm, sizeof tm, "%H:%M", lt);
+		text_draw(tm, CC_M + 2, 5 + oy, TS_BODY, col_alpha(T.text, a));
+		bool chg = false;
+		int bat = util_battery(&chg);
+		char b[16];
+		snprintf(b, sizeof b, "%d %%", bat < 0 ? 0 : bat);
+		float bx = BOT_W - CC_M - 2 - text_width(b, TS_SUB);
+		text_draw(b, bx, 7 + oy, TS_SUB, col_alpha(T.text2, a));
+		if (chg)
+			draw_icon(IC_BOLT, bx - 8, 13 + oy, 11, col_alpha(T.ok, a)), bx -= 12;
+		u8 ws = util_ip() ? osGetWifiStrength() : 0;
+		draw_icon(util_ip() ? IC_WIFI : IC_WIFI_OFF, bx - 14, 13 + oy, 13, col_alpha(ws ? T.text : T.text3, a));
+	}
+	const bool tap_ok = CCP.open;
+	// arriba a la izquierda: el bloque de botones redondos
+	CcRect blk = {CC_M, CC_TOP_Y + oy, (BOT_W - 2 * CC_M - 8) / 2, 100};
+	draw_rrect(blk.x, blk.y, blk.w, blk.h, 18, col_alpha(T.surface, a));
+	for (int i = CC_SERVER; i <= CC_SOUND; i++) {
+		CcRect r = cc_rect(i);
+		r.y += oy;
+		IconId ic = i == CC_SERVER ? (V.srv_off ? IC_WIFI_OFF : IC_WIFI) : i == CC_QR ? IC_QR : i == CC_FAST ? (CCP.n3ds ? IC_BOLT : IC_SPARK) : IC_SPEAKER;
+		const char *lab = i == CC_SERVER ? _("Servidor") : i == CC_QR ? _("Escanear") : i == CC_FAST ? (CCP.n3ds ? _("Modo rápido") : _("Menos movimiento")) : _("Sonidos");
+		float cx = r.x + r.w / 2, cy = r.y + 20;
+		bool on = cc_on(i), p = CCP.t.held && CCP.t.x >= r.x && CCP.t.x < r.x + r.w && CCP.t.y + oy >= r.y && CCP.t.y + oy < r.y + r.h;
+		u32 bg = on ? T.fill : T.surface2, fg = on ? 0xFFFFFFFF : T.text;
+		float k = p && !g_a11y.reduce_motion ? 0.9f : 1;
+		draw_circle(cx, cy, 16 * k, col_alpha(bg, a));
+		draw_icon(ic, cx, cy, 15 * k, col_alpha(fg, a));
+		text_draw_center_clip(lab, cx, cy + 19, r.w - 4, TS_SUB, col_alpha(on ? T.text : T.text2, a));
+		if (CCP.sel == i)
+			cc_focus_ring((CcRect){cx - 18, cy - 18, 36, 36}, 18, a);
+		if (tap_ok && cc_tap(cc_rect(i)))
+			CCP.sel = i, cc_do(i);
+	}
+	// el brillo: una barra que se llena desde abajo, como en iOS
+	{
+		CcRect r = cc_rect(CC_BRIGHT);
+		CcRect d = r;
+		d.y += oy;
+		int lv = lcd_level();
+		static float shown;
+		shown = g_a11y.reduce_motion ? lv : approach(shown ? shown : lv, lv, 18);
+		draw_rrect(d.x, d.y, d.w, d.h, 18, col_alpha(T.surface, a));
+		float f = (shown - 1) / 4.0f * 0.84f + 0.16f, fh = d.h * f;
+		gfx_clip(d.x, d.y + d.h - fh, d.w, fh);
+		draw_rrect(d.x, d.y, d.w, d.h, 18, col_alpha(T.text, a));
+		gfx_clip_off();
+		draw_icon(IC_BULB, d.x + d.w / 2, d.y + d.h - 16, 16, col_alpha(f > 0.25f ? col_on(T.text) : T.text, a));
+		char v[8];
+		snprintf(v, sizeof v, "%d/5", lv);
+		text_draw_center(v, d.x + d.w / 2, d.y + 6, TS_SUB, col_alpha(f > 0.9f ? col_on(T.text) : T.text2, a));
+		if (CCP.sel == CC_BRIGHT)
+			cc_focus_ring(d, 18, a);
+		if (tap_ok && CCP.t.held && CCP.t.sx >= r.x && CCP.t.sx < r.x + r.w && CCP.t.sy >= r.y && CCP.t.sy < r.y + r.h) {
+			CCP.sel = CC_BRIGHT;
+			float k = clampf((r.y + r.h - CCP.t.y) / r.h, 0, 1);
+			int nl = 1 + (int)lroundf(k * 4);
+			if (nl != lv)
+				lcd_set_level(nl), sfx_play(SFX_MOVE);
+		}
+	}
+	// apagar la pantalla de arriba (para la música, o para gastar menos batería mientras descarga)
+	{
+		CcRect r = cc_rect(CC_TOP), d = r;
+		d.y += oy;
+		bool on = lcd_top_off();
+		cc_tile(d, a, on);
+		u32 fg = on ? 0xFFFFFFFF : T.text;
+		draw_icon(IC_LAPTOP, d.x + d.w / 2, d.y + 28, 20, col_alpha(fg, a));
+		text_wrap_lines(_("Pantalla de arriba"), d.w - 10, TS_SUB, 2, d.x + 5, d.y + 46, col_alpha(fg, a), true);
+		text_draw_center_clip(on ? _("Apagada") : _("Encendida"), d.x + d.w / 2, d.y + d.h - 18, d.w - 8, TS_SUB, col_alpha(on ? fg : T.text3, a));
+		if (CCP.sel == CC_TOP)
+			cc_focus_ring(d, 16, a);
+		if (tap_ok && cc_tap(r))
+			CCP.sel = CC_TOP, cc_do(CC_TOP);
+	}
+	// el tema y el tamaño del texto
+	for (int i = CC_THEME; i <= CC_TEXT; i++) {
+		CcRect r = cc_rect(i), d = r;
+		d.y += oy;
+		bool on = cc_on(i);
+		cc_tile(d, a, on);
+		u32 fg = on ? 0xFFFFFFFF : T.text;
+		draw_icon(i == CC_THEME ? IC_PALETTE : IC_TEXTSIZE, d.x + d.w / 2, d.y + 16, 16, col_alpha(fg, a));
+		const char *lab = i == CC_THEME ? (V.light ? _("Claro") : _("Oscuro")) : ax_text_name(V.a11y_text);
+		text_draw_center_clip(lab, d.x + d.w / 2, d.y + 29, d.w - 6, TS_SUB, col_alpha(on ? fg : T.text2, a));
+		if (CCP.sel == i)
+			cc_focus_ring(d, 16, a);
+		if (tap_ok && cc_tap(r))
+			CCP.sel = i, cc_do(i);
+	}
+	// las descargas: cuántas van y pausar o seguir todas
+	{
+		if (CCP.dl_rev != dl_rev()) {
+			static DlItem it[DL_MAX];
+			CCP.dl_rev = dl_rev();
+			int n = dl_list(it, DL_MAX);
+			CCP.dl_run = CCP.dl_paused = 0;
+			for (int k = 0; k < n; k++)
+				CCP.dl_run += it[k].st == DL_RUN || it[k].st == DL_QUEUED, CCP.dl_paused += it[k].st == DL_PAUSED;
+		}
+		CcRect r = cc_rect(CC_DL), d = r;
+		d.y += oy;
+		cc_tile(d, a, false);
+		float cy = d.y + d.h / 2;
+		draw_circle(d.x + 22, cy, 14, col_alpha(CCP.dl_run ? T.fill : T.surface2, a));
+		draw_icon(CCP.dl_run ? IC_DOWNLOAD : CCP.dl_paused ? IC_STOP : IC_CLOCK, d.x + 22, cy, 13, col_alpha(CCP.dl_run ? 0xFFFFFFFF : T.text, a));
+		char l1[48], l2[48];
+		if (CCP.dl_run) {
+			snprintf(l1, sizeof l1, _("Descargando · %d"), CCP.dl_run);
+			util_strlcpy(l2, _("Toca para pausar todo"), sizeof l2);
+		} else if (CCP.dl_paused) {
+			snprintf(l1, sizeof l1, _("En pausa · %d"), CCP.dl_paused);
+			util_strlcpy(l2, _("Toca para seguir"), sizeof l2);
+		} else {
+			util_strlcpy(l1, _("Sin descargas"), sizeof l1);
+			util_strlcpy(l2, _("Abrir el historial"), sizeof l2);
+		}
+		text_draw_clip(l1, d.x + 42, cy - text_lineh(TS_BODY) + 2, d.w - 48, TS_BODY, col_alpha(T.text, a));
+		text_draw_clip(l2, d.x + 42, cy + 2, d.w - 48, TS_SUB, col_alpha(T.text3, a));
+		if (CCP.sel == CC_DL)
+			cc_focus_ring(d, 16, a);
+		if (tap_ok && cc_tap(r))
+			CCP.sel = CC_DL, cc_do(CC_DL);
+	}
+	// abajo: el espacio libre en la SD
+	{
+		u64 now = util_ms();
+		if (CCP.open && now - CCP.sd_at > 3000)
+			fsx_space(&CCP.sd_free, &CCP.sd_tot), CCP.sd_at = now;
+		CcRect s = cc_rect(CC_THEME);
+		float y = s.y + s.h + 10 + oy, w = BOT_W - 2 * CC_M;
+		char fr[24], tt[24], l[80];
+		util_fmt_size(fr, sizeof fr, CCP.sd_free), util_fmt_size(tt, sizeof tt, CCP.sd_tot);
+		snprintf(l, sizeof l, _("Tarjeta SD: %s libres de %s"), fr, tt);
+		text_draw(l, CC_M + 2, y, TS_SUB, col_alpha(T.text2, a));
+		float f = CCP.sd_tot ? 1 - (float)((double)CCP.sd_free / CCP.sd_tot) : 0;
+		draw_rrect(CC_M, y + 16, w, 6, 3, col_alpha(T.surface2, a));
+		if (f > 0)
+			draw_rrect(CC_M, y + 16, fmaxf(6, w * f), 6, 3, col_alpha(f > 0.9f ? T.warn : T.accent, a));
+	}
+	// el asa: desliza hacia arriba (o B) para cerrar
+	draw_rrect(BOT_W / 2 - 18, SCR_H - 8 + oy * 0.2f, 36, 4, 2, col_alpha(T.text3, a));
+}
+
 static void draw_bottom(void)
 {
 	gfx_target(g_bot, T.bg);
@@ -15276,23 +15731,72 @@ static void watch_events(void)
 	s_hist_head = V.hist_head;
 }
 
+// una descarga terminó, bien o mal: su sonido y, con la tapa cerrada, la luz de notificación (una que se instala al
+// terminar avisa con el resultado de la instalación)
+static void dl_notify_poll(void)
+{
+	static u32 rev;
+	static bool primed;
+	static struct {
+		u32 id;
+		int st;
+	} prev[DL_MAX];
+	static int pn;
+	static DlItem it[DL_MAX];
+	u32 r = dl_rev();
+	if (r == rev && primed)
+		return;
+	rev = r;
+	int n = dl_list(it, DL_MAX);
+	for (int i = 0; i < n && primed; i++) {
+		int was = -1;
+		for (int k = 0; k < pn; k++)
+			if (prev[k].id == it[i].id)
+				was = prev[k].st;
+		if (was != DL_RUN || it[i].st == was)
+			continue;
+		if (it[i].st == DL_DONE && !it[i].installed && !(it[i].after_done && (it[i].after & DLA_INSTALL))) {
+			bool ok = !it[i].err[0] && it[i].hash_ok != 0;
+			sfx_play(ok ? SFX_DONE : SFX_ERROR);
+			led_finished(ok);
+		} else if (it[i].st == DL_FAIL && !(it[i].tries < DL_RETRIES && (!strcmp(it[i].err, "offline") || !strcmp(it[i].err, "net")))) {
+			sfx_play(SFX_ERROR); // (no si va a reintentarlo sola)
+			led_finished(false);
+		}
+	}
+	pn = 0;
+	for (int i = 0; i < n; i++)
+		prev[pn].id = it[i].id, prev[pn++].st = it[i].st;
+	primed = true;
+}
+
 static void lid_and_sleep(void)
 {
 	u8 open = 1;
 	PTMU_GetShellState(&open);
 	// con música sigue con la tapa cerrada (también en pausa, para poder reanudarla con L o R sin abrirla)
-	bool busy = xfer_active() > 0 || upd_busy() || ins_busy() || music_playing() || (!open && mu_on());
+	bool dl_work = dl_active() > 0; // descargas en cola o bajando (también esperando a reintentar)
+	bool working = xfer_active() > 0 || upd_busy() || ins_busy() || dl_work;
+	// como 3dsDL: sigue despierta 30 s tras lo último, para que entre una descarga de la cola y la siguiente (o un
+	// reintento) no se duerma a medias
+	static u64 last_work;
+	u64 now = osGetTime();
+	if (working)
+		last_work = now;
+	bool busy = working || (last_work && now - last_work < 30000) || music_playing() || (!open && mu_on());
 	aptSetSleepAllowed(!busy);
+	led_update(!open, working);
 	music_lid(!open);
-	// con música de SoundCloud, el Wi-Fi no se suelta al cerrar la tapa: el modo exclusivo de infraestructura de NDM,
-	// bloqueado, impide que el sistema lo apague (y que se ponga a buscar StreetPass); al parar, se devuelve
+	// con música de SoundCloud o descargando, el Wi-Fi no se suelta al cerrar la tapa: el modo exclusivo de
+	// infraestructura de NDM, bloqueado, impide que el sistema lo apague (y que se ponga a buscar StreetPass); al
+	// parar (o al abrir la tapa, si solo era por las descargas), se devuelve
 	static int wifi_held; // 0 no, 1 retenido, 2 no se pudo (no se reintenta en cada vuelta)
-	bool want_wifi = mu_on() && !strncmp(MU.s.name, "sc:", 3);
+	bool want_wifi = (mu_on() && !strncmp(MU.s.name, "sc:", 3)) || (!open && dl_work);
 	if (want_wifi && !wifi_held) {
 		wifi_held = 2;
 		if (R_SUCCEEDED(ndmuInit())) {
 			Result r1 = NDMU_EnterExclusiveState(NDM_EXCLUSIVE_STATE_INFRASTRUCTURE), r2 = NDMU_LockState();
-			util_log("música: Wi-Fi retenido con la tapa cerrada: %08lX %08lX", (unsigned long)r1, (unsigned long)r2);
+			util_log("Wi-Fi retenido con la tapa cerrada (%s): %08lX %08lX", dl_work ? "descargas" : "música", (unsigned long)r1, (unsigned long)r2);
 			wifi_held = 1;
 		}
 	} else if (!want_wifi && wifi_held) {
@@ -15337,6 +15841,8 @@ static void lid_and_sleep(void)
 				GSPLCD_PowerOnAllBacklights();
 			gspLcdExit();
 		}
+		if (!want_off)
+			lcd_reapply(); // (la de arriba, apagada desde el centro de control, sigue apagada)
 		U.lid_off = want_off;
 	}
 }
@@ -16001,6 +16507,8 @@ int main(int argc, char **argv)
 	romfsInit();
 	ptmuInit();
 	util_battery_init();
+	led_init();
+	lcd_init();
 	gfx_init();
 	state_init();
 	config_load();
@@ -16087,8 +16595,11 @@ int main(int argc, char **argv)
 			U.upd_seen = U.upd.rev;
 		WHERE("tapa y reposo");
 		lid_and_sleep();
+		dl_notify_poll();
 		WHERE("Compartir: avisos");
 		sh_prompts();
+		WHERE("centro de control");
+		cc_input();
 		WHERE("update");
 		update();
 
@@ -16098,6 +16609,7 @@ int main(int argc, char **argv)
 		draw_top();
 		WHERE("pantalla de abajo");
 		draw_bottom();
+		cc_draw(); // (encima de todo, en la de abajo)
 		WHERE("terminar de dibujar");
 		gfx_frame_end();
 
@@ -16145,6 +16657,8 @@ int main(int argc, char **argv)
 	aptUnhook(&hook);
 	fsx_exit();
 	gfx_exit();
+	lcd_exit(); // (el brillo de la consola y su pantalla de arriba, como estaban)
+	led_exit(); // (la luz de notificación vuelve a ser del sistema)
 	util_battery_exit();
 	ptmuExit();
 	romfsExit();
