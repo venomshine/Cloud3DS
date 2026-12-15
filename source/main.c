@@ -1776,33 +1776,6 @@ static void un_spinner(float cx, float cy, float r, u32 c, float a)
 	}
 }
 
-// los pasos: ✓ hechos, ● el de ahora, ○ los que faltan, centrados en cx
-static void un_steps(const char *const *names, int n, int cur, float cx, float y, float a)
-{
-	const float gap = 10, sep = 14, mk = 12;
-	float w = 0;
-	for (int i = 0; i < n; i++)
-		w += mk + 4 + text_width(names[i], TS_SUB) + (i < n - 1 ? 2 * gap + sep : 0);
-	float x = cx - w / 2, my = y + text_lineh(TS_SUB) / 2;
-	for (int i = 0; i < n; i++) {
-		bool done = i < cur, now = i == cur;
-		u32 c = done ? T.ok : now ? T.text : T.text3;
-		if (done)
-			draw_icon(IC_CHECK, x + mk / 2, my, mk, col_alpha(T.ok, a));
-		else if (now)
-			draw_circle(x + mk / 2, my, 4.5f, col_alpha(T.accent, a));
-		else
-			draw_ring(x + mk / 2, my, 4, 1.3f, col_alpha(T.text3, a));
-		x += mk + 4;
-		text_draw(names[i], x, y, TS_SUB, col_alpha(c, a));
-		x += text_width(names[i], TS_SUB);
-		if (i < n - 1) {
-			draw_rect(x + gap, my - 0.75f, sep, 1.5f, col_alpha(T.divider, a));
-			x += 2 * gap + sep;
-		}
-	}
-}
-
 // el icono del juego en su baldosa (o uno genérico)
 static void un_icon(Texture *tex, IconId fb, float x, float y, float s, float a)
 {
@@ -1836,6 +1809,79 @@ static void un_rate(u64 done, u64 tot, char *out, size_t n)
 		snprintf(out, n, _("%s · quedan %d s"), s1, (int)left);
 	else
 		snprintf(out, n, _("%s · quedan %d min"), s1, (int)((left + 59) / 60));
+}
+
+// cada fase de la instalación en su tarjeta, como los paneles de 3dsDL pero al estilo de iOS: su símbolo, su nombre, cómo
+// va (o ✓ Hecho, o En espera), su barra y una línea con lo hecho, la velocidad y lo que falta
+enum { PH_NONE, PH_WAIT, PH_RUN, PH_LIVE, PH_END, PH_DONE };
+static void un_phase(float x, float y, float w, float h, IconId ic, const char *name, int st, float shown, float f, u64 done, u64 tot,
+                     const char *rate, u64 took_ms, float a)
+{
+	const float lb = text_lineh(TS_BODY), pad = 12, d = 22;
+	bool wait = st == PH_WAIT, ok = st == PH_DONE;
+	draw_rrect(x, y, w, h, 12, col_alpha(T.surface, a));
+	// el símbolo en su círculo: verde con ✓ al acabar, del color de acento mientras va, apagado en espera
+	float mx = x + pad + d / 2, my = y + 8 + lb / 2;
+	if (ok) {
+		draw_circle(mx, my, d / 2, col_alpha(T.fill_ok, a));
+		draw_icon(IC_CHECK, mx, my, d * 0.6f, col_alpha(0xFFFFFFFF, a));
+	} else if (wait) {
+		draw_circle(mx, my, d / 2, col_alpha(T.surface2, a));
+		draw_icon(ic, mx, my, d * 0.55f, col_alpha(T.text3, a));
+	} else {
+		draw_circle(mx, my, d / 2, col_alpha(T.accent, a));
+		draw_icon(ic, mx, my, d * 0.55f, col_alpha(T.bg, a));
+	}
+	float nx = x + pad + d + 8, rx = x + w - pad;
+	char right[32];
+	u32 rc = T.text;
+	if (ok)
+		util_strlcpy(right, _("Hecho"), sizeof right), rc = T.ok;
+	else if (wait)
+		util_strlcpy(right, _("En espera"), sizeof right), rc = T.text3;
+	else if (st == PH_END)
+		util_strlcpy(right, _("Terminando…"), sizeof right), rc = T.text2;
+	else if (tot)
+		snprintf(right, sizeof right, "%d %%", (int)(f * 100));
+	else
+		right[0] = 0;
+	float rw = right[0] ? text_width(right, TS_BODY) : 0;
+	text_draw_clip(name, nx, y + 8, rx - nx - rw - 8, TS_BODY, col_alpha(wait ? T.text3 : T.text, a));
+	if (right[0])
+		text_draw_right(right, rx, y + 8, TS_BODY, col_alpha(rc, a));
+	// la barra
+	float by = y + 8 + lb + 6, bw = w - 2 * pad, bx = x + pad;
+	draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
+	if (ok || st == PH_END)
+		draw_rrect(bx, by, bw, 6, 3, col_alpha(ok ? T.ok : T.accent, a));
+	else if (!wait && tot)
+		draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(T.accent, st == PH_LIVE ? 0.55f * a : a));
+	else if (!wait) { // aún no se sabe cuánto ocupa: un trozo que va y viene
+		float k = g_a11y.reduce_motion ? 0.5f : 0.5f + 0.5f * sinf((float)g_time * 3);
+		draw_rrect(bx + (bw - bw * 0.25f) * k, by, bw * 0.25f, 6, 3, col_alpha(T.accent, 0.7f * a));
+	}
+	// lo hecho, la velocidad y lo que falta
+	char l[160], d1[24], d2[24];
+	util_fmt_size(d1, sizeof d1, done), util_fmt_size(d2, sizeof d2, tot);
+	if (ok) {
+		u64 s = took_ms / 1000;
+		if (took_ms && tot)
+			snprintf(l, sizeof l, _("%s en %d:%02d"), d2, (int)(s / 60), (int)(s % 60));
+		else
+			util_strlcpy(l, tot ? d2 : "", sizeof l);
+	} else if (wait)
+		util_strlcpy(l, _("Empieza al acabar la descarga"), sizeof l);
+	else if (st == PH_LIVE)
+		util_strlcpy(l, _("A la vez que la descarga"), sizeof l);
+	else if (st == PH_END)
+		util_strlcpy(l, _("Guardándolo en la consola"), sizeof l);
+	else if (!tot)
+		util_strlcpy(l, _("Preparando…"), sizeof l);
+	else if (rate && rate[0])
+		snprintf(l, sizeof l, _("%s de %s · %s"), d1, d2, rate);
+	else
+		snprintf(l, sizeof l, _("%s de %s"), d1, d2);
+	text_draw_clip(l, bx, by + 6 + 5, bw, TS_SUB, col_alpha(T.text3, a));
 }
 
 static void un_top_status(const char *label, float a)
@@ -1878,14 +1924,16 @@ static void un_top(void)
 		un_result_top(a);
 		return;
 	}
-	const float cx = TOP_W / 2;
-	static float shown; // la parte hecha, suavizada
-	if (UN.ins_mode) { // instalando un CIA: su icono con el anillo, su nombre, los pasos y cuánto lleva
+	static float shown, shown2; // lo hecho de cada barra, suavizado
+	if (UN.ins_mode) { // instalando un CIA: como en 3dsDL, la descarga y la instalación por separado, cada una con su barra
 		const InsReq *ir = NULL;
 		for (int i = 0; i < U.ins_n && !ir; i++)
 			if (U.ins[i].st == INS_RUNNING)
 				ir = &U.ins[i];
-		const Xfer *xs = NULL; // (o el que se instala mientras se descarga)
+		for (int i = 0; i < U.ins_n && !ir; i++) // (en cola, a punto de empezar)
+			if (U.ins[i].st == INS_QUEUED)
+				ir = &U.ins[i];
+		const Xfer *xs = NULL; // la descarga (o la que se instala según llega)
 		for (int i = 0; i < MAX_XFERS && !xs; i++)
 			if (V.xfers[i].st == XS_RUNNING && V.xfers[i].kind == XF_FETCH)
 				xs = &V.xfers[i];
@@ -1906,66 +1954,96 @@ static void un_top(void)
 			}
 			icon = si_ok && UN.ins_icon_id == -2 - gen && UN.ins_icon.ok;
 		}
-		char t[136], l[120], r[64];
-		u64 done = ir ? ir->done : xs ? xs->done : 0, tot = ir ? ir->size : xs ? xs->total : 0;
-		snprintf(t, sizeof t, "%s", ir ? ir->title : si_ok && !ir && si.title[0] ? si.title : xs ? xs->name : "CIA");
-		const char *steps[3];
-		int ns, cur;
+		// lo que se sabe de cada fase: la descarga se recuerda (cuánto y cuánto tardó) al pasar a la instalación
+		static u64 key, dl_tot, dl_t0, dl_t1;
+		static bool dl_seen, live_seen;
+		if (key != UN.t0)
+			key = UN.t0, dl_seen = live_seen = false, dl_tot = dl_t0 = dl_t1 = 0, shown = shown2 = 0;
+		bool live = ins_stream_live(); // con una sola conexión se instala según llega: las dos fases van a la vez
+		char t[136];
+		snprintf(t, sizeof t, "%s", ir ? ir->title : si_ok && si.title[0] ? si.title : xs ? xs->name : "CIA");
+		int ds = PH_NONE, is = PH_WAIT;
+		u64 dd = 0, dt = 0, id = 0, it = 0;
 		const char *label;
-		if (!ir && !xs && UN.upd) { // la actualización de Cloud3DS: primero se descarga y luego se instala
+		if (!ir && !xs && UN.upd) { // la actualización de i3DS: primero se descarga y luego se instala
 			UpdInfo ui;
 			upd_get(&ui);
-			done = ui.done, tot = ui.total;
 			snprintf(t, sizeof t, "%s", "i3DS");
-			steps[0] = _("Descargar"), steps[1] = _("Instalar"), steps[2] = _("Listo"), ns = 3;
-			cur = ui.st == UPD_DOWNLOADING ? 0 : 1;
+			if (ui.st == UPD_DOWNLOADING) {
+				if (!dl_seen)
+					dl_seen = true, dl_t0 = util_ms();
+				ds = PH_RUN, dd = ui.done, dt = dl_tot = ui.total, dl_t1 = util_ms();
+			} else
+				ds = dl_seen ? PH_DONE : PH_NONE, dd = dt = dl_tot, is = PH_RUN, id = ui.done, it = ui.total;
 			label = _("Actualizando i3DS");
-		} else if (xs || ins_streaming()) { // se instala según llega
-			steps[0] = _("Descargar e instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
-			label = _("Descargando e instalando");
-		} else {
-			steps[0] = _("Instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
+		} else if (xs) {
+			if (!dl_seen)
+				dl_seen = true, dl_t0 = util_ms();
+			live_seen |= live;
+			ds = PH_RUN, dd = xs->done, dt = dl_tot = xs->total, dl_t1 = util_ms();
+			if (live)
+				is = PH_LIVE, id = dd, it = dt;
+			label = live ? _("Descargando e instalando") : _("Descargando");
+		} else if (ir) {
+			ds = dl_seen ? PH_DONE : PH_NONE, dd = dt = dl_tot ? dl_tot : ir->size;
+			is = PH_RUN, id = ir->done, it = ir->size;
 			label = _("Instalando");
+		} else if (dl_seen) { // entre una y otra: se lee la cabecera del CIA, o AM termina la que se instalaba según llegaba
+			ds = PH_DONE, dd = dt = dl_tot;
+			is = live_seen ? PH_END : PH_RUN, id = it = live_seen ? dl_tot : 0;
+			label = _("Instalando");
+		} else { // aún sin datos de la descarga
+			ds = PH_RUN;
+			label = _("Descargando");
 		}
 		un_top_status(label, a);
-		// de abajo arriba, con la altura real del texto (con «Texto más grande» también cabe todo, sin pisarse): la
-		// velocidad y lo que falta; lo hecho y el tanto por ciento; la barra; y encima, el icono (más pequeño si no cabe),
-		// el nombre y los pasos
-		const float lh = text_lineh(TS_SUB), lt = text_lineh(TS_TITLE);
-		const float ry = SCR_H - 8 - lh, ly = ry - 2 - lh, by = ly - 10;
-		const float iy = 14 + lh, room = by - 10 - iy - (8 + lt + 4 + lh);
-		const float S = clampf(room, 44, 76), ix = cx - S / 2;
+		// de abajo arriba, con la altura real del texto (con «Texto más grande» también cabe todo): las tarjetas de cada
+		// fase y, en lo que sobra, el icono (más pequeño si no cabe) con su nombre
+		const float lh = text_lineh(TS_SUB), lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
+		const int np = ds == PH_NONE ? 1 : 2;
+		const float ch = 8 + lb + 6 + 6 + 5 + lh + 8, cg = 6, cw = TOP_W - 40, cx0 = 20;
+		const float cy0 = SCR_H - 8 - np * ch - (np - 1) * cg;
+		const float hy = 14 + lh + 2, S = clampf(cy0 - 8 - hy, 36, 64), ix = cx0, iy = hy + (cy0 - 8 - hy - S) / 2;
+		float fd = dt ? clampf((float)((double)dd / dt), 0, 1) : 0, fi = it ? clampf((float)((double)id / it), 0, 1) : 0;
+		un_ease(&shown, ds == PH_DONE ? 1 : fd);
+		un_ease(&shown2, is == PH_LIVE ? shown : fi);
+		// el icono, oscurecido, con el anillo de todo lo que lleva (como al descargar una app en el iPhone)
 		un_icon(icon ? &UN.ins_icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
-		float f = tot ? clampf((float)((double)done / tot), 0, 1) : 0;
-		un_ease(&shown, f);
-		// encima del icono, oscurecido: el anillo que se llena (como al descargar una app en el iPhone)
+		float all = np == 2 && is != PH_LIVE ? (shown + shown2) / 2 : is == PH_WAIT || is == PH_LIVE ? shown : shown2;
+		bool known = (ds == PH_RUN && dt) || (is != PH_WAIT && (it || is == PH_END)) || ds == PH_DONE;
 		draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(0xFF000000, 0.5f * a));
-		float rcx = cx, rcy = iy + S / 2, rr = S * 0.26f;
-		draw_ring(rcx, rcy, rr, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
-		if (tot)
-			draw_arc(rcx, rcy, rr, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, shown), col_alpha(0xFFFFFFFF, a));
+		float rr = S * 0.26f;
+		draw_ring(ix + S / 2, iy + S / 2, rr, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
+		if (known)
+			draw_arc(ix + S / 2, iy + S / 2, rr, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, all), col_alpha(0xFFFFFFFF, a));
 		else // aún no se sabe cuánto ocupa
-			un_spinner(rcx, rcy, rr * 0.7f, 0xFFFFFFFF, a);
-		un_title(t, cx, iy + S + 8, a);
-		un_steps(steps, ns, cur, cx, iy + S + 8 + lt + 4, a);
-		float bw = 300, bx = cx - bw / 2;
-		draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
-		if (tot)
-			draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(T.accent, a));
-		char d1[24], d2[24], pc[16];
-		util_fmt_size(d1, sizeof d1, done), util_fmt_size(d2, sizeof d2, tot);
-		if (tot) {
-			snprintf(l, sizeof l, _("%s de %s"), d1, d2);
-			snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
-		} else
-			snprintf(l, sizeof l, "%s", _("Preparando…")), pc[0] = 0;
-		float pw = pc[0] ? text_width(pc, TS_SUB) : 0;
-		text_draw_clip(l, bx, ly, bw - pw - 10, TS_SUB, col_alpha(T.text, a));
-		if (pc[0])
-			text_draw_right(pc, bx + bw, ly, TS_SUB, col_alpha(T.text, a));
-		un_rate(done, tot, r, sizeof r);
-		if (r[0])
-			text_draw_center_clip(r, cx, ry, bw, TS_SUB, col_alpha(T.text3, a));
+			un_spinner(ix + S / 2, iy + S / 2, rr * 0.7f, 0xFFFFFFFF, a);
+		// su nombre y en qué paso va
+		float tx = ix + S + 12, tw = TOP_W - 20 - tx, ty = iy + S / 2 - (lt + 2 + lh) / 2;
+		float sc = TS_TITLE;
+		while (text_width(t, sc) > tw && sc > TS_TITLE * 0.7f)
+			sc -= 0.01f;
+		text_draw_clip(t, tx, ty + (lt - text_lineh(sc)), tw, sc, col_alpha(T.text, a));
+		char sub[64];
+		if (np == 2 && is == PH_LIVE)
+			util_strlcpy(sub, _("Se instala según llega"), sizeof sub);
+		else if (np == 2)
+			snprintf(sub, sizeof sub, _("Paso %d de %d"), ds == PH_DONE ? 2 : 1, 2);
+		else
+			util_strlcpy(sub, _("Instalando desde la tarjeta SD"), sizeof sub);
+		text_draw_clip(sub, tx, ty + lt + 2, tw, TS_SUB, col_alpha(T.text2, a));
+		// las tarjetas: la velocidad y lo que falta, de la fase que está en marcha
+		char r[64] = "";
+		if (ds == PH_RUN)
+			un_rate(dd, dt, r, sizeof r);
+		else if (is == PH_RUN)
+			un_rate(id, it, r, sizeof r);
+		float y = cy0;
+		if (np == 2) {
+			un_phase(cx0, y, cw, ch, IC_DOWNLOAD, _("Descarga"), ds, shown, fd, dd, dt, ds == PH_RUN ? r : NULL, dl_t1 - dl_t0, a);
+			y += ch + cg;
+		}
+		un_phase(cx0, y, cw, ch, IC_ARCHIVE, _("Instalación"), is, shown2, fi, id, it, is == PH_RUN ? r : NULL, 0, a);
 		return;
 	}
 	// desinstalando o borrando: por partes (AM no dice cuánto lleva), cada una con su tamaño

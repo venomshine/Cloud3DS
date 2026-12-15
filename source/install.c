@@ -992,3 +992,8 @@ bool ins_streaming(void)
 {
 	return I.streaming || I.fetching;
 }
+
+bool ins_stream_live(void)
+{
+	return I.streaming;
+}

@@ -3892,4 +3892,37 @@ TR = {
     'Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul.':
         ('How the home screen icons look: graphite, in their own colors, black and white, or all in blue.',
          'ホーム画面のアイコンの見た目：グラファイト、アプリごとの色、白黒、すべて青から選べます。'),
+    'Hecho':
+        ('Done',
+         '完了'),
+    'En espera':
+        ('Waiting',
+         '待機中'),
+    'Terminando…':
+        ('Finishing…',
+         '仕上げ中…'),
+    '%s en %d:%02d':
+        ('%s in %d:%02d',
+         '%s（%d:%02d）'),
+    'Empieza al acabar la descarga':
+        ('Starts when the download finishes',
+         'ダウンロード完了後に開始'),
+    'A la vez que la descarga':
+        ('Along with the download',
+         'ダウンロードと同時に進行'),
+    'Guardándolo en la consola':
+        ('Saving it to the console',
+         '本体に保存中'),
+    '%s de %s · %s':
+        ('%s of %s · %s',
+         '%s / %s · %s'),
+    'Se instala según llega':
+        ('Installs as it downloads',
+         '受信しながらインストール'),
+    'Instalando desde la tarjeta SD':
+        ('Installing from the SD card',
+         'SDカードからインストール中'),
+    'Descarga':
+        ('Download',
+         'ダウンロード'),
 }
