@@ -39,7 +39,8 @@
 #define OD_FILE   APP_DIR "/onedrive.json"
 #define OD_FOLDER "Cloud3DS"
 #define MAX_ITEMS 400
-#define CHUNK     (640 * 1024) /* múltiplo de 320 KiB, como pide OneDrive */
+#define CHUNK     (1600 * 1024) /* múltiplo de 320 KiB, como pide OneDrive (menos peticiones: sube más rápido) */
+#define CHUNK_TRIES 4         /* un trozo que falla (la Wi-Fi de la 3DS se corta a ratos) se repite antes de rendirse */
 #define DEPTH     16
 
 enum { J_NONE, J_CONNECT, J_LIST, J_DOWNLOAD, J_UPLOAD, J_DELETE, J_ME, J_CAPS, J_MKDIR, J_RENAME, J_MOVE, J_COPY, J_DLTO, J_OPEN, J_STREAM };
@@ -255,6 +256,14 @@ static int graph(int method, const char *path_or_url, const char *ctype, const v
 		if (out)
 			free(out->p), out->p = NULL, out->n = 0;
 		int r = dl_request(method, url, H, body, blen, out ? mem_cb : NULL, out, code);
+		// OneDrive ocupado o limitando (429, 5xx): se espera un poco y se repite, hasta dos veces
+		for (int b = 0; r == DLF_OK && (*code == 429 || *code == 502 || *code == 503 || *code == 504) && b < 2 && !C.quit; b++) {
+			util_log("nube: %s -> HTTP %ld, se repite", path_or_url, *code);
+			svcSleepThread((b ? 5 : 2) * 1000000000ll);
+			if (out)
+				free(out->p), out->p = NULL, out->n = 0;
+			r = dl_request(method, url, H, body, blen, out ? mem_cb : NULL, out, code);
+		}
 		if (r != DLF_OK || *code != 401)
 			return r;
 	}
@@ -539,9 +548,9 @@ static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base
 	FILE *f = fopen(sp, "rb");
 	if (!f)
 		return false;
-	fseek(f, 0, SEEK_END);
-	u64 size = (u64)ftell(f);
-	fseek(f, 0, SEEK_SET);
+	bool isdir = false;
+	u64 size = 0;
+	fsx_stat(sd, &isdir, &size); // (64 bits: ftell se queda en 2 GB)
 	char enc[500], path[700];
 	url_enc(nm, enc, sizeof enc, false);
 	u8 *buf = malloc(size < CHUNK ? (size ? size : 1) : CHUNK);
@@ -573,9 +582,18 @@ static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base
 			snprintf(cr, sizeof cr, "Content-Range: bytes %llu-%llu/%llu", (unsigned long long)off, (unsigned long long)(off + got - 1),
 			         (unsigned long long)size);
 			const char *H[] = {cr, "Content-Type: application/octet-stream", NULL}; // la sesión ya autoriza: sin token
-			free(m.p), m.p = NULL, m.n = 0;
-			int r = dl_request(HTTPC_METHOD_PUT, upurl, H, buf, got, mem_cb, &m, &code);
-			ok = r == DLF_OK && (code == 200 || code == 201 || code == 202);
+			for (int t = 0; t < CHUNK_TRIES && !C.quit; t++) {
+				if (t) { // un corte o OneDrive ocupado: se espera un poco y se manda el mismo trozo otra vez
+					static const int WAIT[] = {0, 2, 5, 12};
+					util_log("nube: subir %s: el trozo %llu falló (HTTP %ld), reintento %d", sd, (unsigned long long)off, code, t);
+					svcSleepThread((s64)WAIT[t] * 1000000000ll);
+				}
+				free(m.p), m.p = NULL, m.n = 0;
+				int r = dl_request(HTTPC_METHOD_PUT, upurl, H, buf, got, mem_cb, &m, &code);
+				ok = r == DLF_OK && (code == 200 || code == 201 || code == 202);
+				if (ok || (r == DLF_OK && code >= 400 && code < 500 && code != 408 && code != 429))
+					break; // (bien, o un error que no se arregla repitiendo)
+			}
 			off += got;
 			if (xid >= 0) {
 				state_lock();
@@ -838,13 +856,23 @@ static void do_caps(void)
 		if (!upload_file(p, id, -1, 0))
 			break;
 		cJSON_AddItemToArray(C.shots, cJSON_CreateString(t.name[i]));
-		while (cJSON_GetArraySize(C.shots) > 1000) // las más antiguas se olvidan
-			cJSON_DeleteItemFromArray(C.shots, 0);
 		up++;
 		lock();
 		C.info.caps_queue = todo - up;
 		bump();
 		unlock();
+	}
+	// se olvidan solo las que ya no están en la SD (antes se olvidaban las más antiguas pasadas 1000, y con más de
+	// 1000 capturas en la SD esas se volvían a subir, duplicadas, una y otra vez)
+	if (t.n && cJSON_GetArraySize(C.shots) > t.n) {
+		for (int k = cJSON_GetArraySize(C.shots) - 1; k >= 0; k--) {
+			const cJSON *e = cJSON_GetArrayItem(C.shots, k);
+			bool here = false;
+			for (int i = 0; i < t.n && !here; i++)
+				here = cJSON_IsString(e) && !strcmp(e->valuestring, t.name[i]);
+			if (!here)
+				cJSON_DeleteItemFromArray(C.shots, k), up += !up; // (que se guarde la lista)
+		}
 	}
 	dirlist_free(&t);
 	lock();
