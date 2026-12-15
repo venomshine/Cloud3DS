@@ -34,6 +34,7 @@ typedef struct {
 	bool deleted;       /* se rechazó y se borró de la SD (o se borró tras instalarlo) */
 	bool del_after;     /* borrar el .cia al terminar de instalarlo bien */
 	bool n3ds_only;     /* solo para New 3DS */
+	bool zcia;          /* comprimido (.zcia, zcia.h): se descomprime al instalarlo */
 	u64  need;          /* espacio que pide AM para instalarlo */
 	bool has_icon;
 	u16  icon[48 * 48]; /* RGB565, ya sin teselar */

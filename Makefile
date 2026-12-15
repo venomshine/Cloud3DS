@@ -45,6 +45,13 @@ LIBS	:= -lnsweb -lqjs -lmupdf -lmupdf-third -lfaad -lcitro2d -lcitro3d -lcurl -l
 
 LIBDIRS	:= $(CTRULIB) $(PORTLIBS) $(CURDIR)/nsweb $(CURDIR)/qjs $(CURDIR)/mupdf $(CURDIR)/faad2
 
+# .zcia (source/zcia.c): con la libzstd de devkitPro (dkp-pacman -S 3ds-zstd). Sin ella se compila
+# igual: los .zcia se reconocen pero no se instalan (la consola explica por qué)
+ifneq ($(wildcard $(PORTLIBS)/lib/libzstd.a),)
+CFLAGS	+=	-DHAVE_ZSTD
+LIBS	:=	-lzstd $(LIBS)
+endif
+
 # pruebas: make UPDATE_URL=http://… apunta las actualizaciones a otro servidor
 ifneq ($(strip $(UPDATE_URL)),)
 CFLAGS	+=	-DUPDATE_URL=\"$(UPDATE_URL)\"

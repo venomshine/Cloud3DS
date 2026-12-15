@@ -3682,4 +3682,16 @@ TR = {
     'Con tu versión y consola ya puestas':
         ('With your version and console filled in',
          'バージョンと本体の情報が入力済み'),
+    'Esta versión de Cloud3DS no puede descomprimir archivos .zcia.':
+        ('This build of Cloud3DS can\'t decompress .zcia files.',
+         'このCloud3DSは.zciaファイルを展開できません。'),
+    'El archivo .zcia está dañado o incompleto.':
+        ('The .zcia file is damaged or incomplete.',
+         '.zciaファイルが壊れているか不完全です。'),
+    'No hay memoria suficiente para descomprimir este archivo.':
+        ('There isn\'t enough memory to decompress this file.',
+         'このファイルを展開するためのメモリが足りません。'),
+    'Programa instalable comprimido (ZCIA)':
+        ('Compressed installable program (ZCIA)',
+         '圧縮されたインストール用プログラム（ZCIA）'),
 }

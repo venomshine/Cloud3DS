@@ -16,6 +16,7 @@
 #include "fsx.h"
 #include "state.h"
 #include "util.h"
+#include "zcia.h"
 
 #include <curl/curl.h>
 #include <stdio.h>
@@ -75,8 +76,73 @@ static int smdh_lang(void)
 }
 
 /* cabecera del CIA → título, versión y, si hay meta, el SMDH (nombre e icono) */
+/* título, editor e icono del SMDH */
+static void smdh_fill(const u8 *smdh, InsReq *r)
+{
+	int l = smdh_lang();
+	const u8 *ti = smdh + 8 + l * 0x200;
+	if (!ti[0] && !ti[1])
+		ti = smdh + 8 + 1 * 0x200; /* sin ese idioma: inglés */
+	utf16_field(r->title, sizeof r->title, ti, 0x40);
+	utf16_field(r->publisher, sizeof r->publisher, ti + 0x180, 0x40);
+	const u16 *ic = (const u16 *)(smdh + 0x24C0);
+	for (int y = 0; y < 48; y++)
+		for (int x = 0; x < 48; x++)
+			r->icon[y * 48 + x] = ic[((y >> 3) * 6 + (x >> 3)) * 64 + morton(x, y)];
+	r->has_icon = true;
+}
+
+/* ID y versión del TMD: t son los primeros 0x300 bytes del TMD */
+static bool tmd_fill(const u8 *t, InsReq *r)
+{
+	u32 st = (u32)t[0] << 24 | t[1] << 16 | t[2] << 8 | t[3];
+	int sig = st == 0x10003 ? 0x23C : st == 0x10004 ? 0x13C : st == 0x10005 ? 0x7C : -1;
+	if (sig < 0 || 4 + sig + 0x9E > 0x300)
+		return false;
+	const u8 *hd = t + 4 + sig;
+	r->tid = rd64be(hd + 0x4C);
+	r->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
+	return true;
+}
+
+/* .zcia: lo mismo que cia_info, pero de lo que sale al descomprimir el principio (y el SMDH de los metadatos) */
+static bool zcia_info(const char *path, InsReq *r)
+{
+	Handle in;
+	if (R_FAILED(fsx_open(path, FS_OPEN_READ, &in)))
+		return false;
+	ZciaHdr z;
+	bool ok = false;
+	if (zcia_header(in, &z)) {
+		r->size = z.usize;
+		r->zcia = true;
+		u8 *smdh = malloc(0x36C0);
+		if (smdh && zcia_smdh(in, &z, smdh, 0x36C0))
+			smdh_fill(smdh, r);
+		free(smdh);
+		const u32 HEAD = 48 * 1024; /* la cabecera, los certificados, el ticket y el TMD caben de sobra */
+		u8 *h = malloc(HEAD);
+		const char *e = NULL;
+		ZciaRd *rd = h ? zcia_begin(in, &z, &e) : NULL;
+		long n = rd ? zcia_read(rd, h, HEAD, &e) : -1;
+		zcia_end(rd);
+		if (n >= 0x2020) {
+			u32 hs = rd32le(h), cs = rd32le(h + 8), tk = rd32le(h + 0xC), tmd = rd32le(h + 0x10);
+			u64 to = al64(hs) + al64(cs) + al64(tk);
+			ok = hs == 0x2020 && tmd >= 0x200 && to + 0x300 <= (u64)n && tmd_fill(h + to, r);
+		} else if (e && !strcmp(e, "no_zstd")) {
+			ok = true; /* sin zstd no se sabe el ID; install_one lo dirá */
+		}
+		free(h);
+	}
+	FSFILE_Close(in);
+	return ok;
+}
+
 static bool cia_info(const char *path, InsReq *r)
 {
+	if (zcia_is_name(path))
+		return zcia_info(path, r);
 	char full[300];
 	snprintf(full, sizeof full, "sdmc:%s", path);
 	FILE *f = fopen(full, "rb");
@@ -92,35 +158,15 @@ static bool cia_info(const char *path, InsReq *r)
 		u64 to = al64(hs) + al64(cs) + al64(tk);
 		u8 t[0x300];
 		fseek(f, (long)to, SEEK_SET);
-		if (fread(t, 1, sizeof t, f) == sizeof t) {
-			u32 st = (u32)t[0] << 24 | t[1] << 16 | t[2] << 8 | t[3];
-			int sig = st == 0x10003 ? 0x23C : st == 0x10004 ? 0x13C : st == 0x10005 ? 0x7C : -1;
-			if (sig > 0 && 4 + sig + 0x9E <= (int)sizeof t) {
-				const u8 *hd = t + 4 + sig;
-				r->tid = rd64be(hd + 0x4C);
-				r->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
-			} else {
-				ok = false;
-			}
-		}
+		if (fread(t, 1, sizeof t, f) == sizeof t && !tmd_fill(t, r))
+			ok = false;
 		if (ok && meta >= 0x400 + 0x36C0) {
 			u64 mo = to + al64(tmd) + al64(content);
 			u8 *smdh = malloc(0x36C0);
 			if (smdh) {
 				fseek(f, (long)(mo + 0x400), SEEK_SET);
-				if (fread(smdh, 1, 0x36C0, f) == 0x36C0 && !memcmp(smdh, "SMDH", 4)) {
-					int l = smdh_lang();
-					const u8 *ti = smdh + 8 + l * 0x200;
-					if (!ti[0] && !ti[1])
-						ti = smdh + 8 + 1 * 0x200; /* sin ese idioma: inglés */
-					utf16_field(r->title, sizeof r->title, ti, 0x40);
-					utf16_field(r->publisher, sizeof r->publisher, ti + 0x180, 0x40);
-					const u16 *ic = (const u16 *)(smdh + 0x24C0);
-					for (int y = 0; y < 48; y++)
-						for (int x = 0; x < 48; x++)
-							r->icon[y * 48 + x] = ic[((y >> 3) * 6 + (x >> 3)) * 64 + morton(x, y)];
-					r->has_icon = true;
-				}
+				if (fread(smdh, 1, 0x36C0, f) == 0x36C0 && !memcmp(smdh, "SMDH", 4))
+					smdh_fill(smdh, r);
 				free(smdh);
 			}
 		}
@@ -190,7 +236,7 @@ static InsReq *find(int id)
 int ins_request(const char *path, const char *device, bool uploaded, char *err, size_t errn)
 {
 	const char *dot = strrchr(path, '.');
-	if (!dot || strcasecmp(dot, ".cia")) {
+	if (!dot || (strcasecmp(dot, ".cia") && strcasecmp(dot, ".zcia"))) {
 		util_strlcpy(err, "not_cia", errn);
 		return -1;
 	}
@@ -206,10 +252,13 @@ int ins_request(const char *path, const char *device, bool uploaded, char *err, 
 	util_strlcpy(r->device, device, sizeof r->device);
 	r->uploaded = uploaded;
 	bool parsed = cia_info(path, r);
-	/* la consola lee el CIA por su cuenta (como FBI): si AM no lo entiende, no se instala */
+	/* la consola lee el CIA por su cuenta (como FBI): si AM no lo entiende, no se instala.
+	 * Un .zcia AM no lo puede leer comprimido: vale lo que se sacó al descomprimir el principio */
 	Handle fh;
-	bool am_ok = false;
-	if (R_SUCCEEDED(fsx_open(path, FS_OPEN_READ, &fh))) {
+	bool am_ok = r->zcia && parsed;
+	if (am_ok)
+		r->need = r->size; /* (aproximado: lo que mide el CIA) */
+	else if (!r->zcia && R_SUCCEEDED(fsx_open(path, FS_OPEN_READ, &fh))) {
 		if (R_SUCCEEDED(amInit())) {
 			AM_TitleEntry e;
 			if (R_SUCCEEDED(AM_GetCiaFileInfo(MEDIATYPE_SD, &e, fh))) {
@@ -230,7 +279,7 @@ int ins_request(const char *path, const char *device, bool uploaded, char *err, 
 		util_strlcpy(err, "bad_cia", errn);
 		return -1;
 	}
-	if (goes_to_nand(r->tid)) {
+	if (r->tid && goes_to_nand(r->tid)) {
 		util_log("instalar: %s es un título del sistema o DSiWare (%016llX): rechazado", path, (unsigned long long)r->tid);
 		free(r);
 		util_strlcpy(err, "system_title", errn);
@@ -456,9 +505,19 @@ static const char *install_one(const InsReq *r, int xid)
 	Handle in;
 	if (R_FAILED(fsx_open(r->path, FS_OPEN_READ, &in)))
 		return "not_found";
+	ZciaRd *zr = NULL; /* .zcia: lo que se escribe en AM sale de descomprimir */
+	if (r->zcia) {
+		ZciaHdr z;
+		const char *ze = "bad_zcia";
+		if (!zcia_header(in, &z) || !(zr = zcia_begin(in, &z, &ze))) {
+			FSFILE_Close(in);
+			return ze;
+		}
+	}
 	u8 *buf = malloc(CHUNK);
 	if (!buf || R_FAILED(amInit())) {
 		free(buf);
+		zcia_end(zr);
 		FSFILE_Close(in);
 		return "am";
 	}
@@ -478,10 +537,20 @@ static const char *install_one(const InsReq *r, int xid)
 	while (!e && off < r->size) {
 		u32 got = 0, w = 0;
 		u32 want = r->size - off > CHUNK ? CHUNK : (u32)(r->size - off);
-		res = FSFILE_Read(in, &got, off, buf, want);
-		if (R_FAILED(res) || !got) {
-			e = "io";
-			break;
+		if (zr) {
+			long n = zcia_read(zr, buf, want, &e);
+			if (n <= 0) {
+				if (!e)
+					e = "bad_zcia"; /* terminó antes de lo que dice su cabecera */
+				break;
+			}
+			got = (u32)n;
+		} else {
+			res = FSFILE_Read(in, &got, off, buf, want);
+			if (R_FAILED(res) || !got) {
+				e = "io";
+				break;
+			}
 		}
 		res = FSFILE_Write(h, &w, off, buf, got, 0);
 		if (R_FAILED(res) || w != got) {
@@ -497,6 +566,7 @@ static const char *install_one(const InsReq *r, int xid)
 		if (I.quit)
 			e = "canceled";
 	}
+	zcia_end(zr);
 	FSFILE_Close(in);
 	free(buf);
 	if (e) {

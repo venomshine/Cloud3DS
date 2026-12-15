@@ -112,7 +112,7 @@ Todo se puede hacer también con la pantalla táctil.
 1. Instala [devkitPro](https://devkitpro.org/wiki/Getting_Started) con el paquete *3DS Development*.
 2. Compila:
    ```
-   dkp-pacman -S 3ds-dev 3ds-curl 3ds-mbedtls
+   dkp-pacman -S 3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd   # 3ds-zstd es opcional: sin él, los .zcia no se instalan
    make
    ```
    Se genera `Cloud3DS.3dsx`.
@@ -169,7 +169,7 @@ Para añadir o corregir traducciones, edita `tools/i18n_tr.py` y ejecuta `python
 
 **Updates:** Cloud3DS checks GitHub for new versions when it opens. Go to **Settings → Updates** to download, verify (SHA-256) and install the new one without FBI.
 
-**Build:** devkitPro with `3ds-dev 3ds-curl 3ds-mbedtls`, then `make` (or `make cia` with bannertool and makerom, which also creates `Cloud3DS.sha256` for the release).
+**Build:** devkitPro with `3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd` (zstd is optional: without it .zcia files are recognised but not installed), then `make` (or `make cia` with bannertool and makerom, which also creates `Cloud3DS.sha256` for the release).
 
 Bugs and ideas: [issues](https://github.com/venomshine/Cloud3DS/issues) or [Discord](https://discord.com/invite/yVKp8JwV4e).
 

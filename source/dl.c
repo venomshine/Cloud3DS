@@ -1756,7 +1756,8 @@ static void run(DlItem *s)
 			if (!s->fixed_name) // el historial de descargas (los enlaces de la Nube caducan: no se guardan)
 				hist_add(s->url, nm, s->host, got, false);
 			size_t l = strlen(nm);
-			bool cia = l > 4 && !strcasecmp(nm + l - 4, ".cia"), zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
+			bool cia = (l > 4 && !strcasecmp(nm + l - 4, ".cia")) || (l > 5 && !strcasecmp(nm + l - 5, ".zcia")), /* (.zcia: se descomprime al instalarlo) */
+			     zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
 			if (s->hash_ok != 0 && (s->after & DLA_INSTALL) && cia && strlen(s->path) < 256) {
 				char err[24] = "";
 				if (ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err) < 0)

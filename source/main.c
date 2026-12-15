@@ -215,6 +215,9 @@ static bool s_events_seen;
 
 static const char *const LINKS[3] = {LINK_GITHUB, LINK_DISCORD, LINK_KOFI};
 
+// lo que se instala: .cia y .zcia (comprimido, zcia.h)
+static bool is_cia_ext(const char *x) { return !strcasecmp(x, "cia") || !strcasecmp(x, "zcia"); }
+
 // ------------------------------------------------------------ datos
 static bool dev_online(const Device *d)
 {
@@ -2027,7 +2030,10 @@ static void un_result_install(void)
 		if (UR.ok)
 			snprintf(UR.line, sizeof UR.line, _("Instalado · versión %s"), v);
 		else
-			snprintf(UR.line, sizeof UR.line, "%s", _("No se pudo completar la instalación. El juego no ha cambiado."));
+			snprintf(UR.line, sizeof UR.line, "%s", !strcmp(best->err, "no_zstd") ? _("Esta versión de Cloud3DS no puede descomprimir archivos .zcia.")
+			                                      : !strcmp(best->err, "bad_zcia") ? _("El archivo .zcia está dañado o incompleto.")
+			                                      : !strcmp(best->err, "memory") ? _("No hay memoria suficiente para descomprimir este archivo.")
+			                                      : _("No se pudo completar la instalación. El juego no ha cambiado."));
 		if (!best->has_icon)
 			tex_free(&UN.ins_icon);
 	} else { // se instalaba según se descargaba
@@ -2747,7 +2753,7 @@ static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
 		const char *aid = cloud_app_folder_id(); // (la de la app, por su id: aunque se le cambie el nombre)
 		bool app = aid[0] ? !strcmp(c->id, aid) : !strcmp(c->name, "Cloud3DS");
 		*ic = app ? IC_CLOUD : IC_FOLDER, *col = app ? T.accent : T.warn;
-	} else if (!strcasecmp(ext, "cia") || !strcasecmp(ext, "3dsx"))
+	} else if (is_cia_ext(ext) || !strcasecmp(ext, "3dsx"))
 		*ic = IC_GEM, *col = T.ok;
 	else if (!strcasecmp(ext, "png") || !strcasecmp(ext, "jpg") || !strcasecmp(ext, "jpeg") || !strcasecmp(ext, "bmp") || !strcasecmp(ext, "gif"))
 		*ic = IC_IMAGE, *col = T.accent2;
@@ -3734,7 +3740,7 @@ static const FType FTYPES[] = {
 	{"mp3", FK_AUDIO}, {"wav", FK_AUDIO}, {"ogg", FK_AUDIO}, {"m4a", FK_AUDIO}, {"flac", FK_AUDIO}, {"aac", FK_AUDIO},
 	{"opus", FK_AUDIO}, {"mid", FK_AUDIO}, {"midi", FK_AUDIO},
 	{"bcstm", FK_AUDIO, N_("Sonido de 3DS (BCSTM)")}, {"bcwav", FK_AUDIO, N_("Sonido de 3DS (BCWAV)")},
-	{"cia", FK_APP, N_("Programa instalable (CIA)")}, {"3dsx", FK_APP, N_("Homebrew (3DSX)")},
+	{"cia", FK_APP, N_("Programa instalable (CIA)")}, {"zcia", FK_APP, N_("Programa instalable comprimido (ZCIA)")}, {"3dsx", FK_APP, N_("Homebrew (3DSX)")},
 	{"3ds", FK_APP, N_("Volcado de cartucho de 3DS")}, {"cci", FK_APP, N_("Volcado de cartucho de 3DS")},
 	{"cxi", FK_APP, N_("Programa de 3DS (CXI)")}, {"firm", FK_APP, N_("Firmware (FIRM)")},
 	{"tik", FK_APP, N_("Ticket (TIK)")}, {"smdh", FK_APP, N_("Icono de programa (SMDH)")},
@@ -4550,7 +4556,7 @@ static void f_info_refresh(void)
 		CountT c = {0, util_ms()};
 		if (fsx_list(full, false, count_cb, &c) >= 0)
 			F.dir_count = c.n, F.dir_more = util_ms() - c.t0 >= 120;
-	} else if (!strcasecmp(f_ext(e->name), "cia")) {
+	} else if (is_cia_ext(f_ext(e->name))) {
 		if (!F.cia)
 			F.cia = malloc(sizeof *F.cia);
 		if (F.cia && strlen(full) < sizeof F.cia->path && ins_peek(full, F.cia)) {
@@ -5277,7 +5283,7 @@ static void vw_save(bool force)
 static int f_tap_open(int vi)
 {
 	const FEnt *e = &F.e[F.v[vi].idx];
-	if (vi != F.sel && !e->dir && !strcasecmp(f_ext(e->name), "cia")) {
+	if (vi != F.sel && !e->dir && is_cia_ext(f_ext(e->name))) {
 		F.sel = vi;
 		return -1;
 	}
@@ -5314,7 +5320,7 @@ static bool f_open_item(int vi)
 			music_get(&ms);
 			toast_icon(!strcmp(ms.err, "no_dsp") ? _("Sin sonido: falta el firmware DSP (dspfirm.cdc)") : _("No se pudo reproducir"), IC_CLOSE, T.danger);
 		}
-	} else if (!strcasecmp(f_ext(e->name), "cia") && strlen(full) < 256) {
+	} else if (is_cia_ext(f_ext(e->name)) && strlen(full) < 256) {
 		char err[24] = "";
 		if (ins_request(full, G.console, false, err, sizeof err) < 0)
 			toast_icon(!strcmp(err, "system_title") ? _("Por seguridad, no se instalan títulos del sistema") : !strcmp(err, "already") ? _("Ya está pendiente de instalación en la consola")
@@ -5578,7 +5584,7 @@ static int th_kind(const FEnt *e)
 	if (e->dir)
 		return TK_NONE;
 	const char *x = f_ext(e->name);
-	return f_is_img(e) ? TK_IMG : !strcasecmp(x, "cia") ? TK_CIA : !strcasecmp(x, "3dsx") ? TK_3DSX : TK_NONE;
+	return f_is_img(e) ? TK_IMG : is_cia_ext(x) ? TK_CIA : !strcasecmp(x, "3dsx") ? TK_3DSX : TK_NONE;
 }
 
 // una vez por frame: recoge lo leído y, si la carpeta cambió, olvida lo de la anterior
@@ -6157,7 +6163,7 @@ static int ms_cias(void)
 {
 	int n = 0;
 	for (int i = 0; i < F.n; i++)
-		n += !F.e[i].dir && ms_has(F.e[i].name) && !strcasecmp(f_ext(F.e[i].name), "cia");
+		n += !F.e[i].dir && ms_has(F.e[i].name) && is_cia_ext(f_ext(F.e[i].name));
 	return n;
 }
 
@@ -6198,7 +6204,7 @@ static void ms_install(void)
 {
 	int n = 0;
 	for (int i = 0; i < F.n; i++) {
-		if (F.e[i].dir || !ms_has(F.e[i].name) || strcasecmp(f_ext(F.e[i].name), "cia"))
+		if (F.e[i].dir || !ms_has(F.e[i].name) || !is_cia_ext(f_ext(F.e[i].name)))
 			continue;
 		char full[700], err[24] = "";
 		f_full(i, full, sizeof full);
@@ -7068,7 +7074,7 @@ static void ds_draw(void)
 		bool isdir;
 		u64 fsz;
 		bool there = d->st == DL_DONE && d->path[0] && fsx_stat(d->path, &isdir, &fsz) == 0; // pudo borrarse (rechazar la instalación lo borra)
-		bool cia = there && l > 4 && !strcasecmp(d->name + l - 4, ".cia"), zip = there && l > 4 && !strcasecmp(d->name + l - 4, ".zip");
+		bool cia = there && ((l > 4 && !strcasecmp(d->name + l - 4, ".cia")) || (l > 5 && !strcasecmp(d->name + l - 5, ".zcia"))), zip = there && l > 4 && !strcasecmp(d->name + l - 4, ".zip");
 		if (d->st == DL_RUN)
 			acts[n] = A_PAUSE, ic[n] = IC_CLOCK, lab[n] = _("Pausar"), col[n++] = T.text;
 		if (d->st == DL_PAUSED || d->st == DL_FAIL)
@@ -10561,7 +10567,7 @@ static void f_menu_open(void)
 	util_strlcpy(FM.name, e->name, sizeof FM.name);
 	FM.n = 0;
 	bool locked = e->sys && V.protect_sys;
-	if (!e->dir && !strcasecmp(f_ext(e->name), "cia"))
+	if (!e->dir && is_cia_ext(f_ext(e->name)))
 		FM.acts[FM.n++] = FA_INSTALL;
 	if (!e->dir && !strcasecmp(f_ext(e->name), "txt") && !vw_is_open()) // un texto, también para leerlo como un libro
 		FM.acts[FM.n++] = FA_READ;
