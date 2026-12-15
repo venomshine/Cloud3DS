@@ -27,7 +27,18 @@ jobs:
             dkp-pacman -S --noconfirm --needed "$p" || echo "::warning::no se pudo instalar $p"
           done
           # .zcia: con la libzstd de devkitPro si está; sin ella se compila igual
-          dkp-pacman -S --noconfirm --needed 3ds-zstd || echo "::warning::sin 3ds-zstd: los .zcia no se podrán instalar"
+          # libzstd para los .zcia: si devkitPro no la trae, se compila desde su código
+          if ! dkp-pacman -S --noconfirm --needed 3ds-zstd; then
+            git clone --depth 1 --branch v1.5.6 https://github.com/facebook/zstd /tmp/zstd
+            make -C /tmp/zstd/lib -j"$(nproc)" libzstd.a \
+              CC=/opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc AR=/opt/devkitpro/devkitARM/bin/arm-none-eabi-ar \
+              CFLAGS="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -O2 -ffunction-sections -fdata-sections" \
+              ZSTD_LIB_COMPRESSION=0 ZSTD_LIB_DICTBUILDER=0 ZSTD_LIB_DEPRECATED=0 ZSTD_LEGACY_SUPPORT=0 >/dev/null
+            P=/opt/devkitpro/portlibs/3ds
+            mkdir -p $P/lib $P/include
+            cp /tmp/zstd/lib/libzstd.a $P/lib/
+            cp /tmp/zstd/lib/zstd.h /tmp/zstd/lib/zstd_errors.h /tmp/zstd/lib/zdict.h $P/include/
+          fi
       - name: bannertool y makerom
         run: |
           mkdir -p /opt/ctrtools && cd /opt/ctrtools
@@ -43,11 +54,29 @@ jobs:
           cp "$(find bt/build -type f -name bannertool -perm -u+x | head -1)" /usr/local/bin/bannertool
           chmod +x /usr/local/bin/bannertool /usr/local/bin/makerom
           bannertool >/dev/null 2>&1 || true
-          makerom -version || true
       - name: Compilar
         run: make -j"$(nproc)"
       - name: Empaquetar el CIA
         run: make cia
+      - name: Revisar el CIA
+        run: |
+          python3 - <<'PY'
+          import struct, sys
+          d = open('Cloud3DS.cia', 'rb').read()
+          hs, _, _, cs, tk, tmd, _, cont = struct.unpack('<IHHIIIIQ', d[:32])
+          al = lambda x: (x + 63) // 64 * 64
+          o = al(hs) + al(cs) + al(tk) + al(tmd)
+          magic = d[o + 0x100:o + 0x104]
+          pid = struct.unpack('<Q', d[o + 0x118:o + 0x120])[0]
+          print('tamaño', len(d), 'contenido', cont, 'magic', magic, 'title id', hex(pid))
+          if magic != b'NCCH' or pid != 0x000400000C13D500:
+              sys.exit('el CIA no tiene el NCCH o el title ID esperado')
+          PY
+          if /opt/devkitpro/devkitARM/bin/arm-none-eabi-nm Cloud3DS.elf | grep -q ZSTD_decompressStream; then
+            echo "los .zcia se pueden instalar"
+          else
+            echo "::warning::esta compilación no instala .zcia"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: i3DS-${{ github.sha }}
