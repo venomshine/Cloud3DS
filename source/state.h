@@ -90,6 +90,7 @@ typedef struct {
 	bool light;       /* tema claro */
 	int  a11y_text;   /* Accesibilidad: tamaño del texto (0 normal, 1 grande, 2 muy grande) */
 	bool a11y_bold, a11y_contrast, a11y_motion, a11y_shapes; /* negrita, más contraste, reducir movimiento, formas de botón */
+	bool a11y_sounds;  /* sonidos de la interfaz (sfx.h) */
 	bool readonly;
 	bool protect_sys; /* pedir confirmación en carpetas del sistema */
 	bool mdns;        /* responder a «net_name.local» */

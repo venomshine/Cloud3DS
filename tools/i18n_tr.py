@@ -3661,4 +3661,25 @@ TR = {
     'Historial borrado':
         ('History cleared',
          '履歴を削除しました'),
+    'Informar de un problema':
+        ('Report a problem',
+         '問題を報告'),
+    'Escanéalo con tu móvil: se abre un informe en GitHub con estos datos ya puestos. Solo tienes que contar qué pasó.':
+        ('Scan it with your phone: a GitHub report opens with these details already filled in. You only need to say what happened.',
+         'スマホで読み取ると、これらの情報が入力済みのGitHubの報告が開きます。何が起きたかを書くだけです。'),
+    'Consola':
+        ('Console',
+         '本体'),
+    'Sonidos de la interfaz':
+        ('Interface sounds',
+         '操作音'),
+    'Un clic suave al moverte con la cruceta, otro al confirmar y otro al volver. Suenan junto a la música, con el volumen de la consola.':
+        ('A soft click when you move with the D-Pad, another when you confirm and another when you go back. They play alongside music, at the console volume.',
+         '十字ボタンで移動したとき、決定したとき、戻ったときにやさしいクリック音が鳴ります。音楽と一緒に、本体の音量で鳴ります。'),
+    'Clics al moverte y confirmar':
+        ('Clicks as you move and confirm',
+         '移動と決定のクリック音'),
+    'Con tu versión y consola ya puestas':
+        ('With your version and console filled in',
+         'バージョンと本体の情報が入力済み'),
 }

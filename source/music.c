@@ -303,6 +303,11 @@ static bool dsp_up(void)
 	return M.dsp;
 }
 
+bool music_audio_up(void)
+{
+	return dsp_up();
+}
+
 /* ---------------------------------------------------------------- decodificadores */
 
 typedef struct {

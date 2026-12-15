@@ -21,5 +21,6 @@
 #define LINK_GITHUB  "https://github.com/venomshine"
 #define LINK_DISCORD "https://discord.com/invite/yVKp8JwV4e"
 #define LINK_KOFI    "https://ko-fi.com/venomshine"
+#define LINK_ISSUES  "https://github.com/venomshine/Cloud3DS/issues/new" /* informar de un problema */
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))

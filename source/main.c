@@ -14,6 +14,7 @@
 #include "i18n.h"
 #include "ops.h"
 #include "hist.h"
+#include "sfx.h"
 #include "update.h"
 #include "install.h"
 #include "img.h"
@@ -114,7 +115,7 @@ enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
 enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y };
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
 enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
-enum { AB_APP, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
+enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
 enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR };
 
 typedef struct {
@@ -1433,11 +1434,85 @@ static void mini_body(float a)
 
 // subpágina «Acerca de»: la tarjeta muestra el enlace elegido (al salir vuelve el QR de conexión)
 /* «Acerca de» ocupa toda la pantalla de arriba: sin cabecera ni tarjeta */
+// ---- informar de un problema: un QR que abre en el móvil un informe de GitHub con los datos de la consola ya puestos
+static struct {
+	bool ok;
+	char model[24], sys[32], kind[8];
+	char url[640];
+} RP;
+
+static void rp_enc(char **o, char *end, const char *s) // codifica para la URL (percent-encoding)
+{
+	static const char HX[] = "0123456789ABCDEF";
+	for (; *s && *o + 4 < end; s++) {
+		unsigned char c = (unsigned char)*s;
+		if (isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~')
+			*(*o)++ = c;
+		else {
+			*(*o)++ = '%';
+			*(*o)++ = HX[c >> 4];
+			*(*o)++ = HX[c & 15];
+		}
+	}
+	**o = 0;
+}
+
+static const char *rp_url(void)
+{
+	if (RP.ok)
+		return RP.url;
+	RP.ok = true;
+	static const char *const MODELS[] = {"Old 3DS", "Old 3DS XL", "New 3DS", "Old 2DS", "New 3DS XL", "New 2DS XL"};
+	u8 m = 0xFF;
+	if (R_SUCCEEDED(cfguInit())) {
+		CFGU_GetSystemModel(&m);
+		cfguExit();
+	}
+	util_strlcpy(RP.model, m < ARRAY_LEN(MODELS) ? MODELS[m] : "3DS", sizeof RP.model);
+	OS_VersionBin nv = {0}, cv = {0};
+	if (R_FAILED(osGetSystemVersionDataString(&nv, &cv, RP.sys, sizeof RP.sys)))
+		util_strlcpy(RP.sys, "?", sizeof RP.sys);
+	util_strlcpy(RP.kind, envIsHomebrew() ? "3DSX" : "CIA", sizeof RP.kind);
+	char title[48], body[200];
+	snprintf(title, sizeof title, "[%s] ", APP_VERSION);
+	snprintf(body, sizeof body, "Cloud3DS %s (%s)\n%s · %s\n\n", APP_VERSION, RP.kind, RP.model, RP.sys);
+	char *o = RP.url, *end = RP.url + sizeof RP.url;
+	o += snprintf(o, end - o, "%s?title=", LINK_ISSUES);
+	rp_enc(&o, end, title);
+	if (o + 8 < end) {
+		memcpy(o, "&body=", 7);
+		o += 6;
+	}
+	rp_enc(&o, end, body);
+	return RP.url;
+}
+
+static void report_top(void)
+{
+	const char *url = rp_url();
+	const float QX = 236, QW = TOP_W - QX - 14;
+	draw_qr(url, 16, 24, 192, 1);
+	text_draw_clip(_("Informar de un problema"), QX, 22, QW, TS_TITLE, T.text);
+	int n = text_wrap_lines(_("Escanéalo con tu móvil: se abre un informe en GitHub con estos datos ya puestos. Solo tienes que contar qué pasó."),
+	                        QW, TS_SUB, 6, QX, 50, T.text2, true);
+	float y = 58 + n * text_lineh(TS_SUB);
+	const char *lab[4] = {_("Versión"), _("Tipo"), _("Consola"), _("Sistema")};
+	char ver[24];
+	snprintf(ver, sizeof ver, "%s", APP_VERSION);
+	const char *val[4] = {ver, RP.kind, RP.model, RP.sys};
+	for (int i = 0; i < 4 && y < 226; i++, y += text_lineh(TS_SUB) + 3) {
+		text_draw_clip(lab[i], QX, y, 58, TS_SUB, T.text3);
+		text_draw_clip(val[i], QX + 60, y, QW - 60, TS_SUB, T.text);
+	}
+}
+
 static void about_top(void)
 {
 	int sel = U.list[TAB_COUNT + 1].sel;
 	const float X = 222, W = TOP_W - X - 16;
-	if (sel >= AB_GITHUB && sel <= AB_KOFI) {
+	if (sel == AB_REPORT) {
+		report_top();
+	} else if (sel >= AB_GITHUB && sel <= AB_KOFI) {
 		static const char *const NAMES[3] = {"GitHub", "Discord", "Ko-fi"};
 		const char *desc[3] = {_("Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue)."),
 		                       _("Únete a la comunidad: soporte, ideas y novedades de cada versión."),
@@ -11640,15 +11715,17 @@ static void explain_top(float a, IconId ic, u32 col, const char *title, const ch
 }
 
 // ------------------------------------------------------------ Ajustes › Accesibilidad (como en iOS)
-enum { AX_TEXT, AX_BOLD, AX_CONTRAST, AX_MOTION, AX_SHAPES, AX_COUNT };
+enum { AX_TEXT, AX_BOLD, AX_CONTRAST, AX_MOTION, AX_SHAPES, AX_SOUNDS, AX_COUNT };
 
 // pone en gfx lo guardado (al arrancar y al cambiar algo)
 static void a11y_apply(void)
 {
 	state_lock();
 	A11y a = {G.a11y_text, G.a11y_bold, G.a11y_contrast, G.a11y_motion, G.a11y_shapes};
+	bool snd = G.a11y_sounds;
 	state_unlock();
 	a11y_set(&a);
+	sfx_enable(snd);
 }
 
 static const char *ax_text_name(int t)
@@ -11660,7 +11737,7 @@ static const char *ax_text_name(int t)
 static void a11y_top(float a)
 {
 	int i = U.list[TAB_COUNT + 5].sel;
-	bool on = i == AX_BOLD ? V.a11y_bold : i == AX_CONTRAST ? V.a11y_contrast : i == AX_MOTION ? V.a11y_motion : V.a11y_shapes;
+	bool on = i == AX_BOLD ? V.a11y_bold : i == AX_CONTRAST ? V.a11y_contrast : i == AX_MOTION ? V.a11y_motion : i == AX_SOUNDS ? V.a11y_sounds : V.a11y_shapes;
 	const char *foot = on ? _("Activado") : _("Desactivado");
 	u32 fc = on ? T.ok : T.text3;
 	switch (i) {
@@ -11682,6 +11759,10 @@ static void a11y_top(float a)
 		explain_top(a, IC_BOLT, T.accent, _("Reducir movimiento"),
 		            _("Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...»."), foot, fc);
 		break;
+	case AX_SOUNDS:
+		explain_top(a, IC_SPEAKER, T.accent, _("Sonidos de la interfaz"),
+		            _("Un clic suave al moverte con la cruceta, otro al confirmar y otro al volver. Suenan junto a la música, con el volumen de la consola."), foot, fc);
+		break;
 	default:
 		explain_top(a, IC_EDIT, T.accent, _("Formas de botón"),
 		            _("Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado."), foot, fc);
@@ -11702,10 +11783,10 @@ static void settings_a11y(void)
 	const float RH = 48;
 	list_update(l, AX_COUNT, RH);
 	static float t[AX_COUNT];
-	bool v[AX_COUNT] = {V.a11y_text > 0, V.a11y_bold, V.a11y_contrast, V.a11y_motion, V.a11y_shapes};
+	bool v[AX_COUNT] = {V.a11y_text > 0, V.a11y_bold, V.a11y_contrast, V.a11y_motion, V.a11y_shapes, V.a11y_sounds};
 	for (int i = 1; i < AX_COUNT; i++)
 		t[i] = V.a11y_motion ? (v[i] ? 1 : 0) : approach(t[i], v[i] ? 1 : 0, 14);
-	static const IconId IC[AX_COUNT] = {IC_TEXTSIZE, IC_FONT, IC_PALETTE, IC_BOLT, IC_EDIT};
+	static const IconId IC[AX_COUNT] = {IC_TEXTSIZE, IC_FONT, IC_PALETTE, IC_BOLT, IC_EDIT, IC_SPEAKER};
 	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
 	for (int i = 0; i < AX_COUNT; i++) {
 		float y = VIEW_Y + i * RH - l->off;
@@ -11713,9 +11794,9 @@ static void settings_a11y(void)
 			continue;
 		bool tp = row(l, i, y, RH);
 		const char *title = i == AX_TEXT ? _("Texto más grande") : i == AX_BOLD ? _("Texto en negrita") : i == AX_CONTRAST ? _("Aumentar contraste")
-		                  : i == AX_MOTION ? _("Reducir movimiento") : _("Formas de botón");
+		                  : i == AX_MOTION ? _("Reducir movimiento") : i == AX_SOUNDS ? _("Sonidos de la interfaz") : _("Formas de botón");
 		const char *sub = i == AX_TEXT ? _("A para cambiar el tamaño") : i == AX_BOLD ? _("Todo el texto más grueso") : i == AX_CONTRAST ? _("Textos y líneas más marcados")
-		                : i == AX_MOTION ? _("Sin giros ni texto que se mueve") : _("Contornos e interruptores I/O");
+		                : i == AX_MOTION ? _("Sin giros ni texto que se mueve") : i == AX_SOUNDS ? _("Clics al moverte y confirmar") : _("Contornos e interruptores I/O");
 		row_icon(28, y + RH / 2, IC[i], T.fill);
 		float right = BOT_W - 16;
 		if (i == AX_TEXT) {
@@ -11741,7 +11822,8 @@ static void settings_a11y(void)
 				state_unlock();
 				a11y_apply();
 			} else
-				a11y_flag(i == AX_BOLD ? &G.a11y_bold : i == AX_CONTRAST ? &G.a11y_contrast : i == AX_MOTION ? &G.a11y_motion : &G.a11y_shapes);
+				a11y_flag(i == AX_BOLD ? &G.a11y_bold : i == AX_CONTRAST ? &G.a11y_contrast : i == AX_MOTION ? &G.a11y_motion
+				          : i == AX_SOUNDS ? &G.a11y_sounds : &G.a11y_shapes);
 		}
 	}
 	gfx_clip_off();
@@ -12195,10 +12277,10 @@ static void settings_about(void)
 	tab_header(_("Acerca de Cloud3DS"), true);
 	const float RH = 40;
 	list_update(l, AB_COUNT, RH);
-	static const IconId IC[AB_COUNT] = {IC_CLOUD, IC_CODE, IC_CHAT, IC_HEART};
-	const u32 COL[AB_COUNT] = {T.accent, col_hex(0x6E7681), col_hex(0x5865F2), col_hex(0xFF5E5B)};
-	const char *title[AB_COUNT] = {"Cloud3DS " APP_VERSION, "GitHub", "Discord", "Ko-fi"};
-	const char *sub[AB_COUNT] = {_("Gracias por usar Cloud3DS"), _("Código fuente e informes de errores"), _("Comunidad y ayuda"),
+	static const IconId IC[AB_COUNT] = {IC_CLOUD, IC_EDIT, IC_CODE, IC_CHAT, IC_HEART};
+	const u32 COL[AB_COUNT] = {T.accent, T.warn, col_hex(0x6E7681), col_hex(0x5865F2), col_hex(0xFF5E5B)};
+	const char *title[AB_COUNT] = {"Cloud3DS " APP_VERSION, _("Informar de un problema"), "GitHub", "Discord", "Ko-fi"};
+	const char *sub[AB_COUNT] = {_("Gracias por usar Cloud3DS"), _("Con tu versión y consola ya puestas"), _("Código fuente e informes de errores"), _("Comunidad y ayuda"),
 	                             _("Apoyar el desarrollo")};
 	for (int i = 0; i < AB_COUNT; i++) {
 		float y = VIEW_Y + i * RH - l->off;
@@ -13584,7 +13666,7 @@ static void hm_bottom(void)
 			if (HM.lift_key)
 				HM.lift = -1, HM.lift_key = false, hm_save();
 			else
-				HM.lift = HM.sel, HM.lift_key = true;
+				HM.lift = HM.sel, HM.lift_key = true, sfx_play(SFX_LIFT);
 			g_kdown &= ~KEY_A;
 		}
 		if (g_kdown & (KEY_B | KEY_X)) {
@@ -13652,9 +13734,9 @@ static void hm_bottom(void)
 			continue;
 		// para entrar: mantener pulsado un icono (como en iOS); dentro, tocar uno lo coge
 		if (!modal && !HM.edit && long_press(tx - 4, ty - 4, s + 8, s + (HM.small ? 8 : 22)))
-			HM.edit = true, HM.lift = i, HM.sel = i, HM.dragging = false, HM.drag_dx = 0;
+			HM.edit = true, HM.lift = i, HM.sel = i, HM.dragging = false, HM.drag_dx = 0, sfx_play(SFX_LIFT);
 		else if (!modal && HM.edit && !HM.lift_key && HM.lift < 0 && g_touch.down && touch_in(tx - 4, ty - 4, s + 8, s + 8))
-			HM.lift = i, HM.sel = i;
+			HM.lift = i, HM.sel = i, sfx_play(SFX_LIFT);
 		if (HM.edit && i == HM.lift && !HM.lift_key && g_touch.held) { // se dibuja al final, bajo el dedo
 			lx = g_touch.x - s / 2, ly = g_touch.y - s / 2;
 			continue;
@@ -15954,6 +16036,7 @@ int main(int argc, char **argv)
 		g_app_now = hm_is_open() ? -1 : U.app;
 		WHERE("leer botones");
 		input_update();
+		sfx_input(g_kdown, g_krepeat, g_touch.up && !g_touch.drag && !g_touch.long_fired);
 		gfx_tick();
 
 		// la copia se rehace si algo cambió, durante las transferencias y cada segundo
@@ -16029,6 +16112,7 @@ int main(int argc, char **argv)
 	}
 	br_exit();
 	cloud_exit();
+	sfx_exit(); // (antes de music_exit, que apaga el audio)
 	music_exit();
 	sc_exit();
 	mlib_exit();

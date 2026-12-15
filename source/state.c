@@ -332,6 +332,7 @@ void config_load(void)
 	G.a11y_contrast = jbool(r, "a11y_contrast", false);
 	G.a11y_motion = jbool(r, "a11y_motion", false);
 	G.a11y_shapes = jbool(r, "a11y_shapes", false);
+	G.a11y_sounds = jbool(r, "a11y_sounds", true);
 	G.readonly = jbool(r, "readonly", false);
 	G.protect_sys = jbool(r, "protect_sys", true);
 	G.mdns = jbool(r, "mdns", true);
@@ -409,6 +410,7 @@ void config_save(void)
 	cJSON_AddBoolToObject(r, "a11y_contrast", G.a11y_contrast);
 	cJSON_AddBoolToObject(r, "a11y_motion", G.a11y_motion);
 	cJSON_AddBoolToObject(r, "a11y_shapes", G.a11y_shapes);
+	cJSON_AddBoolToObject(r, "a11y_sounds", G.a11y_sounds);
 	cJSON_AddBoolToObject(r, "readonly", G.readonly);
 	cJSON_AddBoolToObject(r, "protect_sys", G.protect_sys);
 	cJSON_AddBoolToObject(r, "mdns", G.mdns);

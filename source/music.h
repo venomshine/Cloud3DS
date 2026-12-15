@@ -35,6 +35,8 @@ typedef struct {
 } MusicState;
 
 bool music_is_audio(const char *name);
+/* enciende el audio (ndsp) si aún no lo está, con el mismo firmware que la música; desde el hilo principal */
+bool music_audio_up(void);
 /* empieza por start, con names (de dir) como lista. Con dir "", names son rutas enteras (de carpetas distintas) */
 bool music_play(const char *dir, char (*names)[256], int n, int start);
 /* añadir al final de la lista que suena, sin cortarla (las que ya estén, no); cuántas se añadieron */
