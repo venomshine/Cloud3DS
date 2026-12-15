@@ -1369,12 +1369,20 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * conexión (la CPU de la 3DS hace el TLS de una a la vez, pero mientras una espera a la red otra descifra). Cada
  * trozo junta 256 KB y los escribe en su sitio del archivo, que se reserva entero al principio. No vale para instalar
  * mientras baja (AM necesita los datos en orden). Si algo no cuadra, se baja como siempre, con una sola conexión */
-#define PAR_N 4
+#define PAR_N 4           /* Old 3DS */
+#define PAR_N_NEW 6       /* New 3DS: más conexiones, repartidas entre dos núcleos */
+#define PAR_MAX 6
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
 #define PAR_BUF (256 * 1024)
 #define PAR_STEAL (2u << 20)   /* una conexión que acaba antes ayuda con lo que le queda a la más atrasada, si son 2 MB o más */
 
-typedef struct {
+/* En la New 3DS, lo que frena una descarga por HTTPS es descifrar: un solo núcleo lo hace todo. Ahí las conexiones se
+ * reparten entre dos hilos: el de las descargas (núcleo 2) y otro en el núcleo de la app, por detrás de la interfaz
+ * (que casi todo el fotograma espera a la pantalla y le deja la CPU libre) */
+static bool PAR_N3DS;
+static s32 PAR_PRIO = 0x30; /* la de la interfaz */
+
+typedef struct ParConn {
 	CURL *c;
 	u64 at, end;   /* lo que falta: [at, end] (at: lo próximo que llega) */
 	u64 got;       /* lo que ha traído en total (para el progreso) */
@@ -1382,22 +1390,42 @@ typedef struct {
 	u8 *buf;
 	size_t bn;
 	int tries;
-	bool done, bad;
+	int w;         /* el hilo que la lleva */
+	bool done, bad, live;
 	struct ParCtx *p;
 } ParConn;
 
 typedef struct ParCtx {
 	FILE *f;
-	bool io_err;
-	CiaPeek *pk; /* un CIA: su icono y su nombre, en cuanto pasan */
+	volatile bool io_err, stop;
+	CiaPeek *pk;   /* un CIA: su icono y su nombre, en cuanto pasan */
+	LightLock lk;  /* at, end, got, done y live de todas (otro hilo puede quedarse con el final de una) */
+	LightLock io;  /* el archivo y el vistazo al CIA */
+	ParConn *k;
+	int nk;
+	const char *url;
+	CURLSH *psh;
+	volatile CURLcode res;
 } ParCtx;
+
+static void par_fail(ParCtx *p, CURLcode r)
+{
+	LightLock_Lock(&p->lk);
+	if (p->res == CURLE_OK)
+		p->res = r;
+	LightLock_Unlock(&p->lk);
+}
 
 static bool par_flush(ParConn *k)
 {
 	if (!k->bn)
 		return true;
-	if (fseeko(k->p->f, (off_t)k->bstart, SEEK_SET) != 0 || fwrite(k->buf, 1, k->bn, k->p->f) != k->bn) {
-		k->p->io_err = true;
+	ParCtx *p = k->p;
+	LightLock_Lock(&p->io);
+	bool ok = fseeko(p->f, (off_t)k->bstart, SEEK_SET) == 0 && fwrite(k->buf, 1, k->bn, p->f) == k->bn;
+	LightLock_Unlock(&p->io);
+	if (!ok) {
+		p->io_err = true;
 		return false;
 	}
 	k->bstart += k->bn, k->bn = 0;
@@ -1407,28 +1435,36 @@ static bool par_flush(ParConn *k)
 static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 {
 	ParConn *k = u;
-	size_t n = sz * nm;
+	ParCtx *p = k->p;
+	size_t all = sz * nm, n = all;
 	long code = 0;
 	curl_easy_getinfo(k->c, CURLINFO_RESPONSE_CODE, &code);
 	if (code != 206) { // (el servidor no respetó el rango: este trozo no vale)
 		k->bad = true;
 		return 0;
 	}
-	if (k->at + n > k->end + 1) // (más de lo pedido: lo de sobra, fuera)
-		n = k->at > k->end ? 0 : (size_t)(k->end + 1 - k->at);
-	if (k->p->pk)
-		ins_peek_feed(k->p->pk, k->at, d, n);
+	LightLock_Lock(&p->lk); // (lo que llega se aparta ya: otra conexión solo puede quedarse con lo que venga detrás)
+	if (k->at > k->end) // (más de lo pedido, o el final se lo quedó otra: lo de sobra, fuera)
+		n = 0;
+	else if (k->at + n > k->end + 1)
+		n = (size_t)(k->end + 1 - k->at);
+	u64 at = k->at;
+	k->at += n, k->got += n;
+	LightLock_Unlock(&p->lk);
+	if (p->pk && n) {
+		LightLock_Lock(&p->io);
+		ins_peek_feed(p->pk, at, d, n);
+		LightLock_Unlock(&p->io);
+	}
 	for (size_t o = 0; o < n;) {
 		size_t c = PAR_BUF - k->bn < n - o ? PAR_BUF - k->bn : n - o;
 		memcpy(k->buf + k->bn, d + o, c);
-		k->bn += c, o += c, k->at += c, k->got += c;
+		k->bn += c, o += c;
 		if (k->bn == PAR_BUF && !par_flush(k))
 			return 0;
 	}
 	// otra conexión se quedó con el final de este trozo: lo suyo ya está, se corta aquí (si no, bajaría lo mismo dos veces)
-	if (n < sz * nm)
-		return 0;
-	return sz * nm;
+	return n < all ? 0 : all;
 }
 
 static size_t par_probe_hdr(char *d, size_t s, size_t m, void *u)
@@ -1456,40 +1492,225 @@ static size_t par_sink(char *d, size_t s, size_t m, void *u)
 	return ((Job *)u)->status == 206 ? s * m : 0; // (si no respeta el rango mandaría el archivo entero: se corta ya)
 }
 
-static CURL *par_easy(ParConn *k, const char *url, char *eb, CURLSH *psh)
+static CURL *par_easy(ParConn *k, char *eb)
 {
 	CURL *c = curl_easy_init();
 	if (!c)
 		return NULL;
 	common_opts(c, eb);
-	if (psh) // (la sesión TLS de la primera: las demás se ahorran el saludo entero, que en la 3DS son segundos)
-		curl_easy_setopt(c, CURLOPT_SHARE, psh);
+	if (k->p->psh) // (la sesión TLS de la primera: las demás se ahorran el saludo entero, que en la 3DS son segundos)
+		curl_easy_setopt(c, CURLOPT_SHARE, k->p->psh);
 	curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
 	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);
-	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_URL, k->p->url);
 	char rg[64];
+	LightLock_Lock(&k->p->lk);
 	snprintf(rg, sizeof rg, "%llu-%llu", (unsigned long long)k->at, (unsigned long long)k->end);
+	k->bstart = k->at, k->bn = 0, k->bad = false;
+	LightLock_Unlock(&k->p->lk);
 	curl_easy_setopt(c, CURLOPT_RANGE, rg);
 	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, par_body);
 	curl_easy_setopt(c, CURLOPT_WRITEDATA, k);
-	k->c = c, k->bstart = k->at, k->bn = 0, k->bad = false;
+	k->c = c;
 	return c;
+}
+
+/* un hilo: sus conexiones en su propio curl_multi. El 0 (el de las descargas) también lleva el progreso y mira si se
+ * canceló; sigue hasta que acaba el otro */
+typedef struct ParW {
+	ParCtx *p;
+	int w;
+	CURLM *mh;
+	Thread th;
+	volatile bool alive;
+	char eb[CURL_ERROR_SIZE];
+	Job *j; /* solo el 0 */
+	u64 total;
+} ParW;
+
+static ParW *PAR_OTHER; /* el hilo 1, si lo hay (para que el 0 sepa si sigue) */
+
+static bool par_add(ParW *W, ParConn *kc)
+{
+	if (!par_easy(kc, W->eb))
+		return false;
+	if (curl_multi_add_handle(W->mh, kc->c) != CURLM_OK) {
+		curl_easy_cleanup(kc->c);
+		kc->c = NULL;
+		return false;
+	}
+	return true;
+}
+
+static void par_work(ParW *W)
+{
+	ParCtx *p = W->p;
+	ParConn *k = p->k;
+	int running = 1;
+	for (;;) {
+		bool other = false;
+		if (W->w == 0 && PAR_OTHER) {
+			LightLock_Lock(&p->lk);
+			other = PAR_OTHER->alive;
+			LightLock_Unlock(&p->lk);
+		}
+		if (p->res != CURLE_OK || p->stop || (!running && !other))
+			break;
+		if (curl_multi_perform(W->mh, &running) != CURLM_OK) {
+			par_fail(p, CURLE_RECV_ERROR);
+			break;
+		}
+		CURLMsg *msg;
+		int left;
+		while ((msg = curl_multi_info_read(W->mh, &left))) {
+			if (msg->msg != CURLMSG_DONE)
+				continue;
+			ParConn *kc = NULL;
+			for (int i = 0; i < p->nk; i++)
+				if (k[i].w == W->w && k[i].c == msg->easy_handle) // (solo las suyas: las del otro hilo, ni mirarlas)
+					kc = &k[i];
+			if (!kc)
+				continue;
+			CURLcode cr = msg->data.result;
+			curl_multi_remove_handle(W->mh, kc->c);
+			curl_easy_cleanup(kc->c);
+			kc->c = NULL;
+			if (!par_flush(kc)) {
+				par_fail(p, CURLE_WRITE_ERROR);
+				break;
+			}
+			bool steal = false, fin;
+			LightLock_Lock(&p->lk);
+			kc->live = false;
+			fin = kc->at > kc->end; // (lo suyo, entero; o cortado a propósito porque otra se quedó con el final)
+			if (fin) {
+				kc->done = true;
+				// ayuda a la que más le falte, sea de este hilo o del otro: se queda con la segunda mitad (alineada a 64 KB)
+				ParConn *m = NULL;
+				for (int i = 0; i < p->nk; i++)
+					if (k[i].live && !k[i].done && k[i].end >= k[i].at && (!m || k[i].end - k[i].at > m->end - m->at))
+						m = &k[i];
+				if (m && m->end + 1 - m->at >= PAR_STEAL) {
+					u64 mid = (m->at + (m->end + 1 - m->at) / 2 + 0xFFFF) & ~(u64)0xFFFF;
+					if (mid > m->at && mid <= m->end) {
+						kc->at = mid, kc->end = m->end, kc->tries = 0, kc->done = false, kc->live = true;
+						m->end = mid - 1;
+						steal = true;
+					}
+				}
+			} else if (!kc->bad && kc->tries < 3)
+				kc->live = true; // (otra vez, desde donde se quedó)
+			LightLock_Unlock(&p->lk);
+			if (fin && !steal)
+				continue;
+			if (!fin && !kc->live) {
+				CURLcode e = kc->bad ? CURLE_RANGE_ERROR : cr != CURLE_OK ? cr : CURLE_PARTIAL_FILE;
+				util_log("dl: trozo %d (%llu-%llu) falló: %s", (int)(kc - k), (unsigned long long)kc->at, (unsigned long long)kc->end,
+				         curl_easy_strerror(e));
+				par_fail(p, e);
+				break;
+			}
+			if (!fin)
+				kc->tries++;
+			if (par_add(W, kc))
+				running = 1;
+			else {
+				LightLock_Lock(&p->lk);
+				kc->live = false;
+				LightLock_Unlock(&p->lk);
+				par_fail(p, CURLE_OUT_OF_MEMORY);
+			}
+		}
+		if (p->io_err)
+			par_fail(p, CURLE_WRITE_ERROR);
+		if (W->w == 0) { // el progreso y la velocidad, como con una conexión
+			Job *j = W->j;
+			u64 done = 0, now = util_ms();
+			LightLock_Lock(&p->lk);
+			for (int i = 0; i < p->nk; i++)
+				done += k[i].got;
+			LightLock_Unlock(&p->lk);
+			if (now - j->t_last >= 500) {
+				u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
+				j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
+				j->t_last = now, j->d_last = done;
+				lock();
+				DlItem *it = find(j->snap->id);
+				if (it) {
+					it->done = done, it->total = W->total, it->speed = j->speed;
+					D.rev++;
+				}
+				unlock();
+				state_lock();
+				xfer_progress(j->xid, done);
+				state_unlock();
+			}
+			if (D.quit || D.pause || D.cancel || t_stopped()) {
+				p->stop = true;
+				par_fail(p, CURLE_ABORTED_BY_CALLBACK);
+				break;
+			}
+		}
+		if (running)
+			curl_multi_poll(W->mh, NULL, 0, 100, NULL);
+		else
+			svcSleepThread(50 * 1000000ll); // (las suyas ya acabaron: espera al otro hilo)
+	}
+	// lo que quede en marcha, fuera (aquí, en su hilo: cada curl_multi solo lo toca el suyo)
+	for (int i = 0; i < p->nk; i++)
+		if (k[i].w == W->w && k[i].c) {
+			curl_multi_remove_handle(W->mh, k[i].c);
+			if (p->res == CURLE_OK)
+				par_flush(&k[i]);
+			curl_easy_cleanup(k[i].c);
+			k[i].c = NULL;
+		}
+}
+
+static void par_thread(void *a)
+{
+	ParW *W = a;
+	par_work(W);
+	LightLock_Lock(&W->p->lk);
+	W->alive = false;
+	LightLock_Unlock(&W->p->lk);
+}
+
+static LightLock PSH_LOCK[CURL_LOCK_DATA_LAST];
+static void psh_lock(CURL *h, curl_lock_data d, curl_lock_access a, void *u)
+{
+	(void)h, (void)a, (void)u;
+	LightLock_Lock(&PSH_LOCK[d]);
+}
+static void psh_unlock(CURL *h, curl_lock_data d, void *u)
+{
+	(void)h, (void)u;
+	LightLock_Unlock(&PSH_LOCK[d]);
 }
 
 static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh);
 
 /* devuelve true si se encargó (r y code dicen cómo acabó); false: no se puede partir, se baja como siempre.
- * La conexión y la sesión TLS de la primera pregunta se quedan en psh (solo de este hilo): el primer trozo sigue por
- * la misma conexión y los demás reanudan la sesión en vez de negociarla desde cero */
+ * La conexión y la sesión TLS de la primera pregunta se quedan en psh: el primer trozo sigue por la misma conexión y
+ * los demás reanudan la sesión en vez de negociarla desde cero */
 static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb)
 {
+	static bool locks;
+	if (!locks) {
+		for (int i = 0; i < CURL_LOCK_DATA_LAST; i++)
+			LightLock_Init(&PSH_LOCK[i]);
+		locks = true;
+	}
 	CURLSH *psh = curl_share_init();
 	if (psh) {
+		curl_share_setopt(psh, CURLSHOPT_LOCKFUNC, psh_lock); // (en la New 3DS la usan dos hilos)
+		curl_share_setopt(psh, CURLSHOPT_UNLOCKFUNC, psh_unlock);
 		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
 		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
-		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+		if (!PAR_N3DS) // (las conexiones mismas no se pueden compartir entre hilos a la vez: solo con uno)
+			curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
 	}
 	bool r = par_download_in(j, url0, r_out, code_out, eff, en, eb, psh);
 	if (psh)
@@ -1569,8 +1790,17 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	// 2. el archivo, entero desde ya; y los trozos (alineados a 64 KB)
 	char sp[720];
 	snprintf(sp, sizeof sp, "sdmc:%s", j->part);
-	ParCtx pc = {fopen(sp, "wb"), false, j->autoins ? ins_peek_new() : NULL};
+	ParConn k[PAR_MAX];
+	memset(k, 0, sizeof k);
+	ParCtx pc;
+	memset(&pc, 0, sizeof pc);
+	pc.f = fopen(sp, "wb");
+	pc.pk = j->autoins ? ins_peek_new() : NULL;
+	LightLock_Init(&pc.lk);
+	LightLock_Init(&pc.io);
+	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK;
 	if (!pc.f) {
+		ins_peek_free(pc.pk);
 		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
 		return true;
 	}
@@ -1581,115 +1811,68 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	if (x)
 		x->total = total;
 	state_unlock();
-	ParConn k[PAR_N];
-	memset(k, 0, sizeof k);
-	CURLM *mh = curl_multi_init();
-	u64 piece = (total / PAR_N + 0xFFFF) & ~(u64)0xFFFF;
+	int want = PAR_N3DS ? PAR_N_NEW : PAR_N, nw = PAR_N3DS ? 2 : 1;
+	ParW W[2];
+	memset(W, 0, sizeof W);
+	bool ok = true;
+	for (int w = 0; w < nw; w++) {
+		W[w].p = &pc, W[w].w = w, W[w].j = j, W[w].total = total, W[w].alive = true;
+		if (!(W[w].mh = curl_multi_init()))
+			ok = w > 0, nw = w; // (sin el segundo, todo en uno)
+	}
+	u64 piece = (total / want + 0xFFFF) & ~(u64)0xFFFF;
 	int nk = 0;
-	bool ok = mh != NULL;
-	for (int i = 0; i < PAR_N && ok; i++) {
+	for (int i = 0; i < want && ok; i++) {
 		u64 a = (u64)i * piece;
 		if (a >= total)
 			break;
-		k[i].p = &pc, k[i].at = a, k[i].end = (i == PAR_N - 1 || a + piece >= total ? total : a + piece) - 1;
-		if (!(k[i].buf = malloc(PAR_BUF)) || !par_easy(&k[i], url, eb, psh) || curl_multi_add_handle(mh, k[i].c) != CURLM_OK)
-			ok = false;
-		nk++;
+		k[i].p = &pc, k[i].w = i % nw, k[i].at = a, k[i].end = (i == want - 1 || a + piece >= total ? total : a + piece) - 1;
+		k[i].live = true;
+		nk = pc.nk = i + 1;
+		if (!(k[i].buf = malloc(PAR_BUF)) || !par_add(&W[k[i].w], &k[i]))
+			k[i].live = false, ok = false;
 	}
 	j->conns = nk;
+	if (!ok)
+		pc.res = CURLE_OUT_OF_MEMORY;
 	// 3. todos a la vez; el progreso es la suma; un trozo que se corta, se vuelve a pedir desde donde iba (3 veces)
-	CURLcode res = ok ? CURLE_OK : CURLE_OUT_OF_MEMORY;
-	int running = ok ? 1 : 0;
-	while (running && res == CURLE_OK) {
-		if (curl_multi_perform(mh, &running) != CURLM_OK) {
-			res = CURLE_RECV_ERROR;
-			break;
-		}
-		CURLMsg *msg;
-		int left;
-		while ((msg = curl_multi_info_read(mh, &left))) {
-			if (msg->msg != CURLMSG_DONE)
-				continue;
-			ParConn *kc = NULL;
+	PAR_OTHER = NULL;
+	if (ok && nw == 2) {
+		W[1].th = threadCreate(par_thread, &W[1], 64 * 1024, PAR_PRIO + 1, 0, false);
+		if (W[1].th)
+			PAR_OTHER = &W[1];
+		else { // (no se pudo: sus conexiones pasan al hilo 0)
 			for (int i = 0; i < nk; i++)
-				if (k[i].c == msg->easy_handle)
-					kc = &k[i];
-			if (!kc)
-				continue;
-			CURLcode cr = msg->data.result;
-			curl_multi_remove_handle(mh, kc->c);
-			curl_easy_cleanup(kc->c);
-			kc->c = NULL;
-			if (!par_flush(kc)) {
-				res = CURLE_WRITE_ERROR;
-				break;
-			}
-			if (kc->at > kc->end) { // (lo suyo, entero; o cortado a propósito porque otra se quedó con el final)
-				kc->done = true;
-				// ayuda a la que más le falte: se queda con la segunda mitad de lo suyo (alineada a 64 KB)
-				ParConn *m = NULL;
-				for (int i = 0; i < nk; i++)
-					if (k[i].c && !k[i].done && k[i].end >= k[i].at && (!m || k[i].end - k[i].at > m->end - m->at))
-						m = &k[i];
-				if (m && m->end + 1 - m->at >= PAR_STEAL) {
-					u64 mid = (m->at + (m->end + 1 - m->at) / 2 + 0xFFFF) & ~(u64)0xFFFF;
-					if (mid > m->at && mid <= m->end) {
-						kc->at = mid, kc->end = m->end, kc->tries = 0, kc->done = false;
-						m->end = mid - 1;
-						if (par_easy(kc, url, eb, psh) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
-							running = 1;
-						else
-							res = CURLE_OUT_OF_MEMORY;
-					}
+				if (k[i].w == 1 && k[i].c) {
+					curl_multi_remove_handle(W[1].mh, k[i].c);
+					k[i].w = 0;
+					curl_multi_add_handle(W[0].mh, k[i].c);
 				}
-			} else if (kc->bad || ++kc->tries > 3) {
-				res = kc->bad ? CURLE_RANGE_ERROR : cr != CURLE_OK ? cr : CURLE_PARTIAL_FILE;
-				util_log("dl: trozo %d (%llu-%llu) falló: %s", (int)(kc - k), (unsigned long long)kc->at, (unsigned long long)kc->end,
-				         curl_easy_strerror(res));
-			} else if (par_easy(kc, url, eb, psh) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
-				running = 1; // (otra vez, desde donde se quedó)
-			else
-				res = CURLE_OUT_OF_MEMORY;
+			W[1].alive = false;
 		}
-		if (pc.io_err)
-			res = CURLE_WRITE_ERROR;
-		// el progreso y la velocidad, como con una conexión
-		u64 done = 0, now = util_ms();
-		for (int i = 0; i < nk; i++)
-			done += k[i].got;
-		if (now - j->t_last >= 500) {
-			u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
-			j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
-			j->t_last = now, j->d_last = done;
-			lock();
-			DlItem *it = find(j->snap->id);
-			if (it) {
-				it->done = done, it->total = total, it->speed = j->speed;
-				D.rev++;
-			}
-			unlock();
-			state_lock();
-			xfer_progress(j->xid, done);
-			state_unlock();
-		}
-		if (D.quit || D.pause || D.cancel || t_stopped()) {
-			res = CURLE_ABORTED_BY_CALLBACK;
-			break;
-		}
-		if (running)
-			curl_multi_poll(mh, NULL, 0, 100, NULL);
 	}
-	for (int i = 0; i < nk; i++) {
+	if (ok)
+		util_log("dl: %d conexiones en %d hilo%s", nk, PAR_OTHER ? 2 : 1, PAR_OTHER ? "s" : "");
+	par_work(&W[0]);
+	if (PAR_OTHER) {
+		threadJoin(W[1].th, U64_MAX);
+		threadFree(W[1].th);
+		PAR_OTHER = NULL;
+	}
+	for (int i = 0; i < nk; i++) // (las que no llegaron a un hilo, por un fallo al empezar)
 		if (k[i].c) {
-			curl_multi_remove_handle(mh, k[i].c);
-			if (res == CURLE_OK)
-				par_flush(&k[i]);
+			curl_multi_remove_handle(W[k[i].w].mh, k[i].c);
 			curl_easy_cleanup(k[i].c);
+			k[i].c = NULL;
 		}
+	for (int w = 0; w < 2; w++)
+		if (W[w].mh)
+			curl_multi_cleanup(W[w].mh);
+	for (int i = 0; i < nk; i++)
 		free(k[i].buf);
-	}
-	if (mh)
-		curl_multi_cleanup(mh);
+	CURLcode res = pc.res;
+	if (pc.io_err && res == CURLE_OK)
+		res = CURLE_WRITE_ERROR;
 	bool all = res == CURLE_OK;
 	for (int i = 0; i < nk && all; i++)
 		all = k[i].done;
@@ -1986,6 +2169,7 @@ void dl_init(void)
 	// (casi siempre espera datos de la red; con menos prioridad, cada fotograma le quitaba la CPU y el TLS iba a sorbos)
 	bool n3ds = false;
 	APT_CheckNew3DS(&n3ds);
+	PAR_N3DS = n3ds, PAR_PRIO = prio;
 	D.thr = n3ds ? threadCreate(dl_thread, NULL, 64 * 1024, prio - 1, 2, false) : NULL;
 	if (!D.thr)
 		D.thr = threadCreate(dl_thread, NULL, 64 * 1024, prio - 1, 0, false);
