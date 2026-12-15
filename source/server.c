@@ -800,7 +800,7 @@ static bool list_cb(const FsxEntry *e, void *u)
 	size_t l = strlen(e->name);
 	if (!e->dir && !strncmp(e->name, ".c3d_", 5) && l > 5 && !strcmp(e->name + l - 5, ".part"))
 		return true;
-	if (e->dir && !strcmp(x->dir, "/3ds/Cloud3DS") && !strcmp(e->name, "trash")) // la papelera va aparte
+	if (e->dir && !strcmp(x->dir, "/3ds/i3DS") && !strcmp(e->name, "trash")) // la papelera va aparte
 		return true;
 	if (x->n++)
 		buf_puts(x->b, ",");

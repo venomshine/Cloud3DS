@@ -140,7 +140,7 @@ static struct {
 	bool hm, hm_just; // opciones de la cuenta (cabecera)
 	float hm_anim;
 	int hm_sel;
-	bool bk;          // página «Capturas en la nube»
+	bool bk;          // página «Copia en la nube»
 	int bk_sel;
 	int want_ren;     // cambiar el nombre del elemento want_ren - 1 (el teclado, fuera del dibujo)
 	bool want_mkdir;  // carpeta nueva
@@ -936,6 +936,30 @@ static void draw_wifi(float cx, float by, int bars)
 		draw_line(cx - 6, by - 11, cx + 6, by + 1, 1.4f, T.danger);
 }
 
+/* el estado de la Nube en una línea, como iCloud (subiendo, al día, falló); devuelve su color */
+static u32 cl_sync_text(const CloudInfo *ci, char *out, size_t n)
+{
+	if (ci->syncing) {
+		if (ci->sync_kind == 1)
+			util_strlcpy(out, _("Subiendo capturas"), n);
+		else if (ci->sync_kind == 2)
+			util_strlcpy(out, _("Copiando partidas"), n);
+		else
+			snprintf(out, n, _("Subiendo %s"), ci->sync_name);
+		if (ci->sync_left > 0) {
+			size_t l = strlen(out);
+			snprintf(out + l, n - l, " · +%d", ci->sync_left);
+		}
+		return T.accent;
+	}
+	if (ci->sync_fail) {
+		util_strlcpy(out, _("La última subida no terminó"), n);
+		return T.danger;
+	}
+	util_strlcpy(out, _("Todo está al día"), n);
+	return T.ok;
+}
+
 static void draw_header(void)
 {
 	draw_cloud(18, 11, 8, 1);
@@ -952,6 +976,17 @@ static void draw_header(void)
 	rx -= 22 + 8;
 	draw_wifi(rx - 7, 16, V.ip ? osGetWifiStrength() : -1);
 	rx -= 14 + 10;
+	// la Nube, siempre a la vista si está conectada: gris al día, azul latiendo al subir, rojo si algo falló
+	static CloudInfo hci;
+	static float hci_t = -10;
+	if (g_time - hci_t > 0.5f || g_time < hci_t)
+		cloud_get(&hci), hci_t = g_time;
+	if (hci.st == CLS_ON) {
+		u32 cc = hci.sync_fail ? T.danger : hci.syncing ? T.accent : T.text3;
+		float ca = hci.syncing && !G.a11y_motion ? 0.6f + 0.4f * sinf(g_time * 4) : 1;
+		draw_icon(IC_CLOUD, rx - 8, 11, 15, col_alpha(cc, ca));
+		rx -= 16 + 8;
+	}
 	char clk[8], day[32];
 	util_fmt_now(clk, sizeof clk);
 	text_draw_right(clk, rx, 4, TS_HDR, T.text2);
@@ -2805,6 +2840,8 @@ static const char *cl_err_text(const char *e)
 		return _("No se pudo empezar la descarga.");
 	if (!strcmp(e, "delete"))
 		return _("No se pudo eliminar.");
+	if (!strcmp(e, "full"))
+		return _("Hay demasiadas cosas esperando. Espera a que terminen y vuelve a intentarlo.");
 	if (!strcmp(e, "backup"))
 		return _("La última copia no terminó. Se volverá a intentar.");
 	return _("Microsoft no respondió como se esperaba. Inténtalo de nuevo.");
@@ -2816,7 +2853,7 @@ static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
 	const char *ext = dot ? dot + 1 : "";
 	if (c->dir) {
 		const char *aid = cloud_app_folder_id(); // (la de la app, por su id: aunque se le cambie el nombre)
-		bool app = aid[0] ? !strcmp(c->id, aid) : !strcmp(c->name, "Cloud3DS"); // (la carpeta de OneDrive sigue llamándose así: los datos no cambian de sitio)
+		bool app = aid[0] ? !strcmp(c->id, aid) : (!strcmp(c->name, "i3DS") || !strcmp(c->name, "Cloud3DS")); // (la de OneDrive: con el nombre nuevo o, hasta que se cambie, el de antes)
 		*ic = app ? IC_CLOUD : IC_FOLDER, *col = app ? T.accent : T.warn;
 	} else if (is_cia_ext(ext) || !strcasecmp(ext, "3dsx"))
 		*ic = IC_GEM, *col = T.ok;
@@ -2831,7 +2868,7 @@ static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
 }
 
 
-// arriba, con «Capturas en la nube» abierta: si se suben solas y lo que hay pendiente
+// arriba, con «Copia en la nube» abierta: el estado (como iCloud) y lo que hay pendiente
 static void cl_backups_top(void)
 {
 	const CloudInfo *ci = &CLU.info;
@@ -2839,29 +2876,58 @@ static void cl_backups_top(void)
 	draw_rrect(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
 	draw_rrect(CARD_X, y0, CARD_W, h, 16, T.surface);
 	const float X = CARD_X + 16, W = CARD_W - 32;
-	bool err = !strcmp(ci->err, "backup");
-	u32 sc = err ? T.danger : ci->caps ? T.ok : T.text3;
+	bool err = ci->sync_fail || !strcmp(ci->err, "backup"), on = ci->caps || ci->saves;
+	u32 sc = err ? T.danger : ci->syncing ? T.accent : on ? T.ok : T.text3;
 	float y = y0 + 14;
 	draw_circle(X + 20, y + 20, 20, col_alpha(sc, 0.16f));
-	draw_icon(IC_CAMERA, X + 20, y + 20, 20, sc);
+	float pa = ci->syncing && !G.a11y_motion ? 0.65f + 0.35f * sinf(g_time * 4) : 1;
+	draw_icon(ci->syncing ? IC_UPLOAD : IC_CLOUD, X + 20, y + 20, 20, col_alpha(sc, pa));
 	float tx = X + 52, tw = X + W - tx;
-	const char *t1 = err ? _("La última subida no terminó") : ci->caps ? _("Subida automática de capturas activada") : _("Subida automática de capturas desactivada");
+	const char *t1 = err ? _("La última subida no terminó") : ci->syncing ? _("Subiendo a OneDrive") : on ? _("Todo está al día") : _("Copia automática desactivada");
 	text_draw_clip(t1, tx, y + 3, tw, TS_TITLE, T.text);
-	const char *sub = err ? _("Se volverá a intentar. Comprueba el Wi-Fi y el espacio de OneDrive.")
-	                : ci->caps ? _("Cada captura nueva que hagas desde el menú de Rosalina se sube a /Cloud3DS/Capturas.")
-	                           : _("Actívalo abajo para subir cada captura nueva a /Cloud3DS/Capturas.");
+	char sub[220];
+	if (err)
+		util_strlcpy(sub, _("Se volverá a intentar. Comprueba el Wi-Fi y el espacio de OneDrive."), sizeof sub);
+	else if (ci->syncing && ci->sync_name[0])
+		util_strlcpy(sub, ci->sync_name, sizeof sub);
+	else if (ci->caps && ci->saves)
+		util_strlcpy(sub, _("Las capturas nuevas y las copias de tus partidas se suben solas a la carpeta i3DS de OneDrive."), sizeof sub);
+	else if (ci->caps)
+		util_strlcpy(sub, _("Cada captura nueva que hagas desde el menú de Rosalina se sube a /i3DS/Capturas."), sizeof sub);
+	else if (ci->saves)
+		util_strlcpy(sub, _("Las copias de partidas de Checkpoint y JKSM se suben solas a /i3DS/Partidas."), sizeof sub);
+	else
+		util_strlcpy(sub, _("Actívala abajo para guardar tus capturas y tus partidas en OneDrive."), sizeof sub);
 	int nl = text_wrap_lines(sub, tw, TS_SUB, 3, tx, y + 3 + text_lineh(TS_TITLE) + 2, T.text3, true);
 	y += fmaxf(44, 3 + text_lineh(TS_TITLE) + 2 + nl * text_lineh(TS_SUB)) + 10;
 	draw_rect(X, y, W, 1, T.divider);
 	y += 10;
-	if (ci->caps_queue > 0) {
+	bool any = false;
+	for (int r = 0; r < 3; r++) {
+		char l[80];
+		const char *l2;
+		IconId ic;
+		if (r == 0 && ci->caps_queue > 0) {
+			snprintf(l, sizeof l, ci->caps_queue == 1 ? _("1 captura nueva") : _("%d capturas nuevas"), ci->caps_queue);
+			l2 = _("Subiendo a /i3DS/Capturas/"), ic = IC_CAMERA;
+		} else if (r == 1 && ci->saves_queue > 0) {
+			snprintf(l, sizeof l, ci->saves_queue == 1 ? _("1 archivo de partidas") : _("%d archivos de partidas"), ci->saves_queue);
+			l2 = _("Copiando a /i3DS/Partidas/"), ic = IC_GAMEPAD;
+		} else if (r == 2 && ci->sync_left > 0) {
+			snprintf(l, sizeof l, ci->sync_left == 1 ? _("1 subida en cola") : _("%d subidas en cola"), ci->sync_left);
+			l2 = _("Puedes seguir usando la app mientras tanto"), ic = IC_UPLOAD;
+		} else
+			continue;
+		any = true;
 		draw_rrect(X, y, 34, 34, 9, col_alpha(T.accent, 0.18f));
-		draw_icon(IC_UPLOAD, X + 17, y + 17, 18, T.accent);
-		char l[64];
-		snprintf(l, sizeof l, ci->caps_queue == 1 ? _("1 captura nueva") : _("%d capturas nuevas"), ci->caps_queue);
+		draw_icon(ic, X + 17, y + 17, 18, T.accent);
 		text_draw_clip(l, X + 46, y + 2, W - 46, TS_SUB, T.text);
-		text_draw_clip(_("Subiendo a /Cloud3DS/Capturas/"), X + 46, y + 4 + text_lineh(TS_SUB), W - 46, TS_SUB, T.text3);
-	} else
+		text_draw_clip(l2, X + 46, y + 4 + text_lineh(TS_SUB), W - 46, TS_SUB, T.text3);
+		y += 42;
+	}
+	if (ci->saves && !ci->saves_found && !ci->saves_queue)
+		text_wrap_lines(_("No hay copias de Checkpoint ni de JKSM en la SD. Cuando hagas una con esas apps, se subirá sola."), W, TS_SUB, 3, X, y, T.text2, true);
+	else if (!any)
 		text_wrap_lines(_("No hay elementos pendientes."), W, TS_SUB, 2, X, y, T.text2, true);
 	toast_draw_top();
 }
@@ -3084,7 +3150,7 @@ static void cl_options(void)
 	}
 	// opciones de la cuenta
 	static const IconId hic[3] = {IC_SHIELD, IC_REFRESH, IC_LOGOUT};
-	const char *hlab[3] = {_("Capturas en la nube"), _("Actualizar"), _("Desconectar OneDrive")};
+	const char *hlab[3] = {_("Copia en la nube"), _("Actualizar"), _("Desconectar OneDrive")};
 	const u32 hcol[3] = {T.ok, T.text, T.danger};
 	int hr = sheet_list(&CLU.hm, &CLU.hm_just, &CLU.hm_anim, &CLU.hm_sel, CLU.info.email[0] ? CLU.info.email : "OneDrive", hic, hlab, hcol, 3);
 	if (hr == 0)
@@ -3095,42 +3161,44 @@ static void cl_options(void)
 		dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"), true);
 }
 
-// abajo: las capturas en la nube (subir solas, subir ahora) y desconectar
+// abajo: la copia en la nube (capturas y partidas solas, subir ahora) y desconectar
 static bool cl_backups_bottom(void)
 {
 	const CloudInfo *ci = &CLU.info;
-	tab_header(_("Capturas en la nube"), true);
+	tab_header(_("Copia en la nube"), true);
 	bool back = tap(0, 0, 200, VIEW_Y) || (g_kdown & KEY_B);
-	const int N = 3;
+	const int N = 4;
 	if (g_krepeat & KEY_DOWN)
 		CLU.bk_sel = CLU.bk_sel < N - 1 ? CLU.bk_sel + 1 : CLU.bk_sel;
 	if (g_krepeat & KEY_UP)
 		CLU.bk_sel = CLU.bk_sel > 0 ? CLU.bk_sel - 1 : 0;
 	const float RH = 38;
-	static const IconId ic[3] = {IC_CAMERA, IC_UPLOAD, IC_LOGOUT};
-	const u32 col[3] = {T.accent, T.warn, T.danger};
+	static const IconId ic[4] = {IC_CAMERA, IC_GAMEPAD, IC_UPLOAD, IC_LOGOUT};
+	const u32 col[4] = {T.accent, T.ok, T.warn, T.danger};
 	for (int i = 0; i < N; i++) {
 		float y = VIEW_Y + 2 + i * RH;
-		bool p = touch_in(6, y, BOT_W - 12, RH);
+		bool p = touch_in(6, y, BOT_W - 12, RH), tg = i < 2;
 		if (CLU.bk_sel == i || p)
 			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, p && CLU.bk_sel != i ? T.surface2 : T.surface);
 		draw_circle(27, y + RH / 2, 13, col_alpha(col[i], 0.18f));
 		draw_icon(ic[i], 27, y + RH / 2, 14, col[i]);
 		float tx = 50, tw = BOT_W - 64;
-		const char *t = i == 0 ? _("Subir las capturas nuevas") : i == 1 ? _("Subir ahora") : _("Desconectar OneDrive");
+		const char *t = i == 0 ? _("Subir las capturas nuevas") : i == 1 ? _("Copiar las partidas") : i == 2 ? _("Subir ahora") : _("Desconectar OneDrive");
 		char sb[200];
 		if (i == 0)
-			snprintf(sb, sizeof sb, "%s", ci->caps ? _("Al instante, en /Cloud3DS/Capturas") : _("Desactivado"));
+			snprintf(sb, sizeof sb, "%s", ci->caps ? _("Al instante, en /i3DS/Capturas") : _("Desactivado"));
 		else if (i == 1)
-			snprintf(sb, sizeof sb, "%s", _("Sube las capturas pendientes"));
+			snprintf(sb, sizeof sb, "%s", ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"));
+		else if (i == 2)
+			snprintf(sb, sizeof sb, "%s", _("Sube lo que haya pendiente"));
 		else
 			snprintf(sb, sizeof sb, _("%s · Tus archivos permanecen en la nube"), ci->email[0] ? ci->email : ci->name);
-		text_draw_clip(t, tx, y + 3, tw - (i == 0 ? 44 : 0), TS_BODY, i == 2 ? col_lerp(T.danger, T.text, 0.35f) : T.text);
+		text_draw_clip(t, tx, y + 3, tw - (tg ? 44 : 0), TS_BODY, i == 3 ? col_lerp(T.danger, T.text, 0.35f) : T.text);
 		g_clip_ell = true;
-		text_draw_clip(sb, tx, y + 20, tw - (i == 0 ? 44 : 0), TS_SUB, T.text3);
+		text_draw_clip(sb, tx, y + 20, tw - (tg ? 44 : 0), TS_SUB, T.text3);
 		g_clip_ell = false;
-		if (i == 0)
-			toggle(BOT_W - 52, y + (RH - 20) / 2, ci->caps ? 1 : 0);
+		if (tg)
+			toggle(BOT_W - 52, y + (RH - 20) / 2, (i == 0 ? ci->caps : ci->saves) ? 1 : 0);
 		bool go = tap(6, y, BOT_W - 12, RH);
 		if (go)
 			CLU.bk_sel = i;
@@ -3141,8 +3209,14 @@ static bool cl_backups_bottom(void)
 			cloud_set_caps(!ci->caps);
 			CLU.info.caps = !ci->caps;
 		} else if (i == 1) {
+			bool on = !ci->saves;
+			cloud_set_saves(on);
+			CLU.info.saves = on;
+			if (on)
+				toast_icon(_("Copia de partidas activada"), IC_GAMEPAD, T.ok);
+		} else if (i == 2) {
 			cloud_backup_now();
-			toast_icon(_("Subiendo las capturas pendientes a OneDrive"), IC_UPLOAD, T.ok);
+			toast_icon(_("Subiendo lo pendiente a OneDrive"), IC_UPLOAD, T.ok);
 		} else
 			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
 			            true);
@@ -3883,7 +3957,7 @@ static bool f_collect(const FsxEntry *x, void *u)
 	size_t l = strlen(x->name);
 	if (!x->dir && !strncmp(x->name, ".c3d_", 5) && l > 5 && !strcmp(x->name + l - 5, ".part"))
 		return true; // temporales de subidas y copias
-	if (x->dir && !strcmp(x->name, "trash") && !strcasecmp(F.path, "/3ds/Cloud3DS"))
+	if (x->dir && !strcmp(x->name, "trash") && !strcasecmp(F.path, "/3ds/i3DS"))
 		return true; // la papelera se ve aparte
 	if (F.n >= F_MAX) {
 		F.truncated = true;
@@ -13319,7 +13393,7 @@ static const char *ap_desc(int i)
 	case AP_CONNECT: return _("Transfiere archivos con el móvil o el ordenador desde el navegador, con un código QR. Incluye la actividad y los dispositivos vinculados.");
 	case AP_DL: return _("Descarga archivos desde un enlace o un código QR y consulta los archivos descargados (carpeta /Downloads). Los CIA se instalan durante la descarga.");
 	case AP_CLOUD:
-		return cl_connected() ? _("Tu OneDrive en la consola: explora, sube, descarga y organiza tus archivos. Las capturas nuevas se suben automáticamente.")
+		return cl_connected() ? _("Tu OneDrive en la consola: explora y organiza tus archivos. Las capturas y las copias de tus partidas se suben solas, mientras sigues usando la app.")
 		                      : _("Conecta tu cuenta de OneDrive con un código QR, sin escribir contraseñas en la consola.");
 	case AP_HIST: return _("Los enlaces de todo lo que descargas, para volver a instalar una app que borraste, copiar su enlace o quitarlo.");
 	case AP_MUSIC: return _("Escucha SoundCloud en streaming y la música de tu tarjeta SD. Sigue sonando en segundo plano.");
@@ -13580,7 +13654,7 @@ static void hm_top(void)
 	y += text_wrap_lines(ap_desc(i), tw, TS_SUB, 4, tx, y, col_alpha(T.text2, a), true) * text_lineh(TS_SUB) + 10;
 	// lo de cada una
 	char s1[160] = "", s2[96] = "";
-	u32 c1 = T.text3;
+	u32 c1 = T.text3, c2 = T.accent;
 	if (i == AP_FILES) {
 		u64 fr = 0, tot = 0;
 		if (sd_space(&fr, &tot) && tot) {
@@ -13604,9 +13678,19 @@ static void hm_top(void)
 	} else if (i == AP_CLOUD) {
 		CloudInfo ci;
 		cloud_get(&ci);
-		if (ci.st == CLS_ON)
-			snprintf(s1, sizeof s1, "%s", ci.email[0] ? ci.email : ci.name), c1 = T.ok;
-		else
+		if (ci.st == CLS_ON) {
+			if (ci.total) { // el espacio de OneDrive, como la barra de iCloud
+				float f = clampf((float)((double)ci.used / ci.total), 0, 1);
+				draw_rrect(tx, y, tw, 6, 3, col_alpha(T.surface2, a));
+				draw_grad_h(tx, y, fmaxf(6, tw * f), 6, col_alpha(T.accent, a), col_alpha(T.accent2, a));
+				char us[24], ts[24];
+				util_fmt_size(us, sizeof us, ci.used), util_fmt_size(ts, sizeof ts, ci.total);
+				snprintf(s1, sizeof s1, _("%s de %s usados"), us, ts);
+				y += 12;
+			} else
+				snprintf(s1, sizeof s1, "%s", ci.email[0] ? ci.email : ci.name);
+			c2 = cl_sync_text(&ci, s2, sizeof s2);
+		} else
 			util_strlcpy(s1, _("Sin conectar"), sizeof s1);
 	} else if (i == AP_CONNECT) {
 		int on = online_count(), run = 0;
@@ -13636,7 +13720,7 @@ static void hm_top(void)
 	if (s1[0])
 		text_draw_clip(s1, tx, y, tw, TS_SUB, col_alpha(c1, a)), y += text_lineh(TS_SUB) + 2;
 	if (s2[0])
-		text_draw_clip(s2, tx, y, tw, TS_SUB, col_alpha(T.accent, a)), y += text_lineh(TS_SUB);
+		text_draw_clip(s2, tx, y, tw, TS_SUB, col_alpha(c2, a)), y += text_lineh(TS_SUB);
 	hm_widgets(a, y);
 	char hint[160];
 	if (HM.edit)

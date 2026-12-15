@@ -566,7 +566,7 @@ static int scan_dir(const char *dir, UpdLocal *out, int n, int max, bool cia)
 
 int upd_find_local(UpdLocal *out, int max)
 {
-	static const char *const DIRS[] = {"/", "/cias", "/CIAs", "/Descargas", "/Downloads", "/3ds", "/3ds/Cloud3DS"};
+	static const char *const DIRS[] = {"/", "/cias", "/CIAs", "/Descargas", "/Downloads", "/3ds", "/3ds/i3DS", "/3ds/Cloud3DS"};
 	bool cia = !envIsHomebrew();
 	int n = 0;
 	if (cia && R_FAILED(amInit()))

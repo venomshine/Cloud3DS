@@ -435,8 +435,8 @@ static void install_seed(u64 tid)
 	u8 seed[17] = {0};
 	char p[64];
 	bool have = false;
-	static const char *const DIRS[] = {"sdmc:/3ds/Cloud3DS/seeds", "sdmc:/fbi/seed"};
-	for (int i = 0; i < 2 && !have; i++) {
+	static const char *const DIRS[] = {"sdmc:/3ds/i3DS/seeds", "sdmc:/3ds/Cloud3DS/seeds", "sdmc:/fbi/seed"}; // (la de antes, por si algo no se pudo mover)
+	for (int i = 0; i < 3 && !have; i++) {
 		snprintf(p, sizeof p, "%s/%016llX.dat", DIRS[i], (unsigned long long)tid);
 		FILE *f = fopen(p, "rb");
 		if (f) {

@@ -234,7 +234,7 @@ bool fsx_is_system(const char *p)
 {
 	/* carpetas y archivos que, si se tocan, pueden dejar la consola o el homebrew sin arrancar.
 	 * /luma y /3ds solo cuentan ellas mismas: lo que hay dentro (capturas, apps) se puede gestionar */
-	static const char *const TREE[] = {"/Nintendo 3DS", "/boot.firm", "/boot.3dsx", "/gm9", "/3ds/Cloud3DS",
+	static const char *const TREE[] = {"/Nintendo 3DS", "/boot.firm", "/boot.3dsx", "/gm9", "/3ds/i3DS", "/3ds/Cloud3DS",
 	                                   "/luma/payloads", "/luma/sysmodules", "/luma/titles", "/luma/config.ini"};
 	if (strcasecmp(p, "/luma") == 0 || strcasecmp(p, "/3ds") == 0)
 		return true;

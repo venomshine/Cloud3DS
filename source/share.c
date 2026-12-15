@@ -32,7 +32,7 @@
 #define SH_HIDE 64
 
 enum { J_NONE, J_DISCOVER, J_PAIR, J_CATALOG, J_REQ, J_MINE };
-#define SH_BUILD_DIR "/3ds/Cloud3DS/compartir" /* el instalador armado de una app instalada (el último) */
+#define SH_BUILD_DIR "/3ds/i3DS/compartir" /* el instalador armado de una app instalada (el último) */
 
 typedef struct {
 	int rid, kind; // SP_PAIR o SP_SEND

@@ -278,7 +278,7 @@ static bool ents_cb(const FsxEntry *e, void *u)
 
 static bool skip_dir(const char *path)
 {
-	static const char *const SKIP[] = {"/Nintendo 3DS", "/Nintendo DSiWare", "/luma", "/gm9", "/3ds/Cloud3DS", "/private", "/DCIM"};
+	static const char *const SKIP[] = {"/Nintendo 3DS", "/Nintendo DSiWare", "/luma", "/gm9", "/3ds/i3DS", "/3ds/Cloud3DS", "/private", "/DCIM"};
 	for (size_t i = 0; i < sizeof SKIP / sizeof SKIP[0]; i++)
 		if (!strcasecmp(path, SKIP[i]))
 			return true;

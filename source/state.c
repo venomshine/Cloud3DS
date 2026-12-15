@@ -15,6 +15,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 
 AppState G;
 static LightLock lock;
@@ -312,9 +314,71 @@ static bool jbool(cJSON *o, const char *k, bool def)
 	return cJSON_IsBool(v) ? cJSON_IsTrue(v) : def;
 }
 
+/* la carpeta de datos se llamaba Cloud3DS: la primera vez, lo que tenga pasa a i3DS. Primero de una vez (cambiarle
+ * el nombre); si no se puede, cosa a cosa. Nunca se pisa lo que ya haya en la nueva (si existen las dos, eso se
+ * queda en la vieja, intacto) ni se mueve un .3dsx (puede ser la propia app, abierta desde ahí). Lo que no se pudo
+ * mover se queda donde estaba, sin perderse, y se vuelve a intentar la próxima vez */
+static bool keep_in_old(const char *n)
+{
+	size_t l = strlen(n);
+	return l > 5 && (!strcasecmp(n + l - 5, ".3dsx") || !strcasecmp(n + l - 5, ".smdh"));
+}
+
+static void data_migrate(void)
+{
+	struct stat st;
+	if (stat(APP_DIR_OLD, &st) != 0 || !S_ISDIR(st.st_mode))
+		return;
+	DIR *d = opendir(APP_DIR_OLD);
+	if (!d)
+		return;
+	char (*names)[256] = NULL;
+	int n = 0, cap = 0;
+	bool self = false;
+	for (struct dirent *e; (e = readdir(d));) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		if (keep_in_old(e->d_name)) {
+			self = true;
+			continue;
+		}
+		if (n == cap) {
+			int nc = cap ? cap * 2 : 32;
+			char(*nn)[256] = realloc(names, nc * sizeof *nn);
+			if (!nn)
+				break;
+			names = nn, cap = nc;
+		}
+		util_strlcpy(names[n++], e->d_name, sizeof names[0]);
+	}
+	closedir(d); // (se mueve después: cambiar cosas mientras se lee la carpeta no es seguro)
+	bool whole = !self && stat(APP_DIR, &st) != 0 && rename(APP_DIR_OLD, APP_DIR) == 0;
+	int moved = 0, kept = 0;
+	if (!whole) {
+		mkdir(APP_DIR, 0777);
+		for (int i = 0; i < n; i++) {
+			char a[300], b[300];
+			snprintf(a, sizeof a, APP_DIR_OLD "/%s", names[i]);
+			snprintf(b, sizeof b, APP_DIR "/%s", names[i]);
+			if (stat(b, &st) != 0 && rename(a, b) == 0)
+				moved++;
+			else
+				kept++;
+		}
+		if (!kept && !self)
+			rmdir(APP_DIR_OLD); // (vacía: ya no hace falta)
+	}
+	free(names);
+	if (whole)
+		util_log("datos: " APP_DIR_OLD " ahora es " APP_DIR);
+	else if (moved || kept)
+		util_log("datos: %d cosas pasadas a " APP_DIR ", %d se quedan en " APP_DIR_OLD "%s", moved, kept, self ? " (con el .3dsx)" : "");
+}
+
 void config_load(void)
 {
 	mkdir("sdmc:/3ds", 0777);
+	data_migrate();
 	mkdir(APP_DIR, 0777);
 	char *txt = read_file(CONFIG_PATH);
 	if (!txt)

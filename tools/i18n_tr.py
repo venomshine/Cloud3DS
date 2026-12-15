@@ -2479,9 +2479,9 @@ TR = {
     '%d capturas nuevas':
         ('%d new screenshots',
          '新しいスクリーンショット %d枚'),
-    'Subiendo a /Cloud3DS/Capturas/':
-        ('Uploading to /Cloud3DS/Capturas/',
-         '/Cloud3DS/Capturas/ へアップロード中'),
+    'Subiendo a /i3DS/Capturas/':
+        ('Uploading to /i3DS/Capturas/',
+         '/i3DS/Capturas/ へアップロード中'),
     'Juego':
         ('Game',
          'ゲーム'),
@@ -2680,12 +2680,12 @@ TR = {
     'La última subida no terminó':
         ("The last upload didn't finish",
          '前回のアップロードは完了しませんでした'),
-    'Cada captura nueva que hagas desde el menú de Rosalina se sube a /Cloud3DS/Capturas.':
-        ('Every new screenshot you take from the Rosalina menu is uploaded to /Cloud3DS/Capturas.',
-         'Rosalinaメニューで撮った新しいスクリーンショットは /Cloud3DS/Capturas にアップロードされます。'),
-    'Actívalo abajo para subir cada captura nueva a /Cloud3DS/Capturas.':
-        ('Turn it on below to upload every new screenshot to /Cloud3DS/Capturas.',
-         '下でオンにすると、新しいスクリーンショットを /Cloud3DS/Capturas にアップロードします。'),
+    'Cada captura nueva que hagas desde el menú de Rosalina se sube a /i3DS/Capturas.':
+        ('Every new screenshot you take from the Rosalina menu is uploaded to /i3DS/Capturas.',
+         'Rosalinaメニューで撮った新しいスクリーンショットは /i3DS/Capturas にアップロードされます。'),
+    'Actívalo abajo para subir cada captura nueva a /i3DS/Capturas.':
+        ('Turn it on below to upload every new screenshot to /i3DS/Capturas.',
+         '下でオンにすると、新しいスクリーンショットを /i3DS/Capturas にアップロードします。'),
     'Tus archivos de OneDrive en la consola, con subida automática de tus capturas. Se conecta con un QR y un código, sin contraseñas.':
         ('Your OneDrive files on the console, with automatic upload of your screenshots. Connect with a QR code and a code, no passwords.',
          '本体でOneDriveのファイルを利用でき、スクリーンショットも自動でアップロードされます。QRコードとコードで接続でき、パスワードは不要です。'),
@@ -3070,9 +3070,9 @@ TR = {
     'i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube.':
         ('i3DS will no longer have access to your OneDrive. Your files will remain in the cloud.',
          'i3DSはOneDriveにアクセスできなくなります。ファイルはクラウドに残ります。'),
-    'Al instante, en /Cloud3DS/Capturas':
-        ('Right away, to /Cloud3DS/Capturas',
-         'すぐに /Cloud3DS/Capturas へ'),
+    'Al instante, en /i3DS/Capturas':
+        ('Right away, to /i3DS/Capturas',
+         'すぐに /i3DS/Capturas へ'),
     'Sube las capturas pendientes':
         ('Upload pending screenshots',
          '未アップロードのスクリーンショットをアップロード'),
@@ -3772,4 +3772,79 @@ TR = {
     'Tarjeta SD: %s libres de %s':
         ('SD card: %s free of %s',
          'SDカード：%s 空き / %s'),
+    'Subiendo capturas':
+        ('Uploading screenshots',
+         'スクリーンショットをアップロード中'),
+    'Copiando partidas':
+        ('Backing up saves',
+         'セーブデータをバックアップ中'),
+    'Subiendo %s':
+        ('Uploading %s',
+         '%s をアップロード中'),
+    'Todo está al día':
+        ('Everything is up to date',
+         'すべて最新です'),
+    'Hay demasiadas cosas esperando. Espera a que terminen y vuelve a intentarlo.':
+        ('Too many things are waiting. Wait for them to finish and try again.',
+         '待機中の項目が多すぎます。終わるのを待ってからもう一度お試しください。'),
+    'Subiendo a OneDrive':
+        ('Uploading to OneDrive',
+         'OneDriveにアップロード中'),
+    'Copia automática desactivada':
+        ('Automatic backup is off',
+         '自動バックアップはオフです'),
+    'Las capturas nuevas y las copias de tus partidas se suben solas a la carpeta i3DS de OneDrive.':
+        ('New screenshots and your save backups are uploaded automatically to the i3DS folder in OneDrive.',
+         '新しいスクリーンショットとセーブデータのバックアップは、OneDriveの i3DS フォルダに自動でアップロードされます。'),
+    'Las copias de partidas de Checkpoint y JKSM se suben solas a /i3DS/Partidas.':
+        ('Save backups from Checkpoint and JKSM are uploaded automatically to /i3DS/Partidas.',
+         'CheckpointとJKSMのセーブバックアップは /i3DS/Partidas に自動でアップロードされます。'),
+    'Actívala abajo para guardar tus capturas y tus partidas en OneDrive.':
+        ('Turn it on below to keep your screenshots and saves in OneDrive.',
+         '下でオンにすると、スクリーンショットとセーブデータをOneDriveに保存します。'),
+    '1 archivo de partidas':
+        ('1 save file',
+         'セーブファイル 1 件'),
+    '%d archivos de partidas':
+        ('%d save files',
+         'セーブファイル %d 件'),
+    'Copiando a /i3DS/Partidas/':
+        ('Backing up to /i3DS/Partidas/',
+         '/i3DS/Partidas/ へバックアップ中'),
+    '1 subida en cola':
+        ('1 upload queued',
+         '待機中のアップロード 1 件'),
+    '%d subidas en cola':
+        ('%d uploads queued',
+         '待機中のアップロード %d 件'),
+    'Puedes seguir usando la app mientras tanto':
+        ('You can keep using the app meanwhile',
+         'その間もアプリを使い続けられます'),
+    'No hay copias de Checkpoint ni de JKSM en la SD. Cuando hagas una con esas apps, se subirá sola.':
+        ('There are no Checkpoint or JKSM backups on the SD card. When you make one with those apps, it will be uploaded automatically.',
+         'SDカードにCheckpointやJKSMのバックアップがありません。これらのアプリでバックアップを作ると、自動でアップロードされます。'),
+    'Copia en la nube':
+        ('Cloud backup',
+         'クラウドバックアップ'),
+    'Copiar las partidas':
+        ('Back up saves',
+         'セーブデータをバックアップ'),
+    'Checkpoint y JKSM, en /i3DS/Partidas':
+        ('Checkpoint and JKSM, to /i3DS/Partidas',
+         'CheckpointとJKSM、/i3DS/Partidas へ'),
+    'Sube lo que haya pendiente':
+        ('Uploads anything pending',
+         '保留中のものをアップロード'),
+    'Copia de partidas activada':
+        ('Save backup turned on',
+         'セーブデータのバックアップをオンにしました'),
+    'Subiendo lo pendiente a OneDrive':
+        ('Uploading pending items to OneDrive',
+         '保留中の項目をOneDriveにアップロード中'),
+    'Tu OneDrive en la consola: explora y organiza tus archivos. Las capturas y las copias de tus partidas se suben solas, mientras sigues usando la app.':
+        ('Your OneDrive on the console: browse and organize your files. Screenshots and save backups upload on their own while you keep using the app.',
+         '本体であなたのOneDriveを。ファイルの閲覧と整理ができます。スクリーンショットとセーブデータのバックアップは、アプリを使っている間に自動でアップロードされます。'),
+    '%s de %s usados':
+        ('%s of %s used',
+         '%s / %s 使用中'),
 }

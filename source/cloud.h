@@ -15,7 +15,7 @@
 
 enum { CLS_NOCFG, CLS_OFF, CLS_CODE, CLS_ON };
 
-#define CLOUD_CACHE "/3ds/Cloud3DS/nube" /* donde se baja lo que se abre (fotos, textos, música…); se vacía al empezar */
+#define CLOUD_CACHE "/3ds/i3DS/nube" /* donde se baja lo que se abre (fotos, textos, música…); se vacía al empezar */
 
 typedef struct {
 	int  st;
@@ -31,6 +31,17 @@ typedef struct {
 	/* capturas en la nube */
 	bool caps;              /* subir las capturas nuevas */
 	int  caps_queue;        /* capturas nuevas esperando */
+	/* copia de partidas: las copias de Checkpoint y JKSM, a /i3DS/Partidas */
+	bool saves;             /* activada */
+	bool saves_found;       /* hay copias de Checkpoint o JKSM en la SD */
+	int  saves_queue;       /* archivos esperando */
+	/* sincronización, como iCloud: lo que sube va en su propio hilo */
+	bool syncing;           /* subiendo algo ahora */
+	int  sync_kind;         /* 0 un archivo, 1 capturas, 2 partidas */
+	int  sync_left;         /* trabajos esperando detrás */
+	char sync_name[96];     /* lo que se está subiendo */
+	bool sync_fail;         /* la última subida falló */
+	u64  sync_at;           /* ms (util_ms) de la última que salió bien; 0: ninguna */
 	/* abrir un archivo (se baja entero y la consola lo abre) */
 	bool opening;
 	char open_name[160];
@@ -68,7 +79,7 @@ const char *cloud_folder_id(void);
 int  cloud_items(CloudItem *out, int max, bool *loading);
 
 void cloud_download(const CloudItem *it);           /* a la cola de descargas (un .cia se instala al bajar) */
-bool cloud_upload(const char *sd_path, const char *parent_id); /* archivo o carpeta. "" en parent: la carpeta Cloud3DS; "root": la raíz */
+bool cloud_upload(const char *sd_path, const char *parent_id); /* archivo o carpeta. "" en parent: la carpeta i3DS; "root": la raíz */
 void cloud_delete(const CloudItem *it);             /* a la papelera de OneDrive */
 /* gestionar, como en Archivos. parent_id: el de cloud_folder_id(); "" es la raíz. Si el nombre ya existe, se usa otro */
 void cloud_mkdir(const char *parent_id, const char *name);
@@ -83,8 +94,10 @@ void cloud_open_cancel(void);
 bool cloud_open_stream(const CloudItem *it, bool wait_full);
 /* la Nube a la vista: su carpeta se vuelve a mirar cada pocos segundos */
 void cloud_watch(bool on);
-const char *cloud_app_folder_id(void);              /* la carpeta Cloud3DS ("" si aún no se sabe) */
+const char *cloud_app_folder_id(void);              /* la carpeta i3DS (antes Cloud3DS) ("" si aún no se sabe) */
 
-/* capturas en la nube: las nuevas de Luma se suben solas a /Cloud3DS/Capturas */
+/* capturas en la nube: las nuevas de Luma se suben solas a /i3DS/Capturas */
 void cloud_set_caps(bool on);
-void cloud_backup_now(void); /* subir ya las capturas pendientes */
+void cloud_backup_now(void); /* subir ya las capturas (y las partidas) pendientes */
+/* copia de partidas: lo que guardan Checkpoint y JKSM se sube solo a /i3DS/Partidas */
+void cloud_set_saves(bool on);

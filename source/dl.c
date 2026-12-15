@@ -26,7 +26,7 @@
 #include <unistd.h>
 
 #ifdef TEST_CA_SD /* solo en compilaciones de prueba (make TEST_CA=1): raíces de la SD, para probar tras un proxy */
-#define CA_BUNDLE "sdmc:/3ds/Cloud3DS/test_ca.pem"
+#define CA_BUNDLE "sdmc:/3ds/i3DS/test_ca.pem"
 #else
 #define CA_BUNDLE "romfs:/certs/cacert.pem"
 #endif
