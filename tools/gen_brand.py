@@ -120,7 +120,10 @@ def banner():
     b.alpha_composite(solid((BW, BH), (17, 17, 17), ds_glyph((BW, BH), x0 + gw / 2, cy, gw, BITE)))
     d = ImageDraw.Draw(b)
     d.text((x0 + gw + gap, cy), "i3DS", font=f, fill=(17, 17, 17), anchor="lm")
-    b.resize((256, 128), Image.LANCZOS).convert("RGB").save(os.path.join(ROOT, "cia", "banner.png"))
+    # bordes redondeados: las esquinas quedan transparentes y se ve el fondo del menú HOME
+    m = Image.new("L", (BW, BH), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, BW - 1, BH - 1], radius=18 * S, fill=255)
+    out = Image.new("RGBA", (BW, BH), (0, 0, 0, 0)); out.paste(b, (0, 0), m)
+    out.resize((256, 128), Image.LANCZOS).save(os.path.join(ROOT, "cia", "banner.png"))
 
 icon()
 banner()
