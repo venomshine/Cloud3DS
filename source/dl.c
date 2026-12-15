@@ -982,6 +982,7 @@ typedef struct {
 	bool too_big;      /* 4 GB o más: no cabe en un archivo de la SD (FAT32) */
 	/* instalar mientras baja: primero se juntan los primeros KB para saber qué CIA es */
 	int smode;         /* SM_* */
+	bool autoins;      /* CIA pedido desde la consola, bajado en varias conexiones a la SD: se instala solo y se borra */
 	u8 *hb;
 	size_t hn;
 	InsStream *is;
@@ -1353,6 +1354,7 @@ typedef struct {
 typedef struct ParCtx {
 	FILE *f;
 	bool io_err;
+	CiaPeek *pk; /* un CIA: su icono y su nombre, en cuanto pasan */
 } ParCtx;
 
 static bool par_flush(ParConn *k)
@@ -1379,6 +1381,8 @@ static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 	}
 	if (k->at + n > k->end + 1) // (más de lo pedido: lo de sobra, fuera)
 		n = k->at > k->end ? 0 : (size_t)(k->end + 1 - k->at);
+	if (k->p->pk)
+		ins_peek_feed(k->p->pk, k->at, d, n);
 	for (size_t o = 0; o < n;) {
 		size_t c = PAR_BUF - k->bn < n - o ? PAR_BUF - k->bn : n - o;
 		memcpy(k->buf + k->bn, d + o, c);
@@ -1466,9 +1470,21 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 			name_from_url(url, nm, sizeof nm);
 		const char *dot = strrchr(nm, '.');
 		if (!dot || !strcasecmp(dot, ".cia") || strlen(dot) > 6) {
-			util_log("dl: «%s» puede ser un CIA: una conexión, instalándolo mientras baja", nm);
-			j->status = 0, j->snap->total = 0;
-			return false;
+			/* Como 3dsDL: si el servidor acepta rangos y cabe en la SD, se baja en varias conexiones y luego se instala
+			 * desde la SD en trozos grandes (escribir en AM dentro de la descarga, con una sola conexión, no pasaba de
+			 * 1 MB/s). Si no se puede partir o no cabe, se instala mientras baja, como antes */
+			u64 fr = 0, tot = 0;
+			bool fits = fsx_space(&fr, &tot) && fr > total + 4u * 1024 * 1024;
+			if (pr == CURLE_OK && j->status == 206 && total >= PAR_MIN && total <= DL_MAX_FILE && fits) {
+				util_log("dl: «%s» puede ser un CIA: en varias conexiones a la SD y luego se instala", nm);
+				j->autoins = true;
+				ins_info_reset();
+				ins_fetch_set(true); // (la pantalla de instalación, desde ya; dl_thread la quita al acabar)
+			} else {
+				util_log("dl: «%s» puede ser un CIA: una conexión, instalándolo mientras baja", nm);
+				j->status = 0, j->snap->total = 0;
+				return false;
+			}
 		}
 	}
 	if (pr != CURLE_OK || j->status != 206 || total < PAR_MIN) {
@@ -1493,7 +1509,7 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	// 2. el archivo, entero desde ya; y los trozos (alineados a 64 KB)
 	char sp[720];
 	snprintf(sp, sizeof sp, "sdmc:%s", j->part);
-	ParCtx pc = {fopen(sp, "wb"), false};
+	ParCtx pc = {fopen(sp, "wb"), false, j->autoins ? ins_peek_new() : NULL};
 	if (!pc.f) {
 		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
 		return true;
@@ -1607,6 +1623,7 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 		res = CURLE_PARTIAL_FILE;
 	if (fclose(pc.f) != 0 && res == CURLE_OK)
 		res = CURLE_WRITE_ERROR;
+	ins_peek_free(pc.pk);
 	if (res != CURLE_OK) // (partido no se puede seguir luego: al pausar o fallar, se empieza de nuevo)
 		remove(sp);
 	j->accept_ranges = false; // (que no se intente reanudar sobre un archivo reservado entero)
@@ -1753,6 +1770,21 @@ static void run(DlItem *s)
 		util_strlcpy(nm, s->fixed_name ? s->name : gname[0] ? gname : j.cd_name[0] ? j.cd_name : s->name[0] ? s->name : "descarga", sizeof nm);
 		if (!fsx_name_ok(nm))
 			util_strlcpy(nm, "descarga", sizeof nm);
+		if (j.autoins) { // se bajó a la SD «por si era un CIA»: se mira la cabecera (0x2020) y, si lo es, que se llame .cia
+			FILE *hf = fopen(sp, "rb");
+			u32 hs = 0;
+			if (hf) {
+				if (fread(&hs, 4, 1, hf) != 1)
+					hs = 0;
+				fclose(hf);
+			}
+			size_t ln = strlen(nm);
+			bool named = (ln > 4 && !strcasecmp(nm + ln - 4, ".cia")) || (ln > 5 && !strcasecmp(nm + ln - 5, ".zcia"));
+			if (hs != 0x2020 && !named)
+				j.autoins = false;
+			else if (!named && ln + 4 < sizeof nm)
+				strcat(nm, ".cia");
+		}
 		util_strlcpy(s->name, nm, sizeof s->name);
 		ops_free_name(s->path, sizeof s->path, s->dir, nm);
 		char fp[720];
@@ -1775,8 +1807,11 @@ static void run(DlItem *s)
 			     zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
 			if (s->hash_ok != 0 && (s->after & DLA_INSTALL) && cia && strlen(s->path) < 256) {
 				char err[24] = "";
-				if (ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err) < 0)
+				int iid = ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err);
+				if (iid < 0)
 					util_strlcpy(s->err, err, sizeof s->err);
+				else if (j.autoins) // pedido aquí: se instala ya, sin preguntar otra vez, y el .cia se borra al acabar
+					ins_decide(iid, INS_ACCEPT_DEL);
 				s->after_done = true;
 			} else if (s->hash_ok != 0 && (s->after & DLA_UNZIP) && zip) {
 				for (int k = 0; k < 600 && !D.quit; k++) { // si hay otro ZIP en marcha, se espera a que acabe
@@ -1855,6 +1890,7 @@ static void dl_thread(void *arg)
 			set_state(s.id, DL_FAIL, "offline", NULL);
 		else
 			run(&s);
+		ins_fetch_set(false);
 		D.cur = 0;
 		dl_retry_later(s.id);
 	}

@@ -6650,7 +6650,7 @@ static void opt_draw_update(void)
 	const float X = 8, W = BOT_W - 16, RH = 26, HH = 34;
 	float h = HH + n * RH + 10, y = SCR_H - 8 - h;
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, 0.9f));
-	draw_rrect(X, y + 3, W, h, 14, T.shadow);
+	draw_shadow(X, y + 3, W, h, 14, T.shadow);
 	draw_rrect(X, y, W, h, 14, T.surface);
 	g_clip_ell = true;
 	text_draw_clip(title, X + 12, y + 7, W - 24, TS_ROW, T.text);

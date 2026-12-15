@@ -28,7 +28,7 @@ void state_init(void)
 	memset(&G, 0, sizeof G);
 	G.protect_sys = true;
 	G.mdns = G.fbi_remote = G.shots_live = true;
-	util_strlcpy(G.net_name, "cloud3ds", sizeof G.net_name);
+	util_strlcpy(G.net_name, "i3ds", sizeof G.net_name);
 	G.wifi = -1;
 	G.upd_auto = true;
 	G.f_sysapart = G.f_pin = true;
@@ -402,7 +402,7 @@ void config_load(void)
 	G.mdns = jbool(r, "mdns", true);
 	G.fbi_remote = jbool(r, "fbi_remote", true);
 	G.shots_live = jbool(r, "shots_live", true);
-	if (jstr(r, "net_name")[0] && remote_name_ok(jstr(r, "net_name")))
+	if (jstr(r, "net_name")[0] && remote_name_ok(jstr(r, "net_name")) && strcmp(jstr(r, "net_name"), "cloud3ds")) // (el de antes, sin cambiar: el nuevo)
 		util_strlcpy(G.net_name, jstr(r, "net_name"), sizeof G.net_name);
 	G.qr_min = jbool(r, "qr_min", false);
 	G.srv_off = jbool(r, "srv_off", false);

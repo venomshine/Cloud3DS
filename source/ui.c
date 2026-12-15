@@ -455,8 +455,8 @@ static void banner_draw(void) {
     float k = fminf(ease_out_cubic(in), ease_out_cubic(out));
     float a = g_a11y.reduce_motion ? k : fminf(1, k * 1.6f);
     float x = (TOP_W - BN_W) / 2, y = g_a11y.reduce_motion ? 6 : -BN_H + (BN_H + 6) * k;
-    draw_rrect(x, y + 3, BN_W, BN_H, 14, col_alpha(T.shadow, a));
-    draw_rrect(x, y, BN_W, BN_H, 14, col_alpha(T.surface, a));
+    draw_shadow(x, y + 3, BN_W, BN_H, 14, col_alpha(T.shadow, a));
+    draw_surface(x, y, BN_W, BN_H, 14, a);
     if (g_a11y.contrast || g_a11y.shapes) draw_rrect_outline(x, y, BN_W, BN_H, 14, 1, col_alpha(T.divider, a));
     // el icono de la app: un cuadrado de su color con el símbolo en blanco
     float s = 34, ix = x + 9, iy = y + (BN_H - s) / 2;
@@ -491,8 +491,8 @@ void toast_draw_float(void) {
     float a = toast_alpha();
     float tw = fminf(text_width(s_toast, TOAST_TS), TOP_W - 80), w = tw + 42, h = 26;
     float x = (TOP_W - w) / 2, y = SCR_H - 14 - h + (1 - a) * 8;
-    draw_rrect(x, y + 2, w, h, h / 2, col_alpha(T.shadow, a));
-    draw_rrect(x, y, w, h, h / 2, col_alpha(T.surface, a));
+    draw_shadow(x, y + 2, w, h, h / 2, col_alpha(T.shadow, a));
+    draw_surface(x, y, w, h, h / 2, a);
     draw_icon((IconId)s_toast_ic, x + 17, y + h / 2, 11, col_alpha(s_toast_col, a));
     text_draw_clip(s_toast, x + 30, y + (h - text_lineh(TOAST_TS)) / 2, tw, TOAST_TS, col_alpha(T.text, a));
 }
@@ -537,7 +537,7 @@ int dialog_update(void) {
 
 static void dlg_button(const char *glyph, const char *label, float x, float y, u32 fg, u32 bg) {
     bool p = touch_in(x, y, DLG_BW, DLG_BH);
-    draw_rrect(x, y, DLG_BW, DLG_BH, DLG_BH / 2, p ? col_lerp(bg, T.text, 0.15f) : bg);
+    draw_button_body(x, y, DLG_BW, DLG_BH, DLG_BH / 2, bg, p, 1);
     char t[64];
     snprintf(t, sizeof(t), "%s %s", glyph, label);
     float w = text_width(t, 0.47f);
@@ -550,8 +550,8 @@ void dialog_draw(void) {
     float a = ease_out_cubic(g_dialog.anim);
     draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
     float y = DLG_Y + (1 - a) * 14;
-    draw_rrect(DLG_X, y + 3, DLG_W, DLG_H, 16, col_alpha(T.shadow, a));
-    draw_rrect(DLG_X, y, DLG_W, DLG_H, 16, T.surface);
+    draw_shadow(DLG_X, y + 3, DLG_W, DLG_H, 16, col_alpha(T.shadow, a));
+    draw_surface(DLG_X, y, DLG_W, DLG_H, 16, 1);
     float tw = text_width(g_dialog.title, 0.58f);
     text_draw_clip(g_dialog.title, DLG_X + (DLG_W - fminf(tw, DLG_W - 28)) / 2, y + 14, DLG_W - 28, 0.58f, T.text);
     // texto centrado línea a línea

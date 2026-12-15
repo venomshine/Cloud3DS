@@ -106,6 +106,8 @@ int titles_list(TitleInfo **out)
 	return cnt;
 }
 
+bool title_smdh(u64 tid, u8 *smdh) { return read_smdh(tid, smdh); }
+
 bool title_icon(u64 tid, u16 *px)
 {
 	u8 *smdh = malloc(0x36C0);

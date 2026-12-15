@@ -3247,9 +3247,9 @@ TR = {
     'La consola genera un PIN aleatorio y un nuevo código QR; los anteriores dejan de ser válidos. Los dispositivos ya vinculados siguen conectados.':
         ('The console creates a random PIN and a new QR code; the old ones stop working. Linked devices stay connected.',
          '本体がランダムなPINと新しいQRコードを作成し、以前のものは使えなくなります。連携済みの端末は接続されたままです。'),
-    'Sin servidor no están disponibles la web, cloud3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.':
-        ('Without the server, the web interface, cloud3ds.local, PC uploads and remote installation are unavailable. The Cloud and downloads work normally.',
-         'Webページ、cloud3ds.local、PCからのアップロード、リモートインストールは使えません。クラウドとダウンロードはそのまま使えます。'),
+    'Sin servidor no están disponibles la web, i3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.':
+        ('Without the server, the web interface, i3ds.local, PC uploads and remote installation are unavailable. The Cloud and downloads work normally.',
+         'Webページ、i3ds.local、PCからのアップロード、リモートインストールは使えません。クラウドとダウンロードはそのまま使えます。'),
     'Desactivado consume menos batería. Se activa aquí o al abrir Conectar.':
         ('Turning it off saves battery. Turn it on here or by opening Connect.',
          'オフにするとバッテリーを節約できます。ここか「接続」を開くとオンになります。'),

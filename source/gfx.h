@@ -73,6 +73,12 @@ void draw_rrect(float x, float y, float w, float h, float r, u32 c);
 void draw_rrect_border(float x, float y, float w, float h, float r, float bw, u32 border, u32 fill);
 void draw_rrect_outline(float x, float y, float w, float h, float r, float th, u32 c);
 void draw_grad_h(float x, float y, float w, float h, u32 c0, u32 c1);
+void draw_shadow(float x, float y, float w, float h, float r, u32 c);  // sombra difusa (en capas) del rectángulo
+void draw_rrect_vgrad(float x, float y, float w, float h, float r, u32 top, u32 bot);
+void draw_sheen(float x, float y, float w, float r, float a);            // el filo de luz de arriba
+void draw_screen_bg(float w);
+void draw_surface(float x, float y, float w, float h, float r, float a); // una tarjeta (T.surface) con volumen
+void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool pressed, float a);                                            // el fondo, con su degradado
 void draw_grad_v(float x, float y, float w, float h, u32 c0, u32 c1);
 void draw_grad4(float x, float y, float w, float h, u32 tl, u32 tr, u32 bl, u32 br);
 void draw_circle(float x, float y, float r, u32 c);

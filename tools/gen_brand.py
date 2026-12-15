@@ -97,12 +97,15 @@ def ds_glyph(size, cx, cy, w, bite, part=None):
 VIV = [(0, hexc("#34C3FF")), (0.55, hexc("#3A7BFF")), (1, hexc("#8A5CFF"))]
 BITE = "--sin-corte" not in sys.argv
 
+INK = (17, 17, 17)                                   # el negro del banner
+PAPER = [(0, (255, 255, 255)), (1, hexc("#ECECF0"))]  # el blanco del banner, con un degradado muy suave
+
 def icon():
+    """blanco y negro, como el banner: la 3DS en negro sobre blanco"""
     S = 8; W = 48 * S
-    im = lin(W, W, VIV, 60)
+    im = lin(W, W, PAPER, 90)
     g = ds_glyph((W, W), W / 2, W / 2, W * 0.60, BITE)
-    shadow(im, g, int(W * 0.015), W * 0.02, 0.22)
-    im.alpha_composite(solid((W, W), (255, 255, 255), g))
+    im.alpha_composite(solid((W, W), INK, g))
     m = squircle(W, W * 0.23)
     out = Image.new("RGBA", (W, W), (0, 0, 0, 0)); out.paste(im, (0, 0), m)
     out.resize((48, 48), Image.LANCZOS).save(os.path.join(ROOT, "cia", "icon.png"))
@@ -131,20 +134,24 @@ def banner():
     out.resize((256, 128), Image.LANCZOS).save(os.path.join(ROOT, "cia", "banner.png"))
 
 def sprites():
-    """el logo dentro de la app (romfs por tools/sprites.t3s): el icono a 128/64/32 y, para la presentación,
-    sus piezas por separado a 128: el fondo, la mitad de arriba sin y con el corte, la de abajo y un resplandor"""
+    """el logo dentro de la app (romfs por tools/sprites.t3s), en blanco y negro como el icono: el icono a 128/64/32
+    con un filo gris (para que se vea sobre el tema claro) y, para la presentación, sus piezas por separado a 128:
+    el fondo, la mitad de arriba sin y con el corte, la de abajo y un resplandor blanco"""
     G = os.path.join(ROOT, "gfx")
     S = 8; W = 128 * S
-    sq = lin(W, W, VIV, 60)
     m = squircle(W, W * 0.23)
-    bg = Image.new("RGBA", (W, W), (0, 0, 0, 0)); bg.paste(sq, (0, 0), m)
+    bg = Image.new("RGBA", (W, W), (0, 0, 0, 0)); bg.paste(lin(W, W, PAPER, 90), (0, 0), m)
+    # filo: el mismo contorno, 1 px (a 128) de gris por dentro
+    inner = squircle(W - 2 * S, (W - 2 * S) * 0.23)
+    rim = Image.new("L", (W, W), 0); rim.paste(m, (0, 0))
+    hole = Image.new("L", (W, W), 0); hole.paste(inner, (S, S))
+    rim = Image.fromarray(np.clip(np.array(rim).astype(int) - np.array(hole), 0, 255).astype(np.uint8))
+    bg.alpha_composite(solid((W, W), (200, 200, 206), rim))
     def piece(mask):
-        return solid((W, W), (255, 255, 255), mask)
+        return solid((W, W), INK, mask)
     gw = W * 0.60
     full = bg.copy()
-    g = ds_glyph((W, W), W / 2, W / 2, gw, BITE)
-    shadow(full, g, int(W * 0.015), W * 0.02, 0.22)
-    full.alpha_composite(piece(g))
+    full.alpha_composite(piece(ds_glyph((W, W), W / 2, W / 2, gw, BITE)))
     for n in (128, 64, 32):
         full.resize((n, n), Image.LANCZOS).save(os.path.join(G, f"mark{n}.png"))
     small = lambda im, name: im.resize((128, 128), Image.LANCZOS).save(os.path.join(G, name))
@@ -152,11 +159,11 @@ def sprites():
     small(piece(ds_glyph((W, W), W / 2, W / 2, gw, False, "top")), "mk_top.png")
     small(piece(ds_glyph((W, W), W / 2, W / 2, gw, True, "top")), "mk_topb.png")
     small(piece(ds_glyph((W, W), W / 2, W / 2, gw, False, "bot")), "mk_bot.png")
-    # resplandor: el contorno del icono, difuminado, en el azul de la marca
+    # resplandor blanco y suave con el contorno del icono
     gl = Image.new("L", (W, W), 0)
-    ImageDraw.Draw(gl).rounded_rectangle([W * 0.2, W * 0.2, W * 0.8, W * 0.8], radius=W * 0.14, fill=255)
+    ImageDraw.Draw(gl).rounded_rectangle([W * 0.2, W * 0.2, W * 0.8, W * 0.8], radius=W * 0.14, fill=170)
     gl = gl.filter(ImageFilter.GaussianBlur(W * 0.09))
-    glow = Image.new("RGBA", (W, W), hexc("#3A7BFF") + (0,)); glow.putalpha(gl)
+    glow = Image.new("RGBA", (W, W), (255, 255, 255, 0)); glow.putalpha(gl)
     small(glow, "mk_glow.png")
 
 if "--sprites" in sys.argv:

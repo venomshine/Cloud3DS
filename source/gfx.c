@@ -68,7 +68,7 @@ void theme_set(bool dark) {
         T.text2 = col_hex(hc ? 0x2C2C2E : 0x48484D);
         T.text3 = col_hex(hc ? 0x3A3A3C : 0x636366);
         T.divider = col_hex(hc ? 0x8E8E93 : 0xC6C6C8);
-        T.dim = RGBA(0, 0, 0, 100);     T.shadow = RGBA(0, 0, 0, 28);
+        T.dim = RGBA(0, 0, 0, 100);     T.shadow = RGBA(0, 0, 0, 40);
         T.accent = col_hex(0x0040DD);   T.accent2 = col_hex(0x8944AB);
         T.ok = col_hex(0x007D27);       T.warn = col_hex(0xA05A00);   T.danger = col_hex(0xD70015);
     }
@@ -137,6 +137,8 @@ void gfx_target(C3D_RenderTarget *t, u32 clear) {
     C2D_TargetClear(t, clear);
     C2D_SceneBegin(t);
     s_cur = t;
+    if (clear == T.bg) // (las pantallas: con su degradado suave, no planas)
+        draw_screen_bg(t->frameBuf.height);
 }
 
 void gfx_resume(C3D_RenderTarget *t) {
@@ -240,14 +242,24 @@ void draw_rect(float x, float y, float w, float h, u32 c) {
 }
 
 static void corner_fan(float cx, float cy, float r, float a0, u32 c) {
-    const int N = 6;
-    float step = (float)M_PI_2 / N;
-    float px = cx + cosf(a0) * r, py = cy + sinf(a0) * r;
-    for (int i = 1; i <= N; i++) {
-        float a = a0 + step * i;
-        float nx = cx + cosf(a) * r, ny = cy + sinf(a) * r;
-        C2D_DrawTriangle(cx, cy, c, px, py, c, nx, ny, c, Z);
-        px = nx; py = ny;
+    // a0 es siempre un múltiplo de 90°: con la tabla de un cuarto de vuelta, sin senos ni cosenos en cada esquina
+    // (se dibujan muchísimas: cada tarjeta, botón, sombra y fila)
+    enum { N = 6 };
+    static const float CS[N + 1] = {1.0f, 0.96592583f, 0.86602540f, 0.70710678f, 0.5f, 0.25881905f, 0.0f};
+    int q = (int)lroundf(a0 / (float)M_PI_2) & 3;
+    float px = 0, py = 0;
+    for (int i = 0; i <= N; i++) {
+        float co = CS[i], si = CS[N - i], dx, dy;
+        switch (q) {
+        case 0: dx = co, dy = si; break;
+        case 1: dx = -si, dy = co; break;
+        case 2: dx = -co, dy = -si; break;
+        default: dx = si, dy = -co; break;
+        }
+        float nx = cx + dx * r, ny = cy + dy * r;
+        if (i)
+            C2D_DrawTriangle(cx, cy, c, px, py, c, nx, ny, c, Z);
+        px = nx, py = ny;
     }
 }
 
@@ -285,6 +297,68 @@ void draw_rrect_outline(float x, float y, float w, float h, float r, float th, u
         draw_arc(x + w - r, y + h - r, r - o, th, 0, (float)M_PI_2, c);
         draw_arc(x + r, y + h - r, r - o, th, (float)M_PI_2, (float)M_PI, c);
     }
+}
+
+/* profundidad (como en 3dsDL, a la manera de iOS): sombra difusa en capas en lugar de una mancha dura, rectángulos
+ * redondeados con degradado de arriba abajo, un filo de luz arriba y el fondo de la pantalla con un degradado suave */
+void draw_shadow(float x, float y, float w, float h, float r, u32 c) {
+    const int L = 4;
+    u32 a0 = (c >> 24) & 0xFF;
+    for (int i = L; i >= 1; i--) {
+        float g = i * 1.2f;
+        u32 cc = (c & 0x00FFFFFF) | ((u32)(a0 * (T.dark ? 0.32f : 0.42f)) << 24);
+        draw_rrect(x - g, y - g * 0.5f, w + 2 * g, h + 2 * g, r + g, cc);
+    }
+}
+
+void draw_rrect_vgrad(float x, float y, float w, float h, float r, u32 top, u32 bot) {
+    if (!cmd_room()) return;
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r < 1) { draw_grad_v(x, y, w, h, top, bot); return; }
+    u32 ct = col_lerp(top, bot, r / h), cb = col_lerp(top, bot, 1 - r / h);
+    C2D_DrawRectangle(x + r, y, Z, w - 2 * r, h, top, top, bot, bot);
+    C2D_DrawRectangle(x, y + r, Z, r, h - 2 * r, ct, ct, cb, cb);
+    C2D_DrawRectangle(x + w - r, y + r, Z, r, h - 2 * r, ct, ct, cb, cb);
+    corner_fan(x + r, y + r, r, (float)M_PI, ct);
+    corner_fan(x + w - r, y + r, r, (float)(M_PI * 1.5), ct);
+    corner_fan(x + w - r, y + h - r, r, 0, cb);
+    corner_fan(x + r, y + h - r, r, (float)M_PI_2, cb);
+}
+
+void draw_sheen(float x, float y, float w, float r, float a) {
+    if (w <= 2 * r) return;
+    draw_rect(x + r * 0.8f, y + 0.5f, w - r * 1.6f, 1, RGBA(255, 255, 255, (u8)(255 * a * (T.dark ? 0.10f : 0.75f))));
+}
+
+// el cuerpo de un botón: con su sombra (no apretado), su degradado, su filo de luz; apretado, se hunde un poco
+void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool pressed, float a) {
+    bool solid = ((bg >> 24) & 0xFF) > 200;
+    if (pressed) {
+        bg = col_lerp(bg, T.text, 0.15f);
+        y += 1;
+    } else if (solid)
+        draw_shadow(x, y + 2, w, h, r, col_alpha(T.shadow, a));
+    if (!solid) {
+        draw_rrect(x, y, w, h, r, col_alpha(bg, a));
+        return;
+    }
+    u32 top = col_lerp(bg, 0xFFFFFFFF, pressed ? 0.02f : 0.10f), bot = col_lerp(bg, 0xFF000000, pressed ? 0.04f : 0.10f);
+    draw_rrect_vgrad(x, y, w, h, r, col_alpha(top, a), col_alpha(bot, a));
+    if (!pressed)
+        draw_rect(x + r * 0.8f, y + 0.6f, w - r * 1.6f, 1, RGBA(255, 255, 255, (u8)(255 * a * 0.22f)));
+}
+
+// una tarjeta: su color con un poco más de luz arriba que abajo y el filo de luz
+void draw_surface(float x, float y, float w, float h, float r, float a) {
+    draw_rrect_vgrad(x, y, w, h, r, col_alpha(T.surface, a), col_alpha(col_lerp(T.surface, T.bg, T.dark ? 0.45f : 0.30f), a));
+    draw_sheen(x, y, w, r, a);
+}
+
+void draw_screen_bg(float w) {
+    u32 top = T.dark ? col_hex(0x16161A) : col_hex(0xFBFBFD), bot = T.dark ? col_hex(0x000000) : col_hex(0xE6E6EC);
+    draw_grad_v(0, 0, w, 240, top, bot);
 }
 
 void draw_grad_h(float x, float y, float w, float h, u32 c0, u32 c1) {
@@ -814,7 +888,7 @@ float ease_out_back(float t) {
     return 1 + c3 * powf(t - 1, 3) + c1 * powf(t - 1, 2);
 }
 float approach(float v, float target, float speed) {
-    float k = 1 - expf(-g_dt * speed);
+    float k = 1 - expf(-g_dt * speed * 1.3f); // (todas las animaciones, un poco más vivas)
     float r = v + (target - v) * k;
     if (fabsf(r - target) < 0.01f) r = target;
     return r;

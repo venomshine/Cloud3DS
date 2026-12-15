@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include "titles.h"
 
 #define SELF_TID 0x000400000C13D500ull
 #define CHUNK    (256 * 1024)
@@ -35,6 +36,9 @@ static struct {
 	InsReq q[MAX_INS];
 	int next_id;
 	volatile bool streaming; /* se está instalando un CIA mientras se descarga (ins_stream_*) */
+	volatile bool fetching;  /* se descarga a la SD, en varias conexiones, un CIA que se instalará al acabar (dl) */
+	InsReq sinfo;            /* (su nombre e icono, en cuanto se saben: ins_stream_info) */
+	int sgen;
 } I;
 
 /* ---------- leer el CIA ---------- */
@@ -139,6 +143,30 @@ static bool zcia_info(const char *path, InsReq *r)
 	return ok;
 }
 
+/* el SMDH «icon» del ExeFS del primer contenido (en co), si va sin cifrar */
+static void exefs_icon(FILE *f, u64 co, InsReq *r)
+{
+	u8 *b = malloc(0x36C0);
+	if (!b)
+		return;
+	fseek(f, (long)co, SEEK_SET);
+	if (fread(b, 1, 0x200, f) == 0x200 && !memcmp(b + 0x100, "NCCH", 4) && (b[0x18F] & 0x04) && rd32le(b + 0x1A0)) {
+		u64 eo = co + (u64)rd32le(b + 0x1A0) * 0x200;
+		fseek(f, (long)eo, SEEK_SET);
+		if (fread(b, 1, 0x200, f) == 0x200)
+			for (int i = 0; i < 10; i++) {
+				const u8 *e = b + i * 16;
+				if (!memcmp(e, "icon", 5) && rd32le(e + 12) >= 0x36C0) {
+					fseek(f, (long)(eo + 0x200 + rd32le(e + 8)), SEEK_SET);
+					if (fread(b, 1, 0x36C0, f) == 0x36C0 && !memcmp(b, "SMDH", 4))
+						smdh_fill(b, r);
+					break;
+				}
+			}
+	}
+	free(b);
+}
+
 static bool cia_info(const char *path, InsReq *r)
 {
 	if (zcia_is_name(path))
@@ -169,6 +197,14 @@ static bool cia_info(const char *path, InsReq *r)
 					smdh_fill(smdh, r);
 				free(smdh);
 			}
+		}
+		if (ok && !r->has_icon) // sin metadatos: el «icon» del ExeFS (si el contenido no va cifrado)
+			exefs_icon(f, to + al64(tmd), r);
+		if (ok && !r->has_icon) { // o el del título, si ya está instalado
+			u8 *sm = malloc(0x36C0);
+			if (sm && title_smdh(r->tid, sm))
+				smdh_fill(sm, r);
+			free(sm);
 		}
 	} else {
 		ok = false;
@@ -594,8 +630,137 @@ struct InsStream {
 	u16 ver;
 	u8 *buf; // lo que llega se junta aquí y se escribe en bloques de STREAM_BLK
 	size_t nbuf;
+	u64 pos;     // bytes recibidos
+	CiaPeek *pk; // el icono, al vuelo
 };
 #define STREAM_BLK (64 * 1024)
+
+
+static void sinfo_set(const u8 *smdh, u64 tid)
+{
+	InsReq *r = malloc(sizeof *r);
+	if (!r)
+		return;
+	memset(r, 0, sizeof *r);
+	smdh_fill(smdh, r);
+	r->tid = tid;
+	LightLock_Lock(&I.lock);
+	I.sinfo = *r;
+	I.sgen++;
+	LightLock_Unlock(&I.lock);
+	free(r);
+}
+
+bool ins_stream_info(InsReq *out, int *gen)
+{
+	LightLock_Lock(&I.lock);
+	bool ok = I.sinfo.has_icon;
+	if (ok)
+		*out = I.sinfo;
+	*gen = I.sgen;
+	LightLock_Unlock(&I.lock);
+	return ok;
+}
+
+/* el icono, al vuelo: la cabecera del CIA, la NCCH del contenido, la de su ExeFS y el SMDH «icon» (solo si va sin
+ * cifrar). Lo que llega puede venir desordenado (varias conexiones): lo que no toca, se pasa por alto */
+struct CiaPeek {
+	u64 co;      // dónde empieza el contenido
+	u64 exo;     // dónde empieza el ExeFS
+	u64 tid;
+	int stage;   // -1 cabecera del CIA, 0 cabecera NCCH, 1 cabecera ExeFS, 2 SMDH, 3 hecho (o no se puede)
+	u64 want;    // dónde empieza lo que se busca
+	u32 wlen, got;
+	u8 cap[0x36C0];
+};
+
+void ins_info_reset(void)
+{
+	LightLock_Lock(&I.lock);
+	memset(&I.sinfo, 0, sizeof I.sinfo);
+	I.sgen++;
+	LightLock_Unlock(&I.lock);
+}
+
+CiaPeek *ins_peek_new(void)
+{
+	CiaPeek *k = calloc(1, sizeof *k);
+	if (k)
+		k->stage = -1, k->want = 0, k->wlen = 0x20;
+	return k;
+}
+
+void ins_peek_free(CiaPeek *k)
+{
+	free(k);
+}
+
+static void peek_found_tid(CiaPeek *k, u64 tid)
+{
+	if (k->tid || !tid)
+		return;
+	k->tid = tid;
+	u8 *sm = malloc(0x36C0); // ya instalado (una actualización o reinstalarlo): el del sistema, ya
+	if (sm && title_smdh(tid, sm))
+		sinfo_set(sm, tid);
+	free(sm);
+}
+
+// lo que llega [at, at + n)
+void ins_peek_feed(CiaPeek *k, u64 at, const void *dv, size_t n)
+{
+	const u8 *d = dv;
+	while (k && k->stage < 3 && n) {
+		u64 a = k->want + k->got, e = k->want + k->wlen, p0 = at, p1 = at + n;
+		if (p1 <= a || p0 > a)
+			return; // no es lo que toca (aún no llega, o es de más adelante)
+		u64 b = p1 < e ? p1 : e;
+		memcpy(k->cap + k->got, d + (a - p0), (size_t)(b - a));
+		k->got += (u32)(b - a);
+		if (k->got < k->wlen)
+			return;
+		const u8 *c = k->cap;
+		if (k->stage == -1) { // cabecera del CIA: dónde empieza el contenido
+			if (rd32le(c) != 0x2020) {
+				k->stage = 3;
+				return;
+			}
+			k->co = al64(rd32le(c)) + al64(rd32le(c + 8)) + al64(rd32le(c + 0xC)) + al64(rd32le(c + 0x10));
+			k->stage = 0, k->want = k->co, k->wlen = 0x200, k->got = 0;
+		} else if (k->stage == 0) { // cabecera NCCH: el título y el ExeFS, si el contenido no va cifrado
+			u32 eo = rd32le(c + 0x1A0);
+			if (memcmp(c + 0x100, "NCCH", 4)) {
+				k->stage = 3;
+				return;
+			}
+			peek_found_tid(k, (u64)rd32le(c + 0x118) | (u64)rd32le(c + 0x11C) << 32);
+			if (!(c[0x18F] & 0x04) || !eo) {
+				k->stage = 3;
+				return;
+			}
+			k->exo = k->co + (u64)eo * 0x200;
+			k->stage = 1, k->want = k->exo, k->wlen = 0x200, k->got = 0;
+		} else if (k->stage == 1) { // cabecera ExeFS: dónde está «icon»
+			k->stage = 3;
+			for (int i = 0; i < 10; i++) {
+				const u8 *f = c + i * 16;
+				if (!memcmp(f, "icon", 5) && rd32le(f + 12) >= 0x36C0) {
+					k->stage = 2, k->want = k->exo + 0x200 + rd32le(f + 8), k->wlen = 0x36C0, k->got = 0;
+					break;
+				}
+			}
+		} else { // el SMDH
+			if (!memcmp(c, "SMDH", 4))
+				sinfo_set(c, k->tid);
+			k->stage = 3;
+		}
+	}
+}
+
+void ins_fetch_set(bool on)
+{
+	I.fetching = on;
+}
 
 int ins_stream_need(const u8 *h, size_t n)
 {
@@ -671,6 +836,11 @@ InsStream *ins_stream_begin(const u8 *h, size_t n, char *err, size_t en)
 	s->tid = tid;
 	s->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
 	util_log("instalar (descarga): %016llX v%u", (unsigned long long)tid, s->ver);
+	// el nombre y el icono: si ya está instalado (una actualización o reinstalarlo), del sistema; si no, del ExeFS al pasar
+	ins_info_reset();
+	s->pk = ins_peek_new();
+	if (s->pk)
+		peek_found_tid(s->pk, tid);
 	return s;
 }
 
@@ -695,6 +865,8 @@ static bool stream_flush(InsStream *s, char *err, size_t en)
 bool ins_stream_write(InsStream *s, const void *d, size_t n, char *err, size_t en)
 {
 	const u8 *p = d;
+	ins_peek_feed(s->pk, s->pos, p, n);
+	s->pos += n;
 	while (n) {
 		size_t k = STREAM_BLK - s->nbuf;
 		if (k > n)
@@ -723,8 +895,17 @@ const char *ins_stream_end(InsStream *s, bool ok)
 		}
 	}
 	amExit();
-	if (ok && !e)
+	if (ok && !e) {
 		install_seed(s->tid);
+		// ya instalado: si al pasar no se pudo leer (contenido cifrado), el icono y el nombre, del sistema
+		InsReq tmp;
+		int g;
+		u8 *sm = ins_stream_info(&tmp, &g) ? NULL : malloc(0x36C0);
+		if (sm && title_smdh(s->tid, sm))
+			sinfo_set(sm, s->tid);
+		free(sm);
+	}
+	ins_peek_free(s->pk);
 	free(s->buf);
 	free(s);
 	I.streaming = false;
@@ -809,5 +990,5 @@ void ins_exit(void)
 
 bool ins_streaming(void)
 {
-	return I.streaming;
+	return I.streaming || I.fetching;
 }

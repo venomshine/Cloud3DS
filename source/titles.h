@@ -30,6 +30,7 @@ typedef struct {
 
 /* los juegos y apps de la SD, por nombre; *out se libera con free */
 int  titles_list(TitleInfo **out);
+bool title_smdh(u64 tid, u8 *smdh);               /* el SMDH entero (0x36C0 bytes) de un título instalado en la SD */
 bool title_icon(u64 tid, u16 *px48);             /* 48×48 RGB565 */
 bool title_is_self(u64 tid);                     /* Cloud3DS */
 /* el juego, su actualización y sus DLC; 0 bien. step (puede ser NULL) se llama antes de borrar cada
