@@ -489,7 +489,7 @@ static void brand_bar(float x, float y, float w, float h, float frac)
 	draw_grad_h(x + h / 2, y, w - h, h, T.accent, T.accent2);
 	draw_circle(x + w - h / 2, y + h / 2, h / 2, T.accent2);
 	gfx_clip_off();
-	draw_circle(x + fw - h / 2, y + h / 2, h * 0.28f, 0xFFFFFFFF);
+	draw_circle(x + fw - h / 2, y + h / 2, h * 0.28f, T.on_fill);
 }
 
 // texto centrado línea a línea dentro de un ancho
@@ -780,7 +780,7 @@ static int ins_buttons(InsBtn *b)
 		}
 	int n = 0;
 	const InsReq *f = ins_first_pending();
-	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar i3DS") : _("Instalar"), 0xFFFFFFFF, T.fill, can, INS_ACCEPT, KEY_A};
+	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar i3DS") : _("Instalar"), T.on_fill, T.fill, can, INS_ACCEPT, KEY_A};
 	if (up) {
 		b[n++] = (InsBtn){GLYPH_X, _("Solo guardar en la SD"), T.text, T.surface2, true, INS_KEEP, KEY_X};
 		b[n++] = (InsBtn){GLYPH_B, _("Cancelar la copia"), T.danger, T.surface2, true, INS_REJECT, KEY_B};
@@ -2092,7 +2092,7 @@ static void un_card(void)
 			char later[48];
 			snprintf(later, sizeof later, "%s %s", GLYPH_B, _("Más tarde"));
 			text_draw_center(later, cx, UN_BY - 8 - text_lineh(TS_SUB), TS_SUB, col_alpha(T.text3, a));
-			un_button(GLYPH_A, envIsHomebrew() ? _("Cerrar ahora") : _("Reiniciar ahora"), 0xFFFFFFFF, T.fill, U.buttons, a);
+			un_button(GLYPH_A, envIsHomebrew() ? _("Cerrar ahora") : _("Reiniciar ahora"), T.on_fill, T.fill, U.buttons, a);
 			return;
 		}
 		const char *h = UR.ins ? (UR.ok ? _("Instalado") : _("No se instaló")) : (UR.ok ? _("Desinstalado") : _("No se pudo desinstalar"));
@@ -2101,9 +2101,9 @@ static void un_card(void)
 			wrap_center(_("Ya está en el menú HOME."), cx, 114 + text_lineh(TS_TITLE) + 4, BOT_W - 40, TS_BODY, 2, col_alpha(T.text2, a));
 		if (un_open_ok()) { // como en 3dsDL: abrirlo ya, sin pasar por el menú HOME
 			un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Aceptar"), T.text, T.surface2, false, a);
-			un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_A, _("Abrir"), 0xFFFFFFFF, T.fill, U.buttons, a);
+			un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_A, _("Abrir"), T.on_fill, T.fill, U.buttons, a);
 		} else
-			un_button(GLYPH_A, _("Aceptar"), 0xFFFFFFFF, T.fill, U.buttons, a);
+			un_button(GLYPH_A, _("Aceptar"), T.on_fill, T.fill, U.buttons, a);
 		return;
 	}
 	// el aviso, sin pisar el botón de abajo (con «Texto más grande», menos líneas y el icono más arriba)
@@ -3040,7 +3040,7 @@ static void cl_top(void)
 		const char *src = ci->name[0] ? ci->name : ci->email;
 		if (src[0])
 			snprintf(ini, sizeof ini, "%.*s", utf8_len((u8)src[0]), src);
-		text_draw_center(ini, CARD_X + 26, y + h / 2 - text_lineh(TS_BODY) / 2, TS_BODY, 0xFFFFFFFF);
+		text_draw_center(ini, CARD_X + 26, y + h / 2 - text_lineh(TS_BODY) / 2, TS_BODY, T.on_fill);
 		float lx = CARD_X + 48, rx = CARD_X + CARD_W - 14;
 		char acc[200], fr[24], tot[24], r1[48];
 		snprintf(acc, sizeof acc, "OneDrive · %s", ci->email[0] ? ci->email : ci->name);
@@ -3312,7 +3312,7 @@ static void cl_bottom(void)
 		float hx = BOT_W - 24, hy = 16, px = hx - 32;
 		if (CLU.ms) { // seleccionando: las opciones de lo elegido (también con Y); B deja de seleccionar
 			draw_circle(hx, hy, 12, touch_in(hx - 14, hy - 14, 28, 28) ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
-			draw_icon(IC_DOTS, hx, hy, 14, 0xFFFFFFFF);
+			draw_icon(IC_DOTS, hx, hy, 14, T.on_fill);
 			if ((hdr_hit(hx - 13, hy - 13, 26, 26) || (g_kdown & KEY_Y)) && mn)
 				CLU.mo = CLU.mo_just = true, CLU.mo_sel = 0;
 			else if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
@@ -3324,7 +3324,7 @@ static void cl_bottom(void)
 			draw_circle(hx, hy, 12, touch_in(hx - 14, hy - 14, 28, 28) ? T.surface2 : T.surface);
 			draw_icon(IC_DOTS, hx, hy, 14, T.text2);
 			draw_circle(px, hy, 12, touch_in(px - 14, hy - 14, 28, 28) ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
-			draw_icon(IC_PLUS, px, hy, 13, 0xFFFFFFFF);
+			draw_icon(IC_PLUS, px, hy, 13, T.on_fill);
 			bool h_new = hdr_hit(px - 13, hy - 13, 26, 26), h_acc = hdr_hit(hx - 13, hy - 13, 26, 26);
 			if (h_acc)
 				CLU.hm = CLU.hm_just = true, CLU.hm_sel = 0;
@@ -3380,7 +3380,7 @@ static void cl_bottom(void)
 				bool on = CLU.mark[i];
 				draw_circle(BOT_W - 26, y + RH / 2, 10, on ? T.accent : T.surface2);
 				if (on)
-					draw_icon(IC_CHECK, BOT_W - 26, y + RH / 2, 12, 0xFFFFFFFF);
+					draw_icon(IC_CHECK, BOT_W - 26, y + RH / 2, 12, T.on_fill);
 				if (t || activate(&CLU.l, i))
 					CLU.mark[i] = !on;
 				continue;
@@ -3410,9 +3410,9 @@ static void cl_bottom(void)
 				snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, what, cn);
 			else
 				snprintf(t, sizeof t, "%s %s", GLYPH_X, what);
-			text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, 0xFFFFFFFF);
-			draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(0xFFFFFFFF, 0.4f));
-			text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, 0xFFFFFFFF);
+			text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
+			draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(T.on_fill, 0.4f));
+			text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, T.on_fill);
 			if (tap(BOT_W - 70, y, 60, 30)) {
 				CC.mode = CC.n = 0;
 				fp_clear();
@@ -3473,7 +3473,7 @@ static void cl_bottom(void)
 			draw_rrect(bx, by, bw, 32, 16, busy ? T.surface2 : touch_in(bx, by, bw, 32) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
 			char b[64];
 			snprintf(b, sizeof b, "%s %s", GLYPH_A, busy ? _("Solicitando el código…") : _("Conectar"));
-			text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, busy ? T.text3 : 0xFFFFFFFF);
+			text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, busy ? T.text3 : T.on_fill);
 			if (!busy && (tap(bx, by, bw, 32) || (g_kdown & KEY_A)))
 				cloud_connect();
 		}
@@ -4374,7 +4374,7 @@ static void sr_filter_row(float y, bool inview)
 		snprintf(t, sizeof t, "%s %d", sr_kind_name(ks[i]), ks[i] < 0 ? SR.n : SR.cnt[ks[i]]);
 		bool tp = inview && touch_in(cx, y + 4, ws[i], 22);
 		draw_rrect(cx, y + 4, ws[i], 22, 11, on ? T.fill : tp ? T.surface2 : T.surface);
-		text_draw_center(t, cx + ws[i] / 2, y + 15 - text_lineh(TS_SUB) / 2, TS_SUB, on ? 0xFFFFFFFF : T.text2);
+		text_draw_center(t, cx + ws[i] / 2, y + 15 - text_lineh(TS_SUB) / 2, TS_SUB, on ? T.on_fill : T.text2);
 		if (inview && tap(cx, y + 4, ws[i], 22) && !on) {
 			SR.kind = ks[i];
 			f_load("@search");
@@ -5252,7 +5252,7 @@ static void vw_bottom_text(void)
 	if (ed) {
 		bool dirty = VW.doc.dirty, sp = dirty && touch_in(svx, my - 13, svw, 26);
 		draw_rrect(svx, my - 13, svw, 26, 13, dirty ? (sp ? col_lerp(T.fill, T.text, 0.15f) : T.fill) : T.surface);
-		text_draw_center_clip(_("Guardar"), svx + svw / 2, my - text_lineh(TS_SUB) / 2, svw - 8, TS_SUB, dirty ? 0xFFFFFFFF : col_alpha(T.text3, 0.7f));
+		text_draw_center_clip(_("Guardar"), svx + svw / 2, my - text_lineh(TS_SUB) / 2, svw - 8, TS_SUB, dirty ? T.on_fill : col_alpha(T.text3, 0.7f));
 		save = dirty && tap(svx, my - 13, svw, 26);
 	}
 	bool mp = touch_in(mx - 15, my - 15, 30, 30), xp = touch_in(xx - 15, my - 15, 30, 30);
@@ -5897,7 +5897,7 @@ static int segmented(float x, float y, float w, float h, const char *const *opts
 			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, T.fill);
 		else if (touch_in(sx, y, sw, h))
 			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, T.surface2);
-		text_draw_center_clip(opts[k], sx + sw / 2, y + (h - text_lineh(TS_SUB)) / 2, sw - 6, TS_SUB, k == cur ? 0xFFFFFFFF : T.text2);
+		text_draw_center_clip(opts[k], sx + sw / 2, y + (h - text_lineh(TS_SUB)) / 2, sw - 6, TS_SUB, k == cur ? T.on_fill : T.text2);
 		if (tap(sx, y, sw, h))
 			hit = k;
 	}
@@ -5914,7 +5914,7 @@ static bool switch_chip(float x, float y, float w, float h, const char *label, b
 	float cx = x + 16, cy = y + h / 2;
 	draw_circle(cx, cy, 7, on ? T.accent : T.surface2);
 	if (on)
-		draw_icon(IC_CHECK, cx, cy, 9, 0xFFFFFFFF);
+		draw_icon(IC_CHECK, cx, cy, 9, T.on_fill);
 	text_draw_clip(label, x + 28, cy - text_lineh(TS_SUB) / 2, w - 34, TS_SUB, on ? T.text : T.text2);
 	return tap(x, y, w, h);
 }
@@ -6780,7 +6780,7 @@ static void zs_draw(void)
 	bool p1 = can && touch_in(14, by, bw, 32), p2 = can && touch_in(22 + bw, by, bw, 32);
 	draw_rrect(14, by, bw, 32, 16, !can ? T.surface2 : p1 ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
 	draw_rrect(22 + bw, by, bw, 32, 16, p2 ? T.surface : T.surface2);
-	text_draw_center_clip(t1, 14 + bw / 2, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? 0xFFFFFFFF : T.text3);
+	text_draw_center_clip(t1, 14 + bw / 2, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? T.on_fill : T.text3);
 	text_draw_center_clip(t2, 22 + bw * 1.5f, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? T.text : T.text3);
 	if (!fresh && can && (tap(14, by, bw, 32) || (g_kdown & KEY_A)))
 		zs_extract(false);
@@ -11260,7 +11260,7 @@ static void f_pick_bar(void)
 			snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, _("Descargar aquí"), CC.n);
 		else
 			snprintf(t, sizeof t, "%s %s", GLYPH_X, _("Descargar aquí"));
-		text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, 0xFFFFFFFF);
+		text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
 		draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(0xFFFFFFFF, 0.4f));
 		text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, 0xFFFFFFFF);
 		if (tap(BOT_W - 70, y, 60, 30))
@@ -11285,9 +11285,9 @@ static void f_pick_bar(void)
 		snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, _("Pegar aquí"), cn);
 	else
 		snprintf(t, sizeof t, "%s %s", GLYPH_X, _("Pegar aquí"));
-	text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, 0xFFFFFFFF);
-	draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(0xFFFFFFFF, 0.4f));
-	text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, 0xFFFFFFFF);
+	text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
+	draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(T.on_fill, 0.4f));
+	text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, T.on_fill);
 	bool cancel = tap(BOT_W - 70, y, 60, 30);
 	bool go = (g_kdown & KEY_X) || (!cancel && tap(10, y, w - 60, 30));
 	if (cancel) {
@@ -11953,7 +11953,7 @@ static const char *icon_style_sub(int st)
 	switch (st) {
 	case IS_COLOR: return _("Cada app con su color");
 	case IS_BW: return _("Como el logo de i3DS");
-	case IS_MONO: return _("Todas con el color del tema");
+	case IS_MONO: return _("Todas en el mismo azul");
 	default: return _("Neutro, en gris y blanco");
 	}
 }
@@ -11962,7 +11962,7 @@ static const char *icon_style_desc(int st)
 	switch (st) {
 	case IS_COLOR: return _("Cada aplicación tiene su propio color, para reconocerla de un vistazo.");
 	case IS_BW: return _("Iconos negros en el tema claro y blancos en el oscuro, a juego con el logo de i3DS.");
-	case IS_MONO: return _("Todas las aplicaciones usan el mismo color, el de acento del tema. Un inicio ordenado que conserva algo de color.");
+	case IS_MONO: return _("Todas las aplicaciones en el mismo azul. Un inicio ordenado que conserva algo de color.");
 	default: return _("Fondo gris o blanco con el dibujo en negro o blanco, según el tema. Sobrio y fácil de leer.");
 	}
 }
@@ -12209,7 +12209,7 @@ static void settings_top(float a)
 	    _("Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar."),
 	    _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC."),
 	    _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC."),
-	    _("Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos de un solo color."),
+	    _("Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul."),
 	    _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS."),
 	    _("Busca versiones nuevas de i3DS y las instala sin salir de la app."),
 	    _("Versión, créditos y enlaces a la comunidad."),
@@ -13021,7 +13021,7 @@ static void sh_bottom(void)
 			static const IconId bi[2] = {IC_REFRESH, IC_PLUS};
 			for (int k = 0; k < 2; k++) {
 				draw_circle(bx[k], 16, 12, k ? T.accent : touch_in(bx[k] - 14, 2, 28, 28) ? T.surface2 : T.surface);
-				draw_icon(bi[k], bx[k], 16, 13, k ? 0xFFFFFFFF : T.text2);
+				draw_icon(bi[k], bx[k], 16, 13, k ? T.on_fill : T.text2);
 				if (hdr_hit(bx[k] - 13, 3, 26, 26)) {
 					if (k)
 						SH.want_ip = true;
@@ -13364,7 +13364,6 @@ static void hm_strip(bool modal)
 	}
 }
 
-static const IconId AP_IC[AP_N] = {IC_FOLDER, IC_GAMEPAD, IC_LAPTOP, IC_DOWNLOAD, IC_CLOUD, IC_CLOCK, IC_SPEAKER, IC_BOOK, IC_SEND, IC_GEAR};
 
 // ---- el navegador, próximamente: en esta versión no está listo. Su icono, qué será y cómo enterarse cuando llegue
 static const char *ap_name(int i);
@@ -13403,7 +13402,7 @@ static void soon_bottom(void)
 	snprintf(b, sizeof b, "%s %s", GLYPH_A, bl);
 	float bw = text_width(b, TS_BODY) + 36, bx = BOT_W / 2 - bw / 2, by = y + 140;
 	draw_rrect(bx, by, bw, 32, 16, touch_in(bx, by, bw, 32) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
-	text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, 0xFFFFFFFF);
+	text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, T.on_fill);
 	bool back = tap(bx, by, bw, 32) || tap(0, 0, 170, VIEW_Y) || (g_kdown & (KEY_A | KEY_B | KEY_SELECT));
 	if (back) {
 		U.soon = false;
@@ -13561,17 +13560,18 @@ static void ap_icon_body(int style, int i, float x, float y, float s, float a)
 		edge = T.dark ? col_alpha(col_hex(0xC7C7CC), 0.6f) : col_alpha(col_hex(0x000000), 0.5f);
 		glyph = T.dark ? col_hex(0x111111) : col_hex(0xFFFFFF);
 	} else { // su color (o el de acento para todas)
-		u32 c = style == IS_MONO ? T.accent : ap_col(i);
+		u32 c = style == IS_MONO ? col_hex(T.dark ? 0x409CFF : 0x0040DD) : ap_col(i); // (un solo color: azul)
 		u32 base = col_lerp(T.bg, c, 0.20f);
 		top = col_lerp(base, 0xFFFFFFFF, T.dark ? 0.05f : 0.45f);
 		bot = col_lerp(base, c, T.dark ? 0.06f : 0.10f);
 		edge = col_alpha(c, 0.40f);
-		glyph = c;
+		glyph = style == IS_COLOR && T.dark ? col_lerp(c, 0xFFFFFFFF, 0.25f) : c; // (en oscuro, algo más de luz)
 	}
 	draw_rrect_vgrad(x, y, s, s, r, col_alpha(top, a), col_alpha(bot, a));
 	draw_sheen(x, y, s, r, a);
 	draw_rrect_outline(x, y, s, s, r, 1, col_alpha(edge, ((edge >> 24) & 0xFF) / 255.0f * a));
-	draw_icon(AP_IC[i], x + s / 2, y + s / 2, s * 0.46f, col_alpha(glyph, a));
+	// el dibujo, relleno y a dos tonos; sus huecos, del color de la ficha
+	draw_app_glyph((AppGlyph)i, x + s / 2, y + s / 2, s * 0.52f, col_alpha(glyph, a), col_alpha(col_lerp(top, bot, 0.5f), a));
 }
 static const char *ap_name(int i)
 {
@@ -13982,7 +13982,7 @@ static void hm_bottom(void)
 		const char *dl = _("Listo");
 		float dw = text_width(dl, 0.42f) + 24, dx = BOT_W - 8 - dw;
 		draw_rrect(dx, 4, dw, 22, 11, touch_in(dx, 0, dw, HM_BAR) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
-		text_draw_center(dl, dx + dw / 2, 15 - text_lineh(0.42f) / 2, 0.42f, 0xFFFFFFFF);
+		text_draw_center(dl, dx + dw / 2, 15 - text_lineh(0.42f) / 2, 0.42f, T.on_fill);
 		if (!modal && tap(dx, 0, dw + 8, HM_BAR))
 			hm_edit_end();
 	}
@@ -15545,7 +15545,7 @@ static void cc_draw(void)
 		const char *lab = i == CC_SERVER ? _("Servidor") : i == CC_QR ? _("Escanear") : i == CC_FAST ? (CCP.n3ds ? _("Modo rápido") : _("Menos movimiento")) : _("Sonidos");
 		float cx = r.x + r.w / 2, cy = r.y + 20;
 		bool on = cc_on(i), p = CCP.t.held && CCP.t.x >= r.x && CCP.t.x < r.x + r.w && CCP.t.y + oy >= r.y && CCP.t.y + oy < r.y + r.h;
-		u32 bg = on ? T.fill : T.surface2, fg = on ? 0xFFFFFFFF : T.text;
+		u32 bg = on ? T.fill : T.surface2, fg = on ? T.on_fill : T.text;
 		float k = p && !g_a11y.reduce_motion ? 0.9f : 1;
 		draw_circle(cx, cy, 16 * k, col_alpha(bg, a));
 		draw_icon(ic, cx, cy, 15 * k, col_alpha(fg, a));
@@ -15588,7 +15588,7 @@ static void cc_draw(void)
 		d.y += oy;
 		bool on = lcd_top_off();
 		cc_tile(d, a, on);
-		u32 fg = on ? 0xFFFFFFFF : T.text;
+		u32 fg = on ? T.on_fill : T.text;
 		draw_icon(IC_LAPTOP, d.x + d.w / 2, d.y + 28, 20, col_alpha(fg, a));
 		text_wrap_lines(_("Pantalla de arriba"), d.w - 10, TS_SUB, 2, d.x + 5, d.y + 46, col_alpha(fg, a), true);
 		text_draw_center_clip(on ? _("Apagada") : _("Encendida"), d.x + d.w / 2, d.y + d.h - 18, d.w - 8, TS_SUB, col_alpha(on ? fg : T.text3, a));
@@ -15603,7 +15603,7 @@ static void cc_draw(void)
 		d.y += oy;
 		bool on = cc_on(i);
 		cc_tile(d, a, on);
-		u32 fg = on ? 0xFFFFFFFF : T.text;
+		u32 fg = on ? T.on_fill : T.text;
 		draw_icon(i == CC_THEME ? IC_PALETTE : IC_TEXTSIZE, d.x + d.w / 2, d.y + 16, 16, col_alpha(fg, a));
 		const char *lab = i == CC_THEME ? (V.light ? _("Claro") : _("Oscuro")) : ax_text_name(V.a11y_text);
 		text_draw_center_clip(lab, d.x + d.w / 2, d.y + 29, d.w - 6, TS_SUB, col_alpha(on ? fg : T.text2, a));
@@ -15627,7 +15627,7 @@ static void cc_draw(void)
 		cc_tile(d, a, false);
 		float cy = d.y + d.h / 2;
 		draw_circle(d.x + 22, cy, 14, col_alpha(CCP.dl_run ? T.fill : T.surface2, a));
-		draw_icon(CCP.dl_run ? IC_DOWNLOAD : CCP.dl_paused ? IC_STOP : IC_CLOCK, d.x + 22, cy, 13, col_alpha(CCP.dl_run ? 0xFFFFFFFF : T.text, a));
+		draw_icon(CCP.dl_run ? IC_DOWNLOAD : CCP.dl_paused ? IC_STOP : IC_CLOCK, d.x + 22, cy, 13, col_alpha(CCP.dl_run ? T.on_fill : T.text, a));
 		char l1[48], l2[48];
 		if (CCP.dl_run) {
 			snprintf(l1, sizeof l1, _("Descargando · %d"), CCP.dl_run);

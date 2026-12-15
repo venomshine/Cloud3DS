@@ -20,7 +20,8 @@ typedef struct {
     u32 accent, accent_soft, divider, code_bg, code_text, user_bubble, user_text;
     u32 danger, ok, link, dim, quote_bar;
     u32 warn, accent2, shadow;
-    u32 fill, fill_ok, fill_danger; // fondo de los botones rellenos (con texto blanco encima: 4,5:1 o más)
+    u32 fill, fill_ok, fill_danger; // fondo de los botones rellenos (fill_ok y fill_danger, con texto blanco encima: 4,5:1 o más)
+    u32 on_fill;                    // lo que va encima de fill y de accent (la tinta del banner, al revés)
     bool dark;
 } Theme;
 

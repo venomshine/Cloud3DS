@@ -20,3 +20,8 @@ typedef enum {
 
 // dibuja un ícono vectorial centrado en (cx,cy) dentro de un cuadrado de lado s
 void draw_icon(IconId id, float cx, float cy, float s, u32 c);
+
+// los iconos de las aplicaciones del inicio: rellenos y a dos tonos (como los símbolos de iOS), con los huecos del
+// color de la ficha (hole). Mismo orden que las aplicaciones del inicio
+typedef enum { AG_FILES, AG_TITLES, AG_CONNECT, AG_DL, AG_CLOUD, AG_HIST, AG_MUSIC, AG_READER, AG_SHARE, AG_SETTINGS, AG_N } AppGlyph;
+void draw_app_glyph(AppGlyph g, float cx, float cy, float s, u32 c, u32 hole);

@@ -274,7 +274,7 @@ int sheet_update(Sheet *s) {
 static void draw_toggle(float x, float y, bool on, float alpha) {
     u32 track = on ? T.accent : T.surface2;
     draw_rrect(x, y, 30, 16, 8, col_alpha(track, alpha));
-    draw_circle(on ? x + 22 : x + 8, y + 8, 6, col_alpha(on ? (T.dark ? col_hex(0x062E6F) : 0xFFFFFFFF) : T.text3, alpha));
+    draw_circle(on ? x + 22 : x + 8, y + 8, 6, col_alpha(on ? T.on_fill : T.text3, alpha));
 }
 
 // botones bajo un chat deslizado: Fijar a la izquierda; Renombrar y Eliminar a la derecha.
@@ -302,7 +302,7 @@ static void draw_swipe_actions(Sheet *s, SheetItem *it, float ox, float y, float
         // Fijar: pegado al borde izquierdo de la fila; al pasar del ancho se estira por la izquierda
         u32 bg = sx > full ? col_lerp(T.accent, T.text, 0.15f) : T.accent;
         swipe_button(IC_PIN, it->pinned ? tr("No fijar") : tr("Fijar"), ox + sx - SW_PIN_W / 2, ox, ox + sx, y, h,
-                     clip_y, clip_h, bg, T.dark ? col_hex(0x062E6F) : white);
+                     clip_y, clip_h, bg, T.on_fill);
     } else {
         float w = -sx, edge = ox + pw - w;            // borde derecho de la fila desplazada
         float half = SW_ACT_W / 2;
@@ -580,7 +580,7 @@ void dialog_draw(void) {
     }
     float by = y + DLG_H - DLG_BH - 14;
     dlg_button(GLYPH_B, tr("Cancelar"), DLG_X + 14, by, T.text, T.surface2);
-    dlg_button(GLYPH_A, g_dialog.ok, DLG_X + DLG_W - 14 - DLG_BW, by, 0xFFFFFFFF, g_dialog.danger ? T.danger : T.accent);
+    dlg_button(GLYPH_A, g_dialog.ok, DLG_X + DLG_W - 14 - DLG_BW, by, g_dialog.danger ? 0xFFFFFFFF : T.on_fill, g_dialog.danger ? T.danger : T.fill);
 }
 
 // ------------------------------------------------------------ teclado

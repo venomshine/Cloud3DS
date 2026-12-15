@@ -58,7 +58,7 @@ void theme_set(bool dark) {
         T.text3 = col_hex(hc ? 0xC7C7CC : 0x98989F);
         T.divider = col_hex(hc ? 0x636366 : 0x38383A);
         T.dim = RGBA(0, 0, 0, 150);     T.shadow = RGBA(0, 0, 0, 70);
-        T.accent = col_hex(hc ? 0x70B7FF : 0x409CFF); T.accent2 = col_hex(0xDA8FFF);
+        T.accent = col_hex(0xF5F5F7);   T.accent2 = col_hex(hc ? 0xD1D1D6 : 0xAEAEB2); // como el banner, al revés: tinta blanca
         T.ok = col_hex(0x30D158);       T.warn = col_hex(0xFF9F0A);   T.danger = col_hex(hc ? 0xFF8A84 : 0xFF6961);
     } else {
         T.bg = col_hex(0xF2F2F7);       T.bg2 = col_hex(0xE5E5EA);
@@ -69,10 +69,11 @@ void theme_set(bool dark) {
         T.text3 = col_hex(hc ? 0x3A3A3C : 0x636366);
         T.divider = col_hex(hc ? 0x8E8E93 : 0xC6C6C8);
         T.dim = RGBA(0, 0, 0, 100);     T.shadow = RGBA(0, 0, 0, 40);
-        T.accent = col_hex(0x0040DD);   T.accent2 = col_hex(0x8944AB);
+        T.accent = col_hex(0x111111);   T.accent2 = col_hex(hc ? 0x3A3A3C : 0x636366); // como el banner: tinta negra
         T.ok = col_hex(0x007D27);       T.warn = col_hex(0xA05A00);   T.danger = col_hex(0xD70015);
     }
-    T.fill = col_hex(0x0062CC);         T.fill_ok = col_hex(0x248A3D); T.fill_danger = col_hex(0xC0262D);
+    T.fill = dark ? col_hex(0xF2F2F7) : col_hex(0x1C1C1E); T.on_fill = dark ? col_hex(0x111111) : col_hex(0xFFFFFF);
+    T.fill_ok = col_hex(0x248A3D); T.fill_danger = col_hex(0xC0262D);
     T.accent_soft = col_alpha(T.accent, dark ? 0.22f : 0.14f);
     T.link = T.accent;             T.quote_bar = T.divider;
     T.code_bg = T.bg2;             T.code_text = T.text;          T.user_bubble = T.surface2; T.user_text = T.text;
@@ -224,8 +225,9 @@ u32 col_on(u32 bg) {
 }
 
 u32 brand_grad(float t) {
-    // azul cielo -> violeta -> azul claro -> azul cielo (cíclico)
-    static const u32 stops[4] = {0x3B9CFF, 0x7A5CFF, 0x5AB8FF, 0x3B9CFF};
+    // el brillo metálico del banner (cíclico): la tinta, un gris plata y vuelta; en oscuro, al revés
+    static const u32 dk[4] = {0xFFFFFF, 0x8E8E93, 0xE5E5EA, 0xFFFFFF}, lt[4] = {0x111111, 0x8E8E93, 0x3A3A3C, 0x111111};
+    const u32 *stops = T.dark ? dk : lt;
     t = t - floorf(t);
     float f = t * 3.0f;
     int i = (int)f; if (i > 2) i = 2;
@@ -354,6 +356,8 @@ void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool 
 void draw_surface(float x, float y, float w, float h, float r, float a) {
     draw_rrect_vgrad(x, y, w, h, r, col_alpha(T.surface, a), col_alpha(col_lerp(T.surface, T.bg, T.dark ? 0.45f : 0.30f), a));
     draw_sheen(x, y, w, r, a);
+    // el filo fino del banner: la tarjeta se recorta limpia sobre el fondo
+    draw_rrect_outline(x, y, w, h, r, 1, T.dark ? RGBA(255, 255, 255, (u8)(18 * a)) : RGBA(0, 0, 0, (u8)(14 * a)));
 }
 
 void draw_screen_bg(float w) {
@@ -397,7 +401,7 @@ void draw_tri(float x0, float y0, float x1, float y1, float x2, float y2, u32 c)
 static void sparkle_impl(float cx, float cy, float r, float rot, float alpha, bool grad, u32 mono) {
     const int N = 40;
     float pxp = 0, pyp = 0; u32 pc = 0;
-    u32 center = grad ? col_alpha(col_hex(0x9BB8FF), alpha) : mono;
+    u32 center = grad ? col_alpha(T.text, alpha) : mono;
     float cr = cosf(rot), sr = sinf(rot);
     for (int i = 0; i <= N; i++) {
         float t = (float)(2 * M_PI) * i / N;
@@ -466,7 +470,7 @@ void draw_sparkle_mono(float cx, float cy, float r, float rot, u32 c) { sparkle_
 
 // barra «cargando» con un brillo que se desplaza
 void draw_shimmer_bar(float x, float y, float w, float h, float phase) {
-    u32 a = col_alpha(col_hex(0x4796E3), 0.55f), b = col_alpha(col_hex(0x9177C7), 0.25f), c = col_alpha(T.surface2, 0.6f);
+    u32 a = col_alpha(T.text, 0.16f), b = col_alpha(T.text, 0.05f), c = col_alpha(T.surface2, 0.6f); // brillo plateado
     float p = phase - floorf(phase);
     float seg = w / 3;
     float off = p * w;

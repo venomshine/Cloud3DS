@@ -129,7 +129,7 @@ def glow_png(size, path):
     W = size
     r = W / 3.2
     m = cloud_mask((W, W), W / 2 - 0.05 * r, W / 2 + 0.12 * r, r).filter(ImageFilter.GaussianBlur(W / 10))
-    g = Image.new("RGBA", (W, W), (0x5B, 0x6E, 0xFF, 0))
+    g = Image.new("RGBA", (W, W), (0xFF, 0xFF, 0xFF, 0))  # luz blanca, como la del banner
     g.putalpha(m.point(lambda v: int(v * 0.9)))
     g.save(path)
 
@@ -145,7 +145,7 @@ def halo_png(size, path):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             a = max(0.0, 1 - d) ** 1.6
             # tramado: sin escalones visibles al ampliarlo a casi toda la pantalla
-            px[x, y] = (0x4A, 0x7C, 0xFF, min(255, int(255 * a + rnd.random())))
+            px[x, y] = (0xFF, 0xFF, 0xFF, min(255, int(255 * a + rnd.random())))
     im.save(path)
 
 def sprites():

@@ -3868,9 +3868,9 @@ TR = {
     'Como el logo de i3DS':
         ('Like the i3DS logo',
          'i3DSのロゴと同じ'),
-    'Todas con el color del tema':
-        ('All in the theme color',
-         'すべてテーマの色'),
+    'Todas en el mismo azul':
+        ('All in the same blue',
+         'すべて同じ青'),
     'Fondo gris o blanco con el dibujo en negro o blanco, según el tema. Sobrio y fácil de leer.':
         ('Gray or white background with a black or white symbol, depending on the theme. Understated and easy to read.',
          'テーマに合わせて、グレーまたは白の背景に黒または白の絵柄。落ち着いていて見やすいスタイルです。'),
@@ -3880,16 +3880,16 @@ TR = {
     'Iconos negros en el tema claro y blancos en el oscuro, a juego con el logo de i3DS.':
         ('Black icons in the light theme and white in the dark theme, to match the i3DS logo.',
          'ライトテーマでは黒、ダークテーマでは白のアイコン。i3DSのロゴに合わせたデザインです。'),
-    'Todas las aplicaciones usan el mismo color, el de acento del tema. Un inicio ordenado que conserva algo de color.':
-        ("All apps use the same color, the theme's accent. A tidy home screen that keeps a touch of color.",
-         'すべてのアプリがテーマのアクセントカラーで統一されます。色味を残しつつ、すっきりしたホーム画面に。'),
+    'Todas las aplicaciones en el mismo azul. Un inicio ordenado que conserva algo de color.':
+        ('All apps in the same blue. A tidy home screen that keeps a touch of color.',
+         'すべてのアプリを同じ青で統一。色味を残しつつ、すっきりしたホーム画面に。'),
     'En uso':
         ('In use',
          '使用中'),
     'Se aplica al momento en el inicio. Arriba ves cómo queda cada estilo.':
         ('Applies to the home screen right away. The top screen shows how each style looks.',
          'ホーム画面にすぐ反映されます。上の画面で各スタイルの見た目を確認できます。'),
-    'Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos de un solo color.':
-        ('How the home screen icons look: graphite, in their own colors, black and white, or all in a single color.',
-         'ホーム画面のアイコンの見た目：グラファイト、アプリごとの色、白黒、すべて単色から選べます。'),
+    'Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul.':
+        ('How the home screen icons look: graphite, in their own colors, black and white, or all in blue.',
+         'ホーム画面のアイコンの見た目：グラファイト、アプリごとの色、白黒、すべて青から選べます。'),
 }
