@@ -18,7 +18,7 @@ jobs:
       - name: Herramientas del sistema
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git curl ca-certificates unzip python3 xz-utils make
+          apt-get install -y --no-install-recommends git curl ca-certificates unzip python3 xz-utils make cmake g++
       - uses: actions/checkout@v4
       - name: Librerías de devkitPro
         run: |
@@ -37,16 +37,15 @@ jobs:
             curl -sSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$1/releases/latest" |
               python3 -c "import json,re,sys; a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(sys.argv[1], x['name'], re.I)]; print(a[0] if a else '')" "$2"
           }
-          B=$(asset carstene1ns/3ds-bannertool 'bannertool.*(linux|ubuntu).*zip')
-          [ -n "$B" ] || B=$(asset carstene1ns/3ds-bannertool '^bannertool[^-]*\.zip$')
           M=$(asset 3DSGuy/Project_CTR 'makerom.*(ubuntu|linux).*zip')
-          echo "bannertool: $B"; echo "makerom: $M"
-          curl -sSL -o b.zip "$B" && unzip -o -q b.zip -d b
+          echo "makerom: $M"
           curl -sSL -o m.zip "$M" && unzip -o -q m.zip -d m
-          BT=$(find b -type f -name bannertool -path '*linux*' | head -1)
-          [ -n "$BT" ] || BT=$(find b -type f -name bannertool | head -1)
-          cp "$BT" /usr/local/bin/bannertool
           cp "$(find m -type f -name makerom | head -1)" /usr/local/bin/makerom
+          # bannertool: su última versión solo trae Windows ya compilado, así que se compila aquí
+          git clone --depth 1 --recursive https://github.com/carstene1ns/3ds-bannertool bt
+          cmake -S bt -B bt/build -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build bt/build -j"$(nproc)" >/dev/null
+          cp "$(find bt/build -type f -name bannertool -perm -u+x | head -1)" /usr/local/bin/bannertool
           chmod +x /usr/local/bin/bannertool /usr/local/bin/makerom
           bannertool >/dev/null 2>&1 || true
           makerom -version || true
