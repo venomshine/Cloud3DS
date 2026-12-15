@@ -18,6 +18,8 @@
 
 #include <ctype.h>
 #include <curl/curl.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/ssl_ciphersuites.h>
 #include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -783,8 +785,39 @@ static void sh_init(void)
 	curl_share_setopt(SH, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
 }
 
+/* el cifrado de TLS, en la CPU de la 3DS: sin instrucciones de AES, ChaCha20-Poly1305 descifra bastante más rápido que
+ * AES-GCM, y en una descarga por HTTPS es la CPU la que pone el límite. Se ofrece primero (si el mbedTLS lo trae) y
+ * detrás van las de siempre, en su orden: el servidor que no la tenga elige otra como antes */
+static int FAST_SUITES[96];
+static void suites_init(void)
+{
+	static const int pref[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256};
+	int n = 0;
+	for (size_t i = 0; i < sizeof pref / sizeof *pref; i++)
+		if (mbedtls_ssl_ciphersuite_from_id(pref[i]))
+			FAST_SUITES[n++] = pref[i];
+	if (!n) { // (sin ChaCha en este mbedTLS: se deja todo como viene)
+		FAST_SUITES[0] = 0;
+		return;
+	}
+	const int *def = mbedtls_ssl_list_ciphersuites();
+	for (int i = 0; def && def[i] && n < (int)(sizeof FAST_SUITES / sizeof *FAST_SUITES) - 1; i++)
+		if (def[i] != pref[0] && def[i] != pref[1])
+			FAST_SUITES[n++] = def[i];
+	FAST_SUITES[n] = 0;
+	util_log("dl: TLS con ChaCha20-Poly1305 primero (%d cifrados)", n);
+}
+static CURLcode ssl_ctx_cb(CURL *c, void *conf, void *u)
+{
+	(void)c, (void)u;
+	if (FAST_SUITES[0])
+		mbedtls_ssl_conf_ciphersuites((mbedtls_ssl_config *)conf, FAST_SUITES);
+	return CURLE_OK;
+}
+
 static void common_opts(CURL *c, char *eb)
 {
+	curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, ssl_ctx_cb);
 	curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, sockopt_cb);
 	curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
 	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
@@ -1339,10 +1372,12 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
 #define PAR_N 4
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
 #define PAR_BUF (256 * 1024)
+#define PAR_STEAL (2u << 20)   /* una conexión que acaba antes ayuda con lo que le queda a la más atrasada, si son 2 MB o más */
 
 typedef struct {
 	CURL *c;
 	u64 at, end;   /* lo que falta: [at, end] (at: lo próximo que llega) */
+	u64 got;       /* lo que ha traído en total (para el progreso) */
 	u64 bstart;    /* dónde va lo que hay en buf */
 	u8 *buf;
 	size_t bn;
@@ -1386,10 +1421,13 @@ static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 	for (size_t o = 0; o < n;) {
 		size_t c = PAR_BUF - k->bn < n - o ? PAR_BUF - k->bn : n - o;
 		memcpy(k->buf + k->bn, d + o, c);
-		k->bn += c, o += c, k->at += c;
+		k->bn += c, o += c, k->at += c, k->got += c;
 		if (k->bn == PAR_BUF && !par_flush(k))
 			return 0;
 	}
+	// otra conexión se quedó con el final de este trozo: lo suyo ya está, se corta aquí (si no, bajaría lo mismo dos veces)
+	if (n < sz * nm)
+		return 0;
 	return sz * nm;
 }
 
@@ -1418,12 +1456,14 @@ static size_t par_sink(char *d, size_t s, size_t m, void *u)
 	return ((Job *)u)->status == 206 ? s * m : 0; // (si no respeta el rango mandaría el archivo entero: se corta ya)
 }
 
-static CURL *par_easy(ParConn *k, const char *url, char *eb)
+static CURL *par_easy(ParConn *k, const char *url, char *eb, CURLSH *psh)
 {
 	CURL *c = curl_easy_init();
 	if (!c)
 		return NULL;
 	common_opts(c, eb);
+	if (psh) // (la sesión TLS de la primera: las demás se ahorran el saludo entero, que en la 3DS son segundos)
+		curl_easy_setopt(c, CURLOPT_SHARE, psh);
 	curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
@@ -1438,14 +1478,34 @@ static CURL *par_easy(ParConn *k, const char *url, char *eb)
 	return c;
 }
 
-/* devuelve true si se encargó (r y code dicen cómo acabó); false: no se puede partir, se baja como siempre */
+static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh);
+
+/* devuelve true si se encargó (r y code dicen cómo acabó); false: no se puede partir, se baja como siempre.
+ * La conexión y la sesión TLS de la primera pregunta se quedan en psh (solo de este hilo): el primer trozo sigue por
+ * la misma conexión y los demás reanudan la sesión en vez de negociarla desde cero */
 static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb)
+{
+	CURLSH *psh = curl_share_init();
+	if (psh) {
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+	}
+	bool r = par_download_in(j, url0, r_out, code_out, eff, en, eb, psh);
+	if (psh)
+		curl_share_cleanup(psh);
+	return r;
+}
+
+static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh)
 {
 	// 1. ¿acepta rangos y cuánto ocupa? (un byte, siguiendo las redirecciones: la dirección final es la que se usa)
 	CURL *c = curl_easy_init();
 	if (!c)
 		return false;
 	common_opts(c, eb);
+	if (psh)
+		curl_easy_setopt(c, CURLOPT_SHARE, psh);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
 	curl_easy_setopt(c, CURLOPT_URL, url0);
@@ -1532,7 +1592,7 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 		if (a >= total)
 			break;
 		k[i].p = &pc, k[i].at = a, k[i].end = (i == PAR_N - 1 || a + piece >= total ? total : a + piece) - 1;
-		if (!(k[i].buf = malloc(PAR_BUF)) || !par_easy(&k[i], url, eb) || curl_multi_add_handle(mh, k[i].c) != CURLM_OK)
+		if (!(k[i].buf = malloc(PAR_BUF)) || !par_easy(&k[i], url, eb, psh) || curl_multi_add_handle(mh, k[i].c) != CURLM_OK)
 			ok = false;
 		nk++;
 	}
@@ -1564,13 +1624,29 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 				res = CURLE_WRITE_ERROR;
 				break;
 			}
-			if (cr == CURLE_OK && kc->at > kc->end)
+			if (kc->at > kc->end) { // (lo suyo, entero; o cortado a propósito porque otra se quedó con el final)
 				kc->done = true;
-			else if (kc->bad || ++kc->tries > 3) {
+				// ayuda a la que más le falte: se queda con la segunda mitad de lo suyo (alineada a 64 KB)
+				ParConn *m = NULL;
+				for (int i = 0; i < nk; i++)
+					if (k[i].c && !k[i].done && k[i].end >= k[i].at && (!m || k[i].end - k[i].at > m->end - m->at))
+						m = &k[i];
+				if (m && m->end + 1 - m->at >= PAR_STEAL) {
+					u64 mid = (m->at + (m->end + 1 - m->at) / 2 + 0xFFFF) & ~(u64)0xFFFF;
+					if (mid > m->at && mid <= m->end) {
+						kc->at = mid, kc->end = m->end, kc->tries = 0, kc->done = false;
+						m->end = mid - 1;
+						if (par_easy(kc, url, eb, psh) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
+							running = 1;
+						else
+							res = CURLE_OUT_OF_MEMORY;
+					}
+				}
+			} else if (kc->bad || ++kc->tries > 3) {
 				res = kc->bad ? CURLE_RANGE_ERROR : cr != CURLE_OK ? cr : CURLE_PARTIAL_FILE;
 				util_log("dl: trozo %d (%llu-%llu) falló: %s", (int)(kc - k), (unsigned long long)kc->at, (unsigned long long)kc->end,
 				         curl_easy_strerror(res));
-			} else if (par_easy(kc, url, eb) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
+			} else if (par_easy(kc, url, eb, psh) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
 				running = 1; // (otra vez, desde donde se quedó)
 			else
 				res = CURLE_OUT_OF_MEMORY;
@@ -1579,10 +1655,8 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 			res = CURLE_WRITE_ERROR;
 		// el progreso y la velocidad, como con una conexión
 		u64 done = 0, now = util_ms();
-		for (int i = 0; i < nk; i++) {
-			u64 start = (u64)i * piece;
-			done += k[i].at - start;
-		}
+		for (int i = 0; i < nk; i++)
+			done += k[i].got;
 		if (now - j->t_last >= 500) {
 			u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
 			j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
@@ -1900,6 +1974,7 @@ void dl_init(void)
 {
 	hc_init();
 	sh_init();
+	suites_init();
 	LightLock_Init(&NOHC_L);
 	NOHC_OK = true;
 	LightLock_Init(&D.lock);
