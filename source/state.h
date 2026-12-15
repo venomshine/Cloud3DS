@@ -88,6 +88,7 @@ typedef struct {
 	/* ajustes */
 	int  lang;        /* 0 sistema, 1 es, 2 en, 3 ja */
 	bool light;       /* tema claro */
+	int  icon_style;  /* iconos del inicio: 0 grafito, 1 colores, 2 blanco y negro, 3 un solo color */
 	int  a11y_text;   /* Accesibilidad: tamaño del texto (0 normal, 1 grande, 2 muy grande) */
 	bool a11y_bold, a11y_contrast, a11y_motion, a11y_shapes; /* negrita, más contraste, reducir movimiento, formas de botón */
 	bool a11y_sounds;  /* sonidos de la interfaz (sfx.h) */

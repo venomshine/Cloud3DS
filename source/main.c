@@ -98,6 +98,8 @@ static struct {
 enum { QA_CLOUD, QA_CONNECT, QA_SCAN, QA_LINK, QA_WEB, QA_N };
 /* las aplicaciones del inicio (ver hm_*) */
 enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_HIST, AP_MUSIC, AP_READER, AP_SHARE, AP_SETTINGS, AP_N };
+// estilo de los iconos del inicio (Ajustes → Iconos)
+enum { IS_GRAPHITE, IS_COLOR, IS_BW, IS_MONO, IS_COUNT };
 #define AP_WEB AP_HIST // el navegador: su pantalla de «próximamente» se conserva para una versión futura
 
 
@@ -114,9 +116,9 @@ static void settings_sub_top(float a);
 #define ABOUT_TEXT "Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones."
 
 enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
-enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y };
+enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y, PAGE_ICONS };
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
-enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
+enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_ICONS, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
 enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR };
 
@@ -172,7 +174,7 @@ static void cl_bottom(void);
 static struct {
 	int tab, page;
 	float tab_anim;
-	List list[TAB_COUNT + 6];   // una por pestaña y por subpágina de Ajustes
+	List list[TAB_COUNT + 7];   // una por pestaña y por subpágina de Ajustes
 	bool buttons;                // la última interacción fue con botones (se ve la selección)
 	float t_ro, t_prot;          // animación de los interruptores
 	int dlg_arg;
@@ -2372,6 +2374,7 @@ static void rl_top(void);
 static void rv_top(void);
 static bool rv_is_open(void);
 static u32 ap_col(int i);
+static void ap_icon_body(int style, int i, float x, float y, float s, float a);
 
 static void soon_top(void);
 static void soon_bottom(void);
@@ -2470,7 +2473,7 @@ static void draw_top(void)
 			sd_bar(1);
 	} else if (U.tab == TAB_SETTINGS && U.page == PAGE_MAIN)
 		settings_top(1);
-	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_CONN || U.page == PAGE_A11Y))
+	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_CONN || U.page == PAGE_A11Y || U.page == PAGE_ICONS))
 		settings_sub_top(1);
 	else if (U.tab == TAB_SETTINGS)
 		app_idle_top(IC_GEAR, _("Ajustes"), NULL);
@@ -2503,6 +2506,8 @@ static List *cur_list(void)
 		return &U.list[TAB_COUNT + 4];
 	if (U.tab == TAB_SETTINGS && U.page == PAGE_A11Y)
 		return &U.list[TAB_COUNT + 5];
+	if (U.tab == TAB_SETTINGS && U.page == PAGE_ICONS)
+		return &U.list[TAB_COUNT + 6];
 	return &U.list[U.tab];
 }
 
@@ -11866,6 +11871,11 @@ static void settings_action(int i)
 		set_flag(&G.light);
 		theme_set(!V.light);
 		break;
+	case SET_ICONS:
+		U.page = PAGE_ICONS;
+		U.list[TAB_COUNT + 6].sel = V.icon_style;
+		U.list[TAB_COUNT + 6].off = U.list[TAB_COUNT + 6].target = 0;
+		break;
 	case SET_A11Y:
 		U.page = PAGE_A11Y;
 		U.list[TAB_COUNT + 5].sel = 0;
@@ -11926,6 +11936,110 @@ static void a11y_apply(void)
 static const char *ax_text_name(int t)
 {
 	return t == 2 ? _("Muy grande") : t == 1 ? _("Grande") : _("Normal");
+}
+
+// Ajustes → Iconos: los cuatro estilos de los iconos del inicio, con cómo se ve cada uno
+static const char *icon_style_name(int st)
+{
+	switch (st) {
+	case IS_COLOR: return _("Colores");
+	case IS_BW: return _("Blanco y negro");
+	case IS_MONO: return _("Un solo color");
+	default: return _("Grafito");
+	}
+}
+static const char *icon_style_sub(int st)
+{
+	switch (st) {
+	case IS_COLOR: return _("Cada app con su color");
+	case IS_BW: return _("Como el logo de i3DS");
+	case IS_MONO: return _("Todas con el color del tema");
+	default: return _("Neutro, en gris y blanco");
+	}
+}
+static const char *icon_style_desc(int st)
+{
+	switch (st) {
+	case IS_COLOR: return _("Cada aplicación tiene su propio color, para reconocerla de un vistazo.");
+	case IS_BW: return _("Iconos negros en el tema claro y blancos en el oscuro, a juego con el logo de i3DS.");
+	case IS_MONO: return _("Todas las aplicaciones usan el mismo color, el de acento del tema. Un inicio ordenado que conserva algo de color.");
+	default: return _("Fondo gris o blanco con el dibujo en negro o blanco, según el tema. Sobrio y fácil de leer.");
+	}
+}
+// una fila de iconos de muestra en un estilo
+static void icon_preview(int st, const int *apps, int n, float x, float y, float s, float gap, bool labels, float a)
+{
+	for (int k = 0; k < n; k++) {
+		float tx = x + k * (s + gap);
+		draw_shadow(tx, y + 2, s, s, s * 0.30f, col_alpha(T.shadow, a));
+		ap_icon_body(st, apps[k], tx, y, s, a);
+		if (labels) {
+			const char *nm = ap_name(apps[k]);
+			float lw = fminf(text_width(nm, 0.36f), s + gap);
+			text_draw_clip(nm, tx + s / 2 - lw / 2, y + s + 4, s + gap, 0.36f, col_alpha(T.text2, a));
+		}
+	}
+}
+static void icons_top(float a)
+{
+	int st = U.list[TAB_COUNT + 6].sel;
+	if (st < 0 || st >= IS_COUNT)
+		st = 0;
+	float y0 = BODY_Y, h = BODY_B - y0;
+	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
+	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
+	const float X = CARD_X + 16, W = CARD_W - 32;
+	float y = y0 + 12;
+	const char *nm = icon_style_name(st);
+	text_draw_clip(nm, X, y, W - 80, TS_TITLE, col_alpha(T.text, a));
+	if (st == V.icon_style) { // el que se usa ahora
+		const char *u = _("En uso");
+		float uw = text_width(u, TS_SUB);
+		text_draw_clip(u, X + W - uw, y + (text_lineh(TS_TITLE) - text_lineh(TS_SUB)) / 2, uw + 2, TS_SUB, col_alpha(T.accent, a));
+		draw_icon(IC_CHECK, X + W - uw - 11, y + text_lineh(TS_TITLE) / 2, 12, col_alpha(T.accent, a));
+	}
+	y += text_lineh(TS_TITLE) + 2;
+	// la muestra va abajo; el texto, lo que quepa encima
+	static const int APPS[5] = {AP_FILES, AP_TITLES, AP_DL, AP_CLOUD, AP_SETTINGS};
+	const float lab = text_lineh(0.36f) + 4, gap = 14;
+	float S = fminf(48, (W - 4 * gap) / 5);
+	float py = y0 + h - 12 - lab - S;
+	int ml = (int)((py - 10 - y) / text_lineh(TS_SUB));
+	if (ml > 3)
+		ml = 3;
+	if (ml > 0)
+		text_wrap_lines(icon_style_desc(st), W, TS_SUB, ml, X, y, col_alpha(T.text2, a), true);
+	float pw = 5 * S + 4 * gap;
+	icon_preview(st, APPS, 5, X + (W - pw) / 2, py, S, gap, true, a);
+}
+static void settings_icons(void)
+{
+	List *l = cur_list();
+	tab_header(_("Iconos"), true);
+	const float RH = 52;
+	list_update(l, IS_COUNT, RH);
+	static const int APPS[3] = {AP_FILES, AP_DL, AP_SETTINGS};
+	for (int i = 0; i < IS_COUNT; i++) {
+		float y = VIEW_Y + i * RH - l->off;
+		bool t = row(l, i, y, RH);
+		const float S = 26;
+		icon_preview(i, APPS, 3, 14, y + (RH - S) / 2 - 1, S, 5, false, 1);
+		float tx = 14 + 3 * S + 2 * 5 + 12, tw = BOT_W - 34 - tx;
+		text_draw_clip(icon_style_name(i), tx, y + 8, tw, TS_BODY, T.text);
+		text_draw_clip(icon_style_sub(i), tx, y + 26, tw, TS_SUB, T.text3);
+		if (V.icon_style == i)
+			draw_icon(IC_CHECK, BOT_W - 22, y + RH / 2, 16, T.accent);
+		if ((t || activate(l, i)) && V.icon_style != i) {
+			state_lock();
+			G.icon_style = i;
+			G.dirty_cfg = true;
+			G.rev++;
+			memcpy(&V, &G, sizeof G);
+			state_unlock();
+		}
+	}
+	float y = VIEW_Y + IS_COUNT * RH + 10 - l->off;
+	text_wrap_lines(_("Se aplica al momento en el inicio. Arriba ves cómo queda cada estilo."), BOT_W - 40, TS_SUB, 3, 20, y, T.text3, true);
 }
 
 // arriba: qué hace la opción marcada
@@ -12032,6 +12146,10 @@ static void settings_sub_top(float a)
 		a11y_top(a);
 		return;
 	}
+	if (U.page == PAGE_ICONS) {
+		icons_top(a);
+		return;
+	}
 	if (U.page == PAGE_PIN) {
 		int i = U.list[TAB_COUNT + 2].sel;
 		snprintf(foot, sizeof foot, _("PIN actual: %s"), V.pin);
@@ -12079,10 +12197,10 @@ static void settings_top(float a)
 	float y0 = BODY_Y, h = BODY_B - y0;
 	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
 	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_TEXTSIZE, IC_REFRESH, IC_INFO, IC_POWER};
-	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.accent, T.ok, T.text3, T.danger};
+	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_GRID, IC_TEXTSIZE, IC_REFRESH, IC_INFO, IC_POWER};
+	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.accent2, T.accent, T.ok, T.text3, T.danger};
 	const char *TT_[SET_COUNT] = {_("Solo lectura"), _("Proteger carpetas del sistema"), _("PIN"), _("Conexión"), _("Capturas al instante"),
-	                              _("Idioma"), _("Tema"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de i3DS"), _("Salir")};
+	                              _("Idioma"), _("Tema"), _("Iconos"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de i3DS"), _("Salir")};
 	const char *D[SET_COUNT] = {
 	    _("Con «Solo lectura», los dispositivos pueden ver y descargar archivos, pero no subir, renombrar ni eliminar."),
 	    _("Las carpetas del sistema (Nintendo 3DS, 3ds, luma, boot.firm…) no se pueden renombrar, mover ni borrar, ni desde la consola ni desde la web."),
@@ -12091,6 +12209,7 @@ static void settings_top(float a)
 	    _("Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar."),
 	    _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC."),
 	    _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC."),
+	    _("Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos de un solo color."),
 	    _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS."),
 	    _("Busca versiones nuevas de i3DS y las instala sin salir de la app."),
 	    _("Versión, créditos y enlaces a la comunidad."),
@@ -12168,6 +12287,9 @@ static void settings_main(void)
 			break;
 		case SET_THEME:
 			title = _("Tema"); ic = IC_PALETTE; col = T.accent2; val = V.light ? _("Claro") : _("Oscuro");
+			break;
+		case SET_ICONS:
+			title = _("Iconos"); ic = IC_GRID; col = T.accent2; chev = true; val = icon_style_name(V.icon_style);
 			break;
 		case SET_A11Y:
 			title = _("Accesibilidad"); sub = _("Texto, contraste y movimiento"); ic = IC_TEXTSIZE; col = T.accent; chev = true;
@@ -13423,6 +13545,34 @@ static u32 ap_col(int i)
 	static const u32 hex[AP_N] = {0x0062CC, 0xC0262D, 0x1E7B34, 0xB25000, 0x5856D6, 0x0E7C86, 0xC2185B, 0x7A3EB1, 0x1E7B34, 0x636366}; // (blanco encima: 4,5:1 o más)
 	return col_hex(hex[i]);
 }
+// el cuerpo de un icono del inicio (sin su sombra) en un estilo: el fondo con volumen, su filo de luz y el dibujo
+static void ap_icon_body(int style, int i, float x, float y, float s, float a)
+{
+	float r = s * 0.30f;
+	u32 top, bot, edge, glyph;
+	if (style == IS_GRAPHITE) { // neutro: gris y blanco
+		top = T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF);
+		bot = T.dark ? col_hex(0x2C2C2E) : col_hex(0xF2F2F7);
+		edge = col_alpha(T.dark ? col_hex(0x48484A) : col_hex(0xD1D1D6), 0.9f);
+		glyph = T.dark ? col_hex(0xFFFFFF) : col_hex(0x1C1C1E);
+	} else if (style == IS_BW) { // como el logo: negro sobre claro, blanco sobre oscuro
+		top = T.dark ? col_hex(0xFFFFFF) : col_hex(0x2C2C2E);
+		bot = T.dark ? col_hex(0xE5E5EA) : col_hex(0x111111);
+		edge = T.dark ? col_alpha(col_hex(0xC7C7CC), 0.6f) : col_alpha(col_hex(0x000000), 0.5f);
+		glyph = T.dark ? col_hex(0x111111) : col_hex(0xFFFFFF);
+	} else { // su color (o el de acento para todas)
+		u32 c = style == IS_MONO ? T.accent : ap_col(i);
+		u32 base = col_lerp(T.bg, c, 0.20f);
+		top = col_lerp(base, 0xFFFFFFFF, T.dark ? 0.05f : 0.45f);
+		bot = col_lerp(base, c, T.dark ? 0.06f : 0.10f);
+		edge = col_alpha(c, 0.40f);
+		glyph = c;
+	}
+	draw_rrect_vgrad(x, y, s, s, r, col_alpha(top, a), col_alpha(bot, a));
+	draw_sheen(x, y, s, r, a);
+	draw_rrect_outline(x, y, s, s, r, 1, col_alpha(edge, ((edge >> 24) & 0xFF) / 255.0f * a));
+	draw_icon(AP_IC[i], x + s / 2, y + s / 2, s * 0.46f, col_alpha(glyph, a));
+}
 static const char *ap_name(int i)
 {
 	switch (i) {
@@ -13590,7 +13740,6 @@ static void hm_launch(int i)
 // un icono de aplicación: cuadrado redondeado con el color de la app; elegido, con su borde y su brillo
 static void hm_tile(int i, float x, float y, float s, bool sel, bool label, float a)
 {
-	u32 c = ap_col(i);
 	float r = s * 0.30f;
 	// con volumen: su sombra, un degradado de arriba (más luz) abajo y el filo de luz
 	draw_shadow(x, y + 2, s, s, r, col_alpha(T.shadow, a));
@@ -13598,11 +13747,7 @@ static void hm_tile(int i, float x, float y, float s, bool sel, bool label, floa
 		draw_rrect(x - 4, y - 4, s + 8, s + 8, r + 4, col_alpha(T.accent, 0.22f * a));
 		draw_rrect(x - 2, y - 2, s + 4, s + 4, r + 2, col_alpha(T.accent, a));
 	}
-	u32 base = col_lerp(T.bg, c, 0.20f); // (su color, sobre el fondo)
-	draw_rrect_vgrad(x, y, s, s, r, col_alpha(col_lerp(base, 0xFFFFFFFF, T.dark ? 0.05f : 0.45f), a), col_alpha(col_lerp(base, c, T.dark ? 0.06f : 0.10f), a));
-	draw_sheen(x, y, s, r, a);
-	draw_rrect_outline(x, y, s, s, r, 1, col_alpha(c, 0.40f * a));
-	draw_icon(AP_IC[i], x + s / 2, y + s / 2, s * 0.46f, col_alpha(c, a));
+	ap_icon_body(V.icon_style, i, x, y, s, a);
 	// aviso: lo que está en marcha (Actividad) o lo que falta por hacer
 	int badge = 0;
 	if (i == AP_CONNECT || i == AP_DL)
@@ -13696,14 +13841,10 @@ static void hm_top(void)
 		return;
 	}
 	int i = hm_app(HM.sel);
-	u32 c = ap_col(i);
 	const float IX = 24, IY = 46, IS = 112;
 	float yo = (1 - a) * 8;
-	draw_rrect(IX - 6, IY - 6 + yo, IS + 12, IS + 12, IS * 0.30f + 6, col_alpha(c, 0.10f * a));
-	draw_rrect(IX, IY + yo, IS, IS, IS * 0.30f, col_alpha(col_lerp(T.bg, c, 0.22f), a));
-	draw_rrect(IX + 3, IY + 3 + yo, IS - 6, IS * 0.5f, IS * 0.30f - 3, col_alpha(c, 0.08f * a));
-	draw_rrect_outline(IX, IY + yo, IS, IS, IS * 0.30f, 1.5f, col_alpha(c, 0.5f * a));
-	draw_icon(AP_IC[i], IX + IS / 2, IY + IS / 2 + yo, 56, col_alpha(c, a));
+	draw_shadow(IX, IY + 3 + yo, IS, IS, IS * 0.30f, col_alpha(T.shadow, a));
+	ap_icon_body(V.icon_style, i, IX, IY + yo, IS, a);
 	float tx = IX + IS + 22, tw = TOP_W - tx - 20, y = IY + 2 + yo;
 	text_draw_clip(ap_name(i), tx, y, tw, 0.9f, col_alpha(T.text, a));
 	y += text_lineh(0.9f) + 4;
@@ -15638,6 +15779,8 @@ static void draw_bottom(void)
 		settings_conn();
 	else if (U.page == PAGE_A11Y)
 		settings_a11y();
+	else if (U.page == PAGE_ICONS)
+		settings_icons();
 	else
 		settings_main();
 	bool lf = g_touch.long_fired; // una pulsación larga ya usada no vuelve a contar al soltar
@@ -16569,7 +16712,7 @@ static void update(void)
 	bool editor = VW.kind == VW_TXT && U.tab == TAB_FILES;
 	// atrás: de una subpágina a Ajustes (y la pantalla de arriba vuelve al QR)
 	if (U.page != PAGE_MAIN && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
-		U.list[TAB_SETTINGS].sel = U.page == PAGE_LANG ? SET_LANG : U.page == PAGE_PIN ? SET_PIN : U.page == PAGE_UPDATE ? SET_UPDATE : U.page == PAGE_CONN ? SET_CONN : U.page == PAGE_A11Y ? SET_A11Y : SET_ABOUT;
+		U.list[TAB_SETTINGS].sel = U.page == PAGE_LANG ? SET_LANG : U.page == PAGE_PIN ? SET_PIN : U.page == PAGE_UPDATE ? SET_UPDATE : U.page == PAGE_CONN ? SET_CONN : U.page == PAGE_A11Y ? SET_A11Y : U.page == PAGE_ICONS ? SET_ICONS : SET_ABOUT;
 		U.page = PAGE_MAIN;
 	}
 	if ((g_kdown & KEY_START) && !(U.tab == TAB_FILES && VW.kind == VW_TXT)) // en el editor, START guarda

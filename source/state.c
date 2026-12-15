@@ -389,6 +389,9 @@ void config_load(void)
 		return;
 	G.lang = (int)jnum(r, "lang", 0);
 	G.light = jbool(r, "light", false);
+	G.icon_style = (int)jnum(r, "icon_style", 0);
+	if (G.icon_style < 0 || G.icon_style > 3)
+		G.icon_style = 0;
 	G.a11y_text = (int)jnum(r, "a11y_text", 0);
 	if (G.a11y_text < 0 || G.a11y_text > 2)
 		G.a11y_text = 0;
@@ -469,6 +472,7 @@ void config_save(void)
 	cJSON_AddNumberToObject(r, "version", 1);
 	cJSON_AddNumberToObject(r, "lang", G.lang);
 	cJSON_AddBoolToObject(r, "light", G.light);
+	cJSON_AddNumberToObject(r, "icon_style", G.icon_style);
 	cJSON_AddNumberToObject(r, "a11y_text", G.a11y_text);
 	cJSON_AddBoolToObject(r, "a11y_bold", G.a11y_bold);
 	cJSON_AddBoolToObject(r, "a11y_contrast", G.a11y_contrast);
