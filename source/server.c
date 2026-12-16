@@ -28,6 +28,7 @@
 #include "trash.h"
 #include "hist.h"
 #include "news.h"
+#include "reader.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -908,6 +909,56 @@ static void h_link_op(Conn *c, const char *body)
 	resp_ok(c);
 }
 
+/* Archivos → Leer (PDF, EPUB, CBZ, DOCX): la consola dibuja cada página con MuPDF y la manda como PNG.
+ * GET doc?p=…&pg=N&w=ancho (la página), doc?p=…&info=1 ({pages,title}), doc?p=…&q=…&from=N (buscar) */
+static void h_doc(Conn *c)
+{
+	char p[700], v[16];
+	bool d;
+	u64 sz;
+	if (!qget(c->query, "p", p, sizeof p) || !fsx_path_ok(p) || fsx_stat(p, &d, &sz) < 0 || d || rd_kind(p) < 0) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	int pages = 0;
+	if (qflag(c->query, "info")) {
+		char title[96];
+		if (!rd_web_info(p, &pages, title, sizeof title)) {
+			resp_err(c, 500, "doc_open");
+			return;
+		}
+		Buf b = {0};
+		buf_printf(&b, "{\"ok\":true,\"pages\":%d,\"title\":", pages);
+		buf_json_str(&b, title);
+		buf_puts(&b, "}");
+		resp_json(c, 200, &b);
+		free(b.p);
+		return;
+	}
+	char q[128];
+	if (qget(c->query, "q", q, sizeof q)) {
+		int hit = -1, next = -1, from = qget(c->query, "from", v, sizeof v) ? atoi(v) : 0;
+		if (!rd_web_find(p, q, from, &hit, &next, &pages)) {
+			resp_err(c, 500, "doc_open");
+			return;
+		}
+		Buf b = {0};
+		buf_printf(&b, "{\"ok\":true,\"hit\":%d,\"next\":%d,\"pages\":%d}", hit, next, pages);
+		resp_json(c, 200, &b);
+		free(b.p);
+		return;
+	}
+	int pg = qget(c->query, "pg", v, sizeof v) ? atoi(v) : 0, w = qget(c->query, "w", v, sizeof v) ? atoi(v) : 800;
+	u8 *png = NULL;
+	size_t n = 0;
+	if (!rd_web_page(p, pg, w, &png, &n, &pages)) {
+		resp_err(c, 500, "doc_page");
+		return;
+	}
+	resp(c, 200, "image/png", png, n, "Cache-Control: max-age=600\r\n");
+	free(png);
+}
+
 static void h_info(Conn *c)
 {
 	u64 fr = 0, tot = 0;
@@ -1592,6 +1643,8 @@ static void h_music(Conn *c, bool post)
 	buf_json_str(&b, m.artist);
 	buf_puts(&b, ",\"dir\":");
 	buf_json_str(&b, m.dir);
+	buf_puts(&b, ",\"name\":");
+	buf_json_str(&b, m.name);
 	buf_printf(&b, ",\"i\":%d,\"n\":%d,\"pos\":%lu,\"dur\":%lu,\"shuffle\":%s,\"repeat\":%d", m.idx, m.n, (unsigned long)m.pos_ms,
 	           (unsigned long)m.dur_ms, m.shuffle ? "true" : "false", m.repeat);
 	// de dónde es y su carátula: la de SoundCloud (su dirección) o la de la canción de la SD (api/cover)
@@ -2610,6 +2663,8 @@ static void route(Conn *c, const char *body)
 		h_unzip(c);
 	else if (strcmp(p, "zip_make") == 0 && post)
 		h_zip_make(c, body ? body : "");
+	else if (strcmp(p, "doc") == 0 && get)
+		h_doc(c);
 	else if (strcmp(p, "notifs") == 0 && get)
 		h_notifs(c);
 	else if (strcmp(p, "links") == 0 && get)
