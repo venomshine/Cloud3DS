@@ -77,11 +77,12 @@ void toast_draw_float(void);      // abajo, en una píldora (sobre páginas web)
 float toast_header_alpha(void);
 void banner_show(int ic, u32 col, const char *title, const char *text); // notificación estilo iOS (arriba, 6 s)   // 1 sin aviso; baja mientras el aviso ocupa la cabecera
 
-typedef struct { bool open; float anim; char title[64]; char msg[300]; char ok[24]; int ctx; bool danger; } Dialog;
+typedef struct { bool open; float anim; char title[64]; char msg[300]; char ok[24]; int ctx; bool danger; int icon; } Dialog; // icon: 0, o un icono en un círculo arriba (dialog_icon)
 extern Dialog g_dialog;
 void dialog_open(int ctx, const char *title, const char *msg, const char *ok, bool danger);
 int  dialog_update(void);               // 1 aceptar, 0 cancelar, -1 nada
 void dialog_draw(void);
+void dialog_icon(int ic);              // tras dialog_open: el icono en un círculo de color arriba
 
 // ------------------------------------------------------------ teclado del sistema
 bool kb_input(const char *hint, const char *initial, char *out, int outsz, bool multiline, bool password);

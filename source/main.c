@@ -7249,93 +7249,118 @@ static int segmented(float x, float y, float w, float h, const char *const *opts
 	return hit;
 }
 
-// botón que se enciende y apaga (para «Sistema aparte» y «Destacadas arriba»)
-static bool switch_chip(float x, float y, float w, float h, const char *label, bool on, bool focus)
+// como «segmented», pero al estilo de iOS: una pista gris y la elegida en una pastilla blanca que se desliza
+static int f_seg(float x, float y, float w, float h, const char *const *opts, int n, int cur, bool focus, float *pos)
 {
-	bool p = touch_in(x, y, w, h);
-	draw_rrect(x, y, w, h, h / 2, on ? col_alpha(T.accent, 0.22f) : p ? T.surface2 : T.bg);
+	if (*pos < 0 || g_a11y.reduce_motion)
+		*pos = cur;
+	else
+		*pos = approach(*pos, cur, 16);
+	draw_rrect(x, y, w, h, h / 2, FA(T.dark ? T.surface2 : col_lerp(T.bg, 0xFF000000, 0.06f)));
 	if (focus)
-		draw_rrect_outline(x, y, w, h, h / 2, 1.5f, T.accent);
-	float cx = x + 16, cy = y + h / 2;
-	draw_circle(cx, cy, 7, on ? T.accent : T.surface2);
-	if (on)
-		draw_icon(IC_CHECK, cx, cy, 9, T.on_fill);
-	text_draw_clip(label, x + 28, cy - text_lineh(TS_SUB) / 2, w - 34, TS_SUB, on ? T.text : T.text2);
-	return tap(x, y, w, h);
+		draw_rrect_outline(x - 2, y - 2, w + 4, h + 4, h / 2 + 2, 1.5f, FA(T.accent));
+	float sw = w / n, tx = x + *pos * sw + 2;
+	draw_shadow(tx, y + 3, sw - 4, h - 4, (h - 4) / 2, FA(col_alpha(T.shadow, 0.5f)));
+	draw_rrect(tx, y + 2, sw - 4, h - 4, (h - 4) / 2, FA(T.dark ? 0xFF4A4848 : 0xFFFFFFFF));
+	if (!T.dark)
+		draw_rrect_outline(tx, y + 2, sw - 4, h - 4, (h - 4) / 2, 0.75f, FA(RGBA(0, 0, 0, 18)));
+	int hit = -1;
+	for (int k = 0; k < n; k++) {
+		float sx = x + k * sw;
+		if (k != cur && touch_in(sx, y, sw, h))
+			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, (h - 4) / 2, FA(col_alpha(T.text, 0.06f)));
+		float on = fmaxf(0, 1 - fabsf(*pos - k));
+		text_draw_center_clip(opts[k], sx + sw / 2, y + (h - text_lineh(TS_SUB)) / 2, sw - 6, TS_SUB, FA(col_lerp(T.text2, T.text, on)));
+		if (tap(sx, y, sw, h))
+			hit = k;
+	}
+	return hit;
 }
 
 static void vs_draw(void)
 {
-	VS.anim = approach(VS.anim, VS.open ? 1 : 0, 16);
+	VS.anim = approach(VS.anim, VS.open ? 1 : 0, 14);
 	if (VS.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(VS.anim);
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-	const float X = 22, W = BOT_W - 44, SH = 24, LH = text_lineh(TS_SUB) + 1, RH = LH + SH + 6, TH = 28;
-	float h = 36 + 2 * RH + TH + 8 + 42, y = SCR_H - h - 6 + (1 - a) * 40;
-	draw_shadow(10, y + 3, BOT_W - 20, h, 16, col_alpha(T.shadow, a));
-	draw_surface(10, y, BOT_W - 20, h, 16, 1);
-	if (!VS.open)
-		return;
-	bool fresh = VS.just;
+	g_sheets_now++;
+	static float p_view = -1, p_sort = -1, p_group = -1, sw_a[2] = {-1, -1}, dir_r;
+	float y = f_sheet_bg(VS.anim, SCR_H - 20);
+	bool fresh = VS.just, live = VS.open && !fresh;
 	VS.just = false;
-	// filas para la cruceta: 0 vista, 1 ordenar, 2 agrupar, 3 interruptores, 4 cerrar
-	if (U.buttons && !fresh) {
+	if (fresh)
+		p_view = p_sort = p_group = sw_a[0] = sw_a[1] = -1;
+	// filas para la cruceta: 0 vista, 1 ordenar, 2 agrupar, 3 y 4 los interruptores
+	if (U.buttons && live) {
 		if (g_krepeat & KEY_DOWN) VS.sel = (VS.sel + 1) % 5;
 		if (g_krepeat & KEY_UP) VS.sel = (VS.sel + 4) % 5;
 	}
-	int lr = U.buttons && !fresh ? ((g_krepeat & KEY_RIGHT) ? 1 : (g_krepeat & KEY_LEFT) ? -1 : 0) : 0;
-	bool A = U.buttons && !fresh && (g_kdown & KEY_A);
-	// cabecera: título y, a la derecha, lista o iconos
-	text_draw(_("Vista y orden"), X, y + 12, TS_BODY, T.text);
+	int lr = U.buttons && live ? ((g_krepeat & KEY_RIGHT) ? 1 : (g_krepeat & KEY_LEFT) ? -1 : 0) : 0;
+	bool A = U.buttons && live && (g_kdown & KEY_A);
+	float sa = ease_out_cubic(VS.anim);
+	// cada bloque entra un poco después que el anterior
+#define VS_IN(i) (g_fa = sa * f_stagger(VS.anim, i))
+	VS_IN(0);
+	text_draw_clip(_("Vista y orden"), 20, y + 16, 150, 0.56f, FA(T.text));
 	const char *VIEW[2] = {_("Lista"), _("Iconos")};
-	int hit = segmented(X + W - 130, y + 8, 130, SH, VIEW, 2, V.f_grid, U.buttons && VS.sel == 0);
-	if (!fresh && (hit >= 0 || (VS.sel == 0 && (lr || A))))
+	int hit = f_seg(BOT_W - 20 - 120, y + 14, 120, 24, VIEW, 2, V.f_grid, U.buttons && VS.sel == 0, &p_view);
+	if (live && (hit >= 0 || (VS.sel == 0 && (lr || A))))
 		f_set_view(-1, -1, -1, hit >= 0 ? hit : !V.f_grid);
-	float ry = y + 38;
-	// ordenar por, y al lado el sentido
+	// ordenar por, y al lado el sentido (la flecha gira al cambiarlo)
+	VS_IN(1);
+	char cap[48];
+	util_strlcpy(cap, _("Ordenar por"), sizeof cap);
+	f_upper(cap);
+	f_caps(cap, 20, y + 50, BOT_W - 40);
 	const char *SORT[4] = {_("Nombre"), _("Fecha"), _("Tamaño"), _("Tipo")};
-	text_draw(_("Ordenar por"), X, ry, TS_SUB, T.text3);
-	float dw = 40;
-	hit = segmented(X, ry + LH, W - dw - 6, SH, SORT, 4, V.f_sort, U.buttons && VS.sel == 1);
-	if (!fresh && (hit >= 0 || (VS.sel == 1 && lr)))
+	hit = f_seg(16, y + 64, BOT_W - 32 - 40, 26, SORT, 4, V.f_sort, U.buttons && VS.sel == 1, &p_sort);
+	if (live && (hit >= 0 || (VS.sel == 1 && lr)))
 		f_set_view(hit >= 0 ? hit : (V.f_sort + lr + 4) % 4, -1, -1, -1);
-	float dx = X + W - dw;
-	bool dp = touch_in(dx, ry + LH, dw, SH);
-	draw_rrect(dx, ry + LH, dw, SH, SH / 2, dp ? T.surface2 : T.bg);
-	draw_icon(V.f_desc ? IC_DOWN : IC_UP, dx + dw / 2, ry + LH + SH / 2, 14, T.accent);
-	if (!fresh && (tap(dx, ry + LH, dw, SH) || (VS.sel == 1 && A)))
+	float dx = BOT_W - 16 - 34;
+	bool dp = live && touch_in(dx, y + 64, 34, 26);
+	draw_shadow(dx, y + 66, 34, 26, 13, FA(col_alpha(T.shadow, 0.5f)));
+	draw_surface(dx, y + 64 + (dp ? 1 : 0), 34, 26, 13, g_fa);
+	dir_r = g_a11y.reduce_motion ? V.f_desc : approach(dir_r, V.f_desc, 14);
+	float s = 1 - 2 * dir_r; // de ↑ a ↓ encogiéndose y dándose la vuelta
+	draw_icon(dir_r < 0.5f ? IC_UP : IC_DOWN, dx + 17, y + 77 + (dp ? 1 : 0), 12 * fmaxf(0.25f, fabsf(s)), FA(T.text));
+	if (live && (tap(dx, y + 64, 34, 26) || (VS.sel == 1 && A)))
 		f_set_view(-1, !V.f_desc, -1, -1);
-	ry += RH;
 	// agrupar por
+	VS_IN(2);
+	util_strlcpy(cap, _("Agrupar por"), sizeof cap);
+	f_upper(cap);
+	f_caps(cap, 20, y + 102, BOT_W - 40);
 	const char *GROUP[5] = {_("Ninguno"), _("Tipo"), _("Fecha"), _("Tamaño"), _("Color")};
-	text_draw(_("Agrupar por"), X, ry, TS_SUB, T.text3);
-	hit = segmented(X, ry + LH, W, SH, GROUP, 5, V.f_group, U.buttons && VS.sel == 2);
-	if (!fresh && (hit >= 0 || (VS.sel == 2 && lr)))
+	hit = f_seg(16, y + 116, BOT_W - 32, 26, GROUP, 5, V.f_group, U.buttons && VS.sel == 2, &p_group);
+	if (live && (hit >= 0 || (VS.sel == 2 && lr)))
 		f_set_view(-1, -1, hit >= 0 ? hit : (V.f_group + lr + 5) % 5, -1);
-	ry += RH + 2;
-	// interruptores
-	static int col;
-	if (VS.sel == 3 && lr)
-		col = !col;
-	float hw = (W - 6) / 2;
-	if (!fresh && (switch_chip(X, ry, hw, TH, _("Separar sistema"), V.f_sysapart, U.buttons && VS.sel == 3 && col == 0) || (VS.sel == 3 && col == 0 && A)))
-		f_toggle(&G.f_sysapart);
-	if (!fresh && (switch_chip(X + hw + 6, ry, hw, TH, _("Destacados primero"), V.f_pin, U.buttons && VS.sel == 3 && col == 1) || (VS.sel == 3 && col == 1 && A)))
-		f_toggle(&G.f_pin);
-	// cerrar
-	float by = y + h - 38;
-	bool bp = touch_in(X, by, W, 30);
-	draw_rrect(X, by, W, 30, 15, bp || (U.buttons && VS.sel == 4) ? T.surface2 : T.bg);
-	if (U.buttons && VS.sel == 4)
-		draw_rrect_outline(X, by, W, 30, 15, 1.5f, T.accent);
-	char cl[48];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
-	text_draw_center(cl, BOT_W / 2, by + (30 - text_lineh(TS_BODY)) / 2, TS_BODY, T.text);
-	if (!fresh && (tap(X, by, W, 30) || (VS.sel == 4 && A) || (g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)))
+	// los dos interruptores, en una tarjeta
+	VS_IN(3);
+	const float cx = 16, cw = BOT_W - 32, cy = y + 154;
+	draw_shadow(cx, cy + 2, cw, 60, 12, FA(col_alpha(T.shadow, 0.6f)));
+	draw_surface(cx, cy, cw, 60, 12, g_fa);
+	const char *SWL[2] = {_("Separar sistema"), _("Destacados primero")};
+	bool on[2] = {V.f_sysapart, V.f_pin};
+	for (int j = 0; j < 2; j++) {
+		float ry = cy + j * 30;
+		if (j)
+			draw_rect(cx + 12, ry, cw - 24, 1, FA(T.divider));
+		bool me = U.buttons && VS.sel == 3 + j;
+		if ((live && touch_in(cx, ry, cw, 30)) || me)
+			f_hl(cx + 3, ry + 2, cw - 6, 26, 8, me);
+		text_draw_clip(SWL[j], cx + 12, ry + (30 - text_lineh(TS_BODY)) / 2, cw - 70, TS_BODY, FA(T.text));
+		sw_a[j] = sw_a[j] < 0 || g_a11y.reduce_motion ? on[j] : approach(sw_a[j], on[j], 14);
+		toggle(cx + cw - 48, ry + 5, sw_a[j]);
+		if (live && (tap(cx, ry, cw, 30) || (me && (A || lr))))
+			f_toggle(j ? &G.f_pin : &G.f_sysapart);
+	}
+#undef VS_IN
+	g_fa = 1;
+	if (live && ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)))
 		VS.open = false;
-	g_kdown &= ~(KEY_A | KEY_B);
-	g_touch.up = false;
+	if (live) {
+		g_kdown &= ~(KEY_A | KEY_B);
+		g_touch.up = false;
+	}
 }
 
 // menú pequeño que sale del botón «+» de arriba: carpeta o documento de texto, y Cerrar
@@ -7599,45 +7624,47 @@ static void f_new_menu(void)
 
 static void pm_draw(void)
 {
-	PM.anim = approach(PM.anim, PM.open ? 1 : 0, 18);
+	PM.anim = approach(PM.anim, PM.open ? 1 : 0, 16);
 	if (PM.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(PM.anim);
-	draw_rect(0, VIEW_Y, BOT_W, SCR_H - VIEW_Y, col_alpha(T.dim, a * 0.75f));
+	float a = ease_out_cubic(PM.anim), k = g_a11y.reduce_motion ? a : ease_out_back(PM.anim);
+	draw_rect(0, VIEW_Y, BOT_W, SCR_H - VIEW_Y, col_alpha(T.dim, a * 0.6f));
 	enum { N = 2 };
 	static const IconId IC[N] = {IC_FOLDER, IC_NOTE};
-	const u32 C[N] = {T.warn, T.accent};
 	const char *L[N] = {_("Carpeta nueva"), _("Documento de texto")};
 	char where[160];
 	const char *nm = strrchr(F.path, '/');
 	snprintf(where, sizeof where, _("En «%s»"), nm && nm[1] ? nm + 1 : "SD");
 	const char *S[N] = {where, _("Archivo .txt en blanco")};
-	const float W = 214, RH = 40, x = BOT_W - 8 - W, y = 34 - (1 - a) * 8, H = N * RH + 12;
-	draw_shadow(x, y + 4, W, H, 14, col_alpha(T.shadow, a));
-	draw_surface(x, y, W, H, 14, 1);
-	if (!PM.open)
-		return;
-	bool fresh = PM.just;
+	// sale del «+»: baja un poco desde arriba a la derecha y se asienta con un rebote
+	const float W = 220, RH = 44, x = BOT_W - 8 - W, H = N * RH + 8;
+	float y = 32 - (1 - k) * 10;
+	g_fa = a;
+	draw_shadow(x, y + 4, W, H, 16, FA(T.shadow));
+	draw_surface(x, y, W, H, 16, a);
+	bool fresh = PM.just, live = PM.open && !fresh;
 	PM.just = false;
-	if (fresh)
-		return; // el toque que lo abrió no cuenta
-	if (U.buttons) {
-		if (g_krepeat & (KEY_DOWN | KEY_UP))
-			PM.sel = (PM.sel + 1) % N;
-	}
+	if (U.buttons && live && (g_krepeat & (KEY_DOWN | KEY_UP)))
+		PM.sel = (PM.sel + 1) % N;
 	int run = -1;
 	for (int i = 0; i < N; i++) {
-		float ry = y + 6 + i * RH;
-		bool hl = touch_in(x + 6, ry, W - 12, RH) || (U.buttons && PM.sel == i);
-		if (hl)
-			draw_rrect(x + 6, ry, W - 12, RH, 10, T.surface2);
-		draw_rrect(x + 14, ry + 6, 28, 28, 9, col_alpha(C[i], 0.16f));
-		draw_icon(IC[i], x + 28, ry + 20, 14, C[i]);
-		text_draw_clip(L[i], x + 52, ry + 5, W - 62, 0.44f, T.text);
-		text_draw_clip(S[i], x + 52, ry + 22, W - 62, TS_SUB, T.text3);
-		if (tap(x + 6, ry, W - 12, RH) || (U.buttons && PM.sel == i && (g_kdown & KEY_A)))
+		float ry = y + 4 + i * RH, e = f_stagger(PM.anim, i);
+		g_fa = a * e;
+		if (i)
+			draw_rect(x + 50, ry, W - 60, 1, FA(T.divider));
+		bool me = U.buttons && PM.sel == i;
+		if ((live && touch_in(x + 4, ry, W - 8, RH)) || me)
+			f_hl(x + 4, ry + 2, W - 8, RH - 4, 10, me);
+		float dx = (1 - e) * 8;
+		ui_tile(NULL, IC[i], x + 12 + dx, ry + 7, 30, g_fa);
+		text_draw_clip(L[i], x + 52 + dx, ry + 6, W - 62, TS_BODY, FA(T.text));
+		text_draw_clip(S[i], x + 52 + dx, ry + 23, W - 62, TS_SUB, FA(T.text3));
+		if (live && (tap(x + 4, ry, W - 8, RH) || (me && (g_kdown & KEY_A))))
 			run = i;
 	}
+	g_fa = 1;
+	if (!live)
+		return; // el toque que lo abrió no cuenta
 	if ((g_kdown & (KEY_B | KEY_X)) || (g_touch.up && !g_touch.drag && !(g_touch.sx >= x && g_touch.sx < x + W && g_touch.sy >= y && g_touch.sy < y + H)))
 		PM.open = false;
 	else if (run == 0)
@@ -7797,6 +7824,7 @@ static void ms_ask_delete(void)
 	else
 		snprintf(msg, sizeof msg, _("%d elementos irán a la papelera. Podrás recuperarlos durante %d días."), MS.n, TRASH_DAYS);
 	dialog_open(DLG_FDELMULTI, _("¿Eliminar?"), msg, _("Eliminar"), true);
+	dialog_icon(IC_TRASH);
 }
 
 // menú de acciones de la selección (Y) y colores para destacar varios a la vez
@@ -7877,6 +7905,71 @@ static int sheet_list(bool *open, bool *just, float *anim, int *sel, const char 
 	return run;
 }
 
+// las hojas de Archivos: suben con un pequeño rebote, arriba el título (o el icono y el nombre de lo que es)
+// y las opciones en una tarjeta agrupada que entran una tras otra. Devuelve la elegida o -1
+static int f_sheet_list(bool *open, bool *just, float *anim, int *sel, const FEnt *head, const Texture *thumb, const char *title,
+                        const char *sub, const IconId *ic, const char *const *lab, const u32 *col, int n)
+{
+	*anim = approach(*anim, *open ? 1 : 0, 14);
+	if (*anim < 0.01f)
+		return -1;
+	g_sheets_now++;
+	const float RH = n >= 6 ? 29 : 34, top = head ? 60 : 44;
+	float y = f_sheet_bg(*anim, top + n * RH + 16);
+	bool fresh = *just, live = *open && !fresh;
+	*just = false;
+	g_fa = ease_out_cubic(*anim);
+	if (head) {
+		IconId hic;
+		u32 hcol;
+		f_kind(head, &hic, &hcol);
+		f_sheet_head(18, y + 18, hic, hcol, thumb, title, sub, BOT_W - 36);
+	} else {
+		float rw = sub && *sub ? text_width(sub, TS_SUB) + 12 : 0;
+		text_draw_clip(title, 20, y + 16, BOT_W - 40 - rw, 0.56f, FA(T.text));
+		if (rw)
+			text_draw_right(sub, BOT_W - 20, y + 20, TS_SUB, FA(T.text3));
+	}
+	if (*sel >= n)
+		*sel = 0;
+	if (U.buttons && live && n) {
+		if (g_krepeat & KEY_DOWN) *sel = (*sel + 1) % n;
+		if (g_krepeat & KEY_UP) *sel = (*sel + n - 1) % n;
+	}
+	int run = f_opts(14, y + top, BOT_W - 28, RH, n, ic, lab, col, NULL, *sel, live, *anim);
+	g_fa = 1;
+	if (!live)
+		return -1;
+	if (U.buttons && n && (g_kdown & KEY_A))
+		run = *sel;
+	if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y)) // con Y se abren casi todas: Y también las cierra
+		*open = false, run = -1;
+	else if (run >= 0)
+		*open = false;
+	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+	g_touch.up = false;
+	return run;
+}
+
+// un FEnt de paso con solo el nombre, para sacar el icono y el color de su tipo
+static const FEnt *f_fake(const char *name, bool dir)
+{
+	static FEnt e;
+	memset(&e, 0, sizeof e);
+	util_strlcpy(e.name, name, sizeof e.name);
+	e.dir = dir;
+	return &e;
+}
+
+// la miniatura del elemento elegido, si es él
+static const Texture *f_sel_thumb(const char *name)
+{
+	const FEnt *e = f_selected();
+	if (!e || strcmp(e->name, name))
+		return NULL;
+	return th_get(F.v[F.sel].idx);
+}
+
 static void ma_draw(void)
 {
 	int acts[6], n = 0;
@@ -7895,9 +7988,11 @@ static void ma_draw(void)
 		if (ms_cias())
 			acts[n] = FA_INSTALL, ic[n] = IC_DOWNLOAD, lab[n] = _("Instalar"), col[n++] = T.ok;
 	}
-	char t[48];
+	char t[48], sz[24];
 	snprintf(t, sizeof t, MS.n == 1 ? _("1 seleccionado") : _("%d seleccionados"), MS.n);
-	int r = sheet_list(&MA.open, &MA.just, &MA.anim, &MA.sel, t, ic, lab, col, n);
+	int nd;
+	util_fmt_size(sz, sizeof sz, ms_size(&nd));
+	int r = f_sheet_list(&MA.open, &MA.just, &MA.anim, &MA.sel, NULL, NULL, t, sz, ic, lab, col, n);
 	if (r >= 0)
 		ms_do(acts[r]);
 }
@@ -7905,41 +8000,54 @@ static void ma_draw(void)
 static void mc_draw(void)
 {
 	static const u32 MK[7] = {0, 0xFF4444EF, 0xFF1673F9, 0xFF08B3EA, 0xFF5EC522, 0xFFF6823B, 0xFFF755A8};
-	MC.anim = approach(MC.anim, MC.open ? 1 : 0, 16);
+	MC.anim = approach(MC.anim, MC.open ? 1 : 0, 14);
 	if (MC.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(MC.anim);
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-	float h = 120, y = SCR_H - h - 6 + (1 - a) * 40;
-	draw_shadow(10, y + 3, BOT_W - 20, h, 16, col_alpha(T.shadow, a));
-	draw_surface(10, y, BOT_W - 20, h, 16, 1);
-	if (!MC.open)
-		return;
-	bool fresh = MC.just;
+	g_sheets_now++;
+	float y = f_sheet_bg(MC.anim, 150);
+	bool fresh = MC.just, live = MC.open && !fresh;
 	MC.just = false;
-	text_draw_center(_("Destacar con un color"), BOT_W / 2, y + 10, TS_BODY, T.text);
-	if (U.buttons && !fresh && (g_krepeat & (KEY_LEFT | KEY_RIGHT)))
+	g_fa = ease_out_cubic(MC.anim);
+	text_draw_clip(_("Destacar con un color"), 20, y + 16, BOT_W - 40, 0.56f, FA(T.text));
+	char t[48];
+	snprintf(t, sizeof t, MS.n == 1 ? _("1 seleccionado") : _("%d seleccionados"), MS.n);
+	text_draw_clip(t, 20, y + 38, BOT_W - 40, TS_SUB, FA(T.text3));
+	// los siete en una tarjeta; el elegido, con un aro
+	const float cx0 = 14, cw = BOT_W - 28, cy = y + 62;
+	draw_shadow(cx0, cy + 2, cw, 52, 14, FA(col_alpha(T.shadow, 0.6f)));
+	draw_surface(cx0, cy, cw, 52, 14, g_fa);
+	if (U.buttons && live && (g_krepeat & (KEY_LEFT | KEY_RIGHT)))
 		MC.sel = (MC.sel + ((g_krepeat & KEY_RIGHT) ? 1 : 6)) % 7;
+	static float ring_x = -1;
 	int pick = -1;
+	const float step = (cw - 44) / 6;
 	for (int k = 0; k < 7; k++) {
-		float cx = BOT_W / 2 + (k - 3) * 36, cy = y + 50;
-		if (U.buttons && MC.sel == k)
-			draw_circle(cx, cy, 15, T.text);
-		draw_circle(cx, cy, 13, k ? MK[k] : T.surface2);
-		if (!k)
-			draw_line(cx - 6, cy + 6, cx + 6, cy - 6, 1.6f, T.text3);
-		if (!fresh && (tap(cx - 16, cy - 16, 32, 32) || (U.buttons && MC.sel == k && (g_kdown & KEY_A))))
+		float dx = cx0 + 22 + k * step, dcy = cy + 26;
+		float pk = f_stagger(MC.anim, k), r = 11 * (g_a11y.reduce_motion ? 1 : ease_out_back(pk));
+		bool pr = live && touch_in(dx - step / 2, cy, step, 52);
+		if (pr)
+			r *= 0.9f;
+		if (r > 0.5f) {
+			draw_circle(dx, dcy, r, FA(k ? MK[k] : T.surface2));
+			if (!k)
+				draw_line(dx - r * 0.45f, dcy + r * 0.45f, dx + r * 0.45f, dcy - r * 0.45f, 1.4f, FA(T.text3));
+		}
+		if (live && (tap(dx - step / 2, cy, step, 52) || (U.buttons && MC.sel == k && (g_kdown & KEY_A))))
 			pick = k;
 	}
-	float by = y + h - 38;
-	draw_rrect(18, by, BOT_W - 36, 30, 15, touch_in(18, by, BOT_W - 36, 30) ? T.surface2 : T.bg);
-	char cl[48];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
-	text_draw_center(cl, BOT_W / 2, by + (30 - text_lineh(TS_BODY)) / 2, TS_BODY, T.text2);
+	if (U.buttons) { // el aro se desliza hasta el que toca
+		float tx = cx0 + 22 + MC.sel * step;
+		ring_x = (ring_x < 0 || g_a11y.reduce_motion || fresh) ? tx : approach(ring_x, tx, 18);
+		draw_ring(ring_x, cy + 26, 15, 1.8f, FA(T.text));
+	}
+	text_draw_center(_("Sin color"), cx0 + 22, cy + 58, 0.32f, FA(T.text3));
+	g_fa = 1;
+	if (!live)
+		return;
 	if (pick >= 0) {
 		MC.open = false;
 		ms_color(pick);
-	} else if (!fresh && (tap(18, by, BOT_W - 36, 30) || (g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y))) {
+	} else if ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)) {
 		MC.open = false;
 	}
 	g_kdown &= ~(KEY_A | KEY_B);
@@ -7962,8 +8070,10 @@ static void hs_draw(void)
 	static const IconId ic[2] = {IC_CHECK, IC_DOWNLOAD};
 	const char *lab[2] = {_("Comparar con un valor"), _("Guardar .sha256 junto al archivo")};
 	bool done = HJ.st == HASH_DONE && !strcmp(HJ.path, HS.path);
-	const u32 col[2] = {done ? T.accent : T.text3, done ? T.text : T.text3};
-	int r = sheet_list(&HS.open, &HS.just, &HS.anim, &HS.sel, nm ? nm + 1 : HS.path, ic, lab, col, 2);
+	const u32 col[2] = {done ? T.text : T.text3, done ? T.text : T.text3};
+	const char *bn = nm ? nm + 1 : HS.path;
+	int r = f_sheet_list(&HS.open, &HS.just, &HS.anim, &HS.sel, f_fake(bn, false), f_sel_thumb(bn), bn,
+	                     done ? _("MD5 y SHA-256 listos") : _("MD5 y SHA-256"), ic, lab, col, 2);
 	if (r >= 0 && !done) {
 		toast_icon(_("El cálculo aún no ha terminado"), IC_CLOCK, T.text2);
 		HS.open = true; // la hoja sigue abierta
@@ -7979,50 +8089,72 @@ static void hs_draw(void)
 }
 
 // pantalla de arriba: el archivo, el progreso y luego los dos valores y si coinciden
+static void f_type_text(const FEnt *e, char *out, size_t n);
+static void f_top_cols(float y, const char *const *k, const char *const *v, const u32 *c, int n, float a);
+
 static void hash_top(float a)
 {
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 14, W = CARD_W - 28;
 	bool mine = !strcmp(HJ.path, HS.path);
 	const char *nm = strrchr(HS.path, '/');
-	char sz[24];
+	nm = nm ? nm + 1 : HS.path;
+	IconId ic;
+	u32 col;
+	f_kind(f_fake(nm, false), &ic, &col);
+	char cap[48], sz[24];
+	util_strlcpy(cap, _("MD5 y SHA-256"), sizeof cap);
+	f_upper(cap);
 	util_fmt_size(sz, sizeof sz, mine ? HJ.size : 0);
-	float y = y0 + 10;
-	draw_icon(IC_SHIELD, X + 8, y + 8, 15, col_alpha(T.accent, a));
-	text_draw_clip(nm ? nm + 1 : HS.path, X + 24, y, W - 24 - text_width(sz, TS_SUB) - 10, TS_TITLE, col_alpha(T.text, a));
-	text_draw_right(sz, X + W, y + 3, TS_SUB, col_alpha(T.text3, a));
-	y += 26;
-	if (!mine || HJ.st == HASH_RUN) {
+	static float shown;
+	if (!mine || HJ.st == HASH_RUN || HJ.st == HASH_ERR) { // calculando: el archivo en grande y la barra que avanza
 		float f = mine && HJ.size ? (float)HJ.done / HJ.size : 0;
+		shown = g_a11y.reduce_motion ? f : approach(shown, f, 8);
+		const float PS = 100, px = 26, py = BODY_Y + 6;
+		draw_tile_body(px, py, PS, a);
+		draw_icon(ic, px + PS / 2, py + PS / 2, PS * 0.42f, col_alpha(col, a));
+		float tx = px + PS + 20, tw = TOP_W - 26 - tx, y = py + 4;
+		text_draw_clip(cap, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+		y += 13;
+		text_draw_clip(nm, tx, y, tw, 0.72f, col_alpha(T.text, a));
+		y += text_lineh(0.72f) + 1;
 		char t[64];
-		snprintf(t, sizeof t, _("Calculando… %d %%"), (int)(f * 100));
-		text_draw(t, X, y, TS_BODY, col_alpha(T.text2, a));
-		draw_rrect(X, y + 24, W, 6, 3, col_alpha(T.surface2, a));
-		draw_rrect(X, y + 24, fmaxf(6, W * f), 6, 3, col_alpha(T.accent, a));
-		wrap_center(_("Puedes seguir usando la consola mientras se calcula."), TOP_W / 2, y + 44, W, TS_SUB, 2, col_alpha(T.text3, a));
+		bool err = mine && HJ.st == HASH_ERR;
+		if (err)
+			util_strlcpy(t, _("No se pudo leer el archivo"), sizeof t);
+		else
+			snprintf(t, sizeof t, _("Calculando… %d %%"), (int)(f * 100));
+		text_draw_clip(t, tx, y, tw, TS_BODY, col_alpha(err ? T.danger : T.text2, a));
+		y += text_lineh(TS_BODY) + 8;
+		if (mine)
+			ui_chip(tx, y, sz, IC_FILE, true, T.text2, 0, true, a);
+		if (err)
+			return;
+		const float cy = BODY_Y + 118, cw = TOP_W - 52;
+		draw_shadow(26, cy + 3, cw, 36, 14, col_alpha(T.shadow, a));
+		draw_surface(26, cy, cw, 36, 14, a);
+		char p[16];
+		snprintf(p, sizeof p, "%d %%", (int)(f * 100));
+		float pw = text_width(p, TS_SUB);
+		text_draw_clip(_("Puedes seguir usando la consola mientras se calcula."), 40, cy + 5, cw - 28 - pw - 10, TS_SUB, col_alpha(T.text2, a));
+		text_draw_right(p, 26 + cw - 14, cy + 5, TS_SUB, col_alpha(T.text, a));
+		draw_metal_bar(40, cy + 24, cw - 28, 5, shown, a);
 		return;
 	}
-	if (HJ.st == HASH_ERR) {
-		text_draw(_("No se pudo leer el archivo"), X, y, TS_BODY, col_alpha(T.danger, a));
-		return;
-	}
-	// en dos columnas: el nombre a la izquierda y el valor a la derecha
-	const float VX = X + 62, LH = text_lineh(TS_BODY) + 2;
-	float dy = (text_lineh(TS_BODY) - text_lineh(TS_SUB)) / 2;
-	text_draw("MD5", X, y + dy, TS_SUB, col_alpha(T.text3, a));
-	text_draw(HJ.md5, VX, y, TS_BODY, col_alpha(T.text, a));
-	y += LH + 4;
-	text_draw("SHA-256", X, y + dy, TS_SUB, col_alpha(T.text3, a));
-	char h1[33], h2[33];
-	memcpy(h1, HJ.sha, 32), h1[32] = 0;
-	memcpy(h2, HJ.sha + 32, 32), h2[32] = 0;
-	text_draw(h1, VX, y, TS_BODY, col_alpha(T.text, a));
-	text_draw(h2, VX, y + LH, TS_BODY, col_alpha(T.text, a));
-	y += 2 * LH + 6;
-	// lo que dice «Comparar» manda; si no, el .md5/.sha256 de al lado
-	int chk = HS.cmp != HCHK_NONE ? HS.cmp : HJ.check;
+	shown = 0;
+	// listo: el archivo en pequeño, si coincide y los valores en una tarjeta
+	static float in; // los valores aparecen con un pequeño desliz
+	static u32 for_job;
+	u32 job = (u32)HJ.size ^ (u32)strlen(HJ.path) ^ (u32)(HS.cmp * 31);
+	if (for_job != job)
+		for_job = job, in = 0;
+	in = g_a11y.reduce_motion ? 1 : approach(in, 1, 8);
+	float k = ease_out_cubic(in);
+	const float px = 26, py = BODY_Y + 6, PS = 56;
+	draw_tile_body(px, py, PS, a);
+	draw_icon(ic, px + PS / 2, py + PS / 2, PS * 0.42f, col_alpha(col, a));
+	float tx = px + PS + 14, tw = TOP_W - 26 - tx;
+	text_draw_clip(cap, tx, py + 2, tw, TS_CAPS, col_alpha(T.text3, a));
+	text_draw_clip(nm, tx, py + 15, tw - text_width(sz, TS_SUB) - 10, 0.62f, col_alpha(T.text, a));
+	int chk = HS.cmp != HCHK_NONE ? HS.cmp : HJ.check; // lo que dice «Comparar» manda; si no, el .md5/.sha256 de al lado
 	if (chk != HCHK_NONE) {
 		char t[200];
 		if (HS.cmp != HCHK_NONE)
@@ -8030,11 +8162,23 @@ static void hash_top(float a)
 		else
 			snprintf(t, sizeof t, chk == HCHK_OK ? _("Coincide con %s") : _("No coincide con %s"), HJ.check_file);
 		u32 c = chk == HCHK_OK ? T.ok : T.danger;
-		y = fminf(y, y0 + h - 30);
-		draw_rrect(X, y, W, 22, 11, col_alpha(c, 0.16f * a));
-		draw_icon(chk == HCHK_OK ? IC_CHECK : IC_CLOSE, X + 14, y + 11, 12, col_alpha(c, a));
-		text_draw_clip(t, X + 28, y + 11 - text_lineh(TS_SUB) / 2, W - 36, TS_SUB, col_alpha(c, a));
-	}
+		float s = g_a11y.reduce_motion ? 1 : ease_out_back(in);
+		ui_chip(tx, py + 38 + (1 - s) * 6, t, chk == HCHK_OK ? IC_CHECK : IC_CLOSE, true, c, col_lerp(T.bg, c, 0.14f), true, a * k);
+	} else
+		ui_chip(tx, py + 38, sz, IC_FILE, true, T.text2, 0, true, a);
+	const float cy = BODY_Y + 76 + (1 - k) * 8, cw = TOP_W - 52, VX = 110;
+	float ca = a * k;
+	draw_shadow(26, cy + 3, cw, 78, 14, col_alpha(T.shadow, ca));
+	draw_surface(26, cy, cw, 78, 14, ca);
+	text_draw("MD5", 40, cy + 9, TS_CAPS, col_alpha(T.text3, ca));
+	text_draw_clip(HJ.md5, VX, cy + 7, 26 + cw - 14 - VX, TS_SUB, col_alpha(T.text, ca));
+	draw_rect(40, cy + 27, cw - 28, 1, col_alpha(T.divider, ca));
+	text_draw("SHA-256", 40, cy + 37, TS_CAPS, col_alpha(T.text3, ca));
+	char h1[33], h2[33];
+	memcpy(h1, HJ.sha, 32), h1[32] = 0;
+	memcpy(h2, HJ.sha + 32, 32), h2[32] = 0;
+	text_draw_clip(h1, VX, cy + 35, 26 + cw - 14 - VX, TS_SUB, col_alpha(T.text, ca));
+	text_draw_clip(h2, VX, cy + 52, 26 + cw - 14 - VX, TS_SUB, col_alpha(T.text, ca));
 }
 
 static float info_row(float x, float y, float w, const char *k, const char *v, u32 vc, float a);
@@ -8083,64 +8227,90 @@ static void zs_extract(bool new_dir)
 
 static void zs_draw(void)
 {
-	ZS.anim = approach(ZS.anim, ZS.open ? 1 : 0, 16);
+	ZS.anim = approach(ZS.anim, ZS.open ? 1 : 0, 12);
 	if (ZS.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(ZS.anim), y0 = (1 - a) * 40;
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-	draw_rrect(6, y0 + 6, BOT_W - 12, SCR_H - 12, 16, T.surface);
-	if (!ZS.open)
-		return;
-	bool fresh = ZS.just;
+	g_sheets_now++;
+	// entra como una carpeta más: desde la derecha, sobre la lista
+	float a = ease_out_cubic(ZS.anim), dx = g_a11y.reduce_motion ? 0 : (1 - a) * 40;
+	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a * 0.5f));
+	draw_rect(dx, 0, BOT_W, SCR_H, col_alpha(T.bg, a));
+	bool fresh = ZS.just, live = ZS.open && !fresh;
 	ZS.just = false;
+	g_fa = a;
 	const char *nm = strrchr(ZS.path, '/');
+	nm = nm ? nm + 1 : ZS.path;
+	// cabecera: ‹ y el nombre del ZIP (tocándola o con B se cierra)
+	bool bp = live && touch_in(0, 0, 200, VIEW_Y);
+	float tw = fminf(text_width(nm, TS_TITLE), BOT_W - 60);
+	if (bp)
+		draw_rrect(dx + 6, 4, tw + 36, 24, 12, FA(T.surface));
+	draw_icon(IC_CHEV_LEFT, dx + 20, 16, 14, FA(T.accent));
+	text_draw_clip(nm, dx + 32, 7, BOT_W - 60, TS_TITLE, FA(T.text));
 	char c[48];
-	snprintf(c, sizeof c, ZS.z.n == 1 ? _("1 elemento") : _("%d elementos"), ZS.z.nfiles + ZS.z.ndirs);
-	bool xp = touch_in(6, 6, 170, 28);
-	draw_icon(IC_CHEV_LEFT, 22, y0 + 22, 13, xp ? T.text : T.text2);
-	text_draw_clip(nm ? nm + 1 : ZS.path, 34, y0 + 13, BOT_W - 60 - text_width(c, TS_SUB) - 30, TS_TITLE, T.text);
-	text_draw_right(c, BOT_W - 18, y0 + 17, TS_SUB, T.text3);
-	// lo de primer nivel
-	const float RH = 32, LY = 40, LH = SCR_H - 12 - 44 - LY;
-	if (g_touch.held && g_touch.drag && g_touch.sy >= LY && g_touch.sy < LY + LH)
+	snprintf(c, sizeof c, ZS.z.nfiles + ZS.z.ndirs == 1 ? _("1 elemento") : _("%d elementos"), ZS.z.nfiles + ZS.z.ndirs);
+	f_upper(c);
+	f_caps(c, dx + 24, 36, BOT_W - 48);
+	// lo de primer nivel, en una tarjeta, entrando uno tras otro
+	const float RH = 36, LY = 52, BY = SCR_H - 10 - 34, LH = BY - 14 - LY;
+	if (live && g_touch.held && g_touch.drag && g_touch.sy >= LY && g_touch.sy < LY + LH)
 		ZS.off -= g_touch.y - g_touch.py;
-	if (U.buttons && (g_krepeat & (KEY_UP | KEY_DOWN)))
+	if (live && U.buttons && (g_krepeat & (KEY_UP | KEY_DOWN)))
 		ZS.off += (g_krepeat & KEY_DOWN) ? RH : -RH;
-	ZS.off = clampf(ZS.off, 0, fmaxf(0, ZS.n * RH - LH));
-	gfx_clip(0, LY, BOT_W, LH);
+	ZS.off = clampf(ZS.off, 0, fmaxf(0, ZS.n * RH + 6 - LH));
+	gfx_clip(0, LY - 4, BOT_W, LH + 4);
+	if (ZS.n) {
+		float top = LY - ZS.off;
+		draw_shadow(dx + 12, fmaxf(top, LY - 20) + 3, BOT_W - 24, ZS.n * RH, 14, FA(T.shadow));
+		draw_surface(dx + 12, top, BOT_W - 24, ZS.n * RH, 14, g_fa);
+	}
 	for (int i = 0; i < ZS.n; i++) {
 		float ry = LY + i * RH - ZS.off;
-		if (ry + RH < LY || ry > LY + LH)
+		if (ry + RH < LY - 4 || ry > LY + LH)
 			continue;
-		u32 col = ZS.dirs[i] ? T.warn : T.text3;
-		draw_rrect(18, ry + 4, 24, 24, 7, col_alpha(col, 0.18f));
-		draw_icon(ZS.dirs[i] ? IC_FOLDER : IC_FILE, 30, ry + 16, 13, col);
+		float k = f_stagger(ZS.anim, i), rx = dx + 12 + (1 - k) * 18;
+		g_fa = a * k;
+		if (i)
+			draw_rect(dx + 12 + 42, ry, BOT_W - 24 - 46, 1, FA(T.divider));
+		IconId ic;
+		u32 col;
+		f_kind(f_fake(ZS.names[i], ZS.dirs[i]), &ic, &col);
+		f_kicon(ic, col, rx + 10, ry + 6, 24, 6);
 		char sub[48], sz[24];
 		util_fmt_size(sz, sizeof sz, ZS.sizes[i]);
 		if (ZS.dirs[i])
 			snprintf(sub, sizeof sub, ZS.cnt[i] == 1 ? _("1 archivo · %s") : _("%d archivos · %s"), ZS.cnt[i], sz);
 		else
 			util_strlcpy(sub, sz, sizeof sub);
-		text_draw_clip(ZS.names[i], 50, ry + 2, BOT_W - 70, TS_BODY, T.text);
-		text_draw_clip(sub, 50, ry + 17, BOT_W - 70, TS_SUB, T.text3);
+		text_draw_clip(ZS.names[i], rx + 42, ry + 4, BOT_W - 24 - 42 - 30, TS_BODY, FA(T.text));
+		text_draw_clip(sub, rx + 42, ry + 20, BOT_W - 24 - 42 - 30, TS_SUB, FA(T.text3));
+		if (ZS.dirs[i])
+			draw_icon(IC_CHEV_RIGHT, dx + BOT_W - 12 - 16, ry + 18, 10, FA(T.text3));
 	}
+	g_fa = a;
 	gfx_clip_off();
-	// abajo: extraer aquí (A) o en una carpeta nueva (X)
+	// abajo, sobre el fondo: extraer aquí (A) o en una carpeta nueva (X)
+	draw_rect(dx, BY - 14, BOT_W, SCR_H - BY + 14, FA(T.bg));
 	bool can = !ZS.z.encrypted && !ZS.z.unsupported;
-	float by = SCR_H - 12 - 38, bw = (BOT_W - 36) / 2.0f;
-	char t1[64], t2[64];
-	snprintf(t1, sizeof t1, "%s %s", GLYPH_A, _("Extraer aquí"));
-	snprintf(t2, sizeof t2, "%s %s", GLYPH_X, _("En carpeta nueva"));
-	bool p1 = can && touch_in(14, by, bw, 32), p2 = can && touch_in(22 + bw, by, bw, 32);
-	draw_rrect(14, by, bw, 32, 16, !can ? T.surface2 : p1 ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
-	draw_rrect(22 + bw, by, bw, 32, 16, p2 ? T.surface : T.surface2);
-	text_draw_center_clip(t1, 14 + bw / 2, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? T.on_fill : T.text3);
-	text_draw_center_clip(t2, 22 + bw * 1.5f, by + 16 - text_lineh(TS_SUB) / 2, bw - 8, TS_SUB, can ? T.text : T.text3);
-	if (!fresh && can && (tap(14, by, bw, 32) || (g_kdown & KEY_A)))
+	float bw = (BOT_W - 28 - 8) / 2.0f, bk = g_a11y.reduce_motion ? 1 : ease_out_back(fminf(1, ZS.anim * 1.1f)), by = BY + (1 - bk) * 30;
+	int act = -1;
+	if (can) {
+		if (f_btn(dx + 14, by, bw, 32, GLYPH_A, _("Extraer aquí"), 0, false) && live)
+			act = 0;
+		if (f_btn(dx + 14 + bw + 8, by, bw, 32, GLYPH_X, _("En carpeta nueva"), 1, false) && live)
+			act = 1;
+	} else {
+		const char *why = ZS.z.encrypted ? _("Protegido con contraseña: no se puede extraer") : _("Formato de compresión no compatible");
+		text_draw_center_clip(why, dx + BOT_W / 2, by + 16 - text_lineh(TS_SUB) / 2, BOT_W - 28, TS_SUB, FA(T.danger));
+	}
+	g_fa = 1;
+	if (!live)
+		return;
+	if (can && (act == 0 || (g_kdown & KEY_A)))
 		zs_extract(false);
-	else if (!fresh && can && (tap(22 + bw, by, bw, 32) || (g_kdown & KEY_X)))
+	else if (can && (act == 1 || (g_kdown & KEY_X)))
 		zs_extract(true);
-	else if (!fresh && ((g_kdown & KEY_B) || tap(6, 6, 170, 28)))
+	else if ((g_kdown & KEY_B) || tap(0, 0, 200, VIEW_Y))
 		ZS.open = false;
 	g_kdown &= ~(KEY_A | KEY_B | KEY_X);
 	g_touch.up = false;
@@ -8149,44 +8319,65 @@ static void zs_draw(void)
 // pantalla de arriba con un ZIP abierto: qué trae, cuánto ocupa al extraerlo y si cabe
 static void zip_top(float a)
 {
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 14, W = CARD_W - 28, PS = h - 20;
-	draw_rrect(X - 4, y0 + 10, PS, PS, 12, col_alpha(T.surface2, a));
-	draw_icon(IC_ARCHIVE, X - 4 + PS / 2, y0 + 10 + PS / 2, 38, col_alpha(T.warn, a));
-	float rx = X - 4 + PS + 14, rw = X + W - rx, y = y0 + 11;
 	const char *nm = strrchr(ZS.path, '/');
-	text_draw_clip(nm ? nm + 1 : ZS.path, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 5;
-	float by = y0 + h - 10 - text_lineh(TS_SUB);
-	g_info_ymax = by - 4;
-	char v[160], s1[24], s2[24];
+	nm = nm ? nm + 1 : ZS.path;
+	const FEnt *fe = f_fake(nm, false);
+	IconId ic;
+	u32 col;
+	f_kind(fe, &ic, &col);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(fminf(1, ZS.anim * 1.1f)), s = PS * (0.85f + 0.15f * k);
+	draw_tile_body(px + (PS - s) / 2, py + (PS - s) / 2, s, a);
+	draw_icon(ic, px + PS / 2, py + PS / 2, s * 0.42f, col_alpha(col, a));
+	float tx = px + PS + 20, tw = TOP_W - 26 - tx, y = py + 4;
+	char v[160], dir[700];
+	f_type_text(fe, v, sizeof v);
+	f_upper(v);
+	text_draw_clip(v, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(nm, tx, y, tw, 0.72f, col_alpha(T.text, a));
+	y += text_lineh(0.72f) + 1;
+	util_strlcpy(dir, ZS.path, sizeof dir);
+	char *sl = strrchr(dir, '/');
+	if (sl)
+		*(sl == dir ? sl + 1 : sl) = 0;
+	text_draw_clip(dir, tx, y, tw, TS_BODY, col_alpha(T.text2, a));
+	y += text_lineh(TS_BODY) + 8;
 	snprintf(v, sizeof v, _("%d carpetas, %d archivos"), ZS.z.ndirs, ZS.z.nfiles);
-	y = info_row(rx, y, rw, _("Contiene"), v, T.text2, a);
+	ui_chip(tx, y, v, IC_FOLDER, true, T.text2, 0, true, a);
+	// debajo: comprimido, al extraer y si cabe
+	char s1[24], s2[24], s3[48], k0[32], k1[32], k2[32];
 	util_fmt_size(s1, sizeof s1, ZS.z.csize);
 	util_fmt_size(s2, sizeof s2, ZS.z.usize);
-	snprintf(v, sizeof v, _("%s (%s al extraer)"), s1, s2);
-	y = info_row(rx, y, rw, _("Tamaño"), v, T.text2, a);
+	util_strlcpy(k0, _("Comprimido"), sizeof k0), f_upper(k0);
+	util_strlcpy(k1, _("Al extraer"), sizeof k1), f_upper(k1);
+	u32 c3 = T.ok;
 	if (ZS.z.encrypted || ZS.z.unsupported) {
-		y = info_row(rx, y, rw, _("Aviso"), ZS.z.encrypted ? _("Protegido con contraseña: no se puede extraer") : _("Formato de compresión no compatible"), T.danger, a);
+		util_strlcpy(k2, _("Aviso"), sizeof k2);
+		util_strlcpy(s3, ZS.z.encrypted ? _("Protegido con contraseña: no se puede extraer") : _("Formato de compresión no compatible"), sizeof s3);
+		c3 = T.danger;
 	} else {
+		util_strlcpy(k2, _("Espacio"), sizeof k2);
 		u64 fr = 0, tot = 0;
 		sd_space(&fr, &tot);
-		util_fmt_size(s1, sizeof s1, fr);
-		bool fits = fr > ZS.z.usize + 1024 * 1024;
-		if (fits)
-			snprintf(v, sizeof v, _("Hay espacio (quedan %s)"), s1);
+		if (fr > ZS.z.usize + 1024 * 1024)
+			util_strlcpy(s3, _("Hay espacio"), sizeof s3);
 		else {
-			util_fmt_size(s2, sizeof s2, ZS.z.usize - fr);
-			snprintf(v, sizeof v, _("Falta espacio: %s"), s2);
+			char m[24];
+			util_fmt_size(m, sizeof m, ZS.z.usize - fr);
+			snprintf(s3, sizeof s3, _("Falta %s"), m);
+			c3 = T.danger;
 		}
-		y = info_row(rx, y, rw, _("Espacio"), v, fits ? T.ok : T.danger, a);
 	}
-	g_info_ymax = 1e9f;
-	char hint[96];
-	snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_A, _("Extraer aquí"), GLYPH_X, _("En carpeta nueva"));
-	text_draw_right(hint, X + W, by, TS_SUB, col_alpha(T.text2, a));
+	f_upper(k2);
+	const char *ck[3] = {k0, k1, k2}, *cv[3] = {s1, s2, s3};
+	const u32 cc[3] = {T.text, T.text, c3};
+	f_top_cols(BODY_Y + 118, ck, cv, cc, 3, a);
+	if (U.buttons) {
+		char hint[96];
+		snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_A, _("Extraer aquí"), GLYPH_X, _("En carpeta nueva"));
+		text_draw_right(hint, TOP_W - 26, fminf(y + 26, BODY_Y + 102), TS_SUB, col_alpha(T.text3, a));
+	}
 }
 
 // un título instalado: hacer copia de la partida, restaurar una o desinstalarlo
@@ -8732,13 +8923,24 @@ static void ts_draw(void)
 	static const IconId ic[2] = {IC_REFRESH, IC_TRASH};
 	const char *lab[2] = {_("Recuperar"), _("Eliminar definitivamente")};
 	const u32 col[2] = {T.ok, T.danger};
-	int r = sheet_list(&TS.open, &TS.just, &TS.anim, &TS.sel, e ? e->name : "", ic, lab, col, 2);
+	char sub[64] = "", d[48];
+	TrashItem ti;
+	if (e && trash_get(e->tid, &ti)) {
+		u64 now = util_unix_now(), end = ti.when + TRASH_DAYS * 86400ull;
+		int days = end > now ? (int)((end - now + 86399) / 86400) : 0;
+		if (days > TRASH_DAYS)
+			days = TRASH_DAYS;
+		snprintf(d, sizeof d, days == 1 ? _("mañana") : _("en %d días"), days);
+		snprintf(sub, sizeof sub, "%s %s", _("Se elimina"), d);
+	}
+	int r = f_sheet_list(&TS.open, &TS.just, &TS.anim, &TS.sel, e, e ? f_sel_thumb(e->name) : NULL, e ? e->name : "", sub, ic, lab, col, 2);
 	if (r == 0 && e)
 		trash_do_restore(F.v[F.sel].idx);
 	else if (r == 1 && e) {
 		char msg[200];
 		snprintf(msg, sizeof msg, _("«%s» se eliminará de la tarjeta SD. Esta acción no se puede deshacer."), e->name);
 		dialog_open(DLG_TRASHDEL, _("¿Eliminar definitivamente?"), msg, _("Eliminar"), true);
+		dialog_icon(IC_TRASH);
 	}
 }
 
@@ -12428,8 +12630,10 @@ static void tab_files(void)
 		if (F.n) {
 			bool vh;
 			f_hpill(BOT_W - 8, _("Vaciar"), IC_TRASH, false, T.danger, col_lerp(T.bg, T.danger, 0.14f), &vh);
-			if (vh)
+			if (vh) {
 				dialog_open(DLG_TRASHEMPTY, _("¿Vaciar la papelera?"), _("Todo el contenido de la papelera se eliminará de forma permanente."), _("Vaciar"), true);
+				dialog_icon(IC_TRASH);
+			}
 		}
 		if (root && !g_dialog.open && U.buttons && (g_kdown & KEY_B)) {
 			hm_show();
@@ -12477,7 +12681,7 @@ static void tab_files(void)
 		return;
 	}
 	// desplazamiento con el dedo o siguiendo la selección (con lo copiado, la barra de pegar tapa el final)
-	float barh = FP.mode || CC.mode ? 42 : 0, max = fmaxf(0, F.total + barh - VIEW_H);
+	float barh = FP.mode || CC.mode ? 56 : 0, max = fmaxf(0, F.total + barh - VIEW_H);
 	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
 		float dy = g_touch.y - g_touch.py;
 		if (!f_chips_shown() && F.target <= 0 && (dy > 0 || F.pull > 0)) {
@@ -13098,56 +13302,64 @@ static void f_set_type(const char *ext)
 
 static void ty_draw(void)
 {
-	TY.anim = approach(TY.anim, TY.open ? 1 : 0, 16);
+	TY.anim = approach(TY.anim, TY.open ? 1 : 0, 14);
 	if (TY.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(TY.anim);
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
+	g_sheets_now++;
 	const int COLS = 4;
-	const float CW = 66, CH = 30, G = 6, X0 = (BOT_W - COLS * CW - (COLS - 1) * G) / 2;
+	const float G = 6, CW = (BOT_W - 32 - (COLS - 1) * G) / COLS, CH = 30;
 	int rows = (TY_N + COLS - 1) / COLS;
-	float h = 38 + rows * (CH + G) + 44, y = SCR_H - h - 6 + (1 - a) * 40;
-	draw_shadow(10, y + 3, BOT_W - 20, h, 16, col_alpha(T.shadow, a));
-	draw_surface(10, y, BOT_W - 20, h, 16, 1);
-	if (!TY.open)
-		return;
-	bool fresh = TY.just;
+	float y = f_sheet_bg(TY.anim, 76 + rows * (CH + G) + 12);
+	bool fresh = TY.just, live = TY.open && !fresh;
 	TY.just = false;
-	const char *cur = f_ext(F.e[FM.idx].name);
-	text_draw_center(_("Cambiar tipo"), BOT_W / 2, y + 10, TS_BODY, T.text);
+	const FEnt *e = &F.e[FM.idx];
+	const char *cur = f_ext(e->name);
+	g_fa = ease_out_cubic(TY.anim);
+	IconId kic;
+	u32 kcol;
+	f_kind(e, &kic, &kcol);
+	f_sheet_head(18, y + 18, kic, kcol, th_get(FM.idx), _("Cambiar tipo"), e->name, BOT_W - 36);
+	char cap[64];
+	util_strlcpy(cap, _("Cambiar tipo"), sizeof cap);
+	f_upper(cap);
+	f_caps(cap, 20, y + 60, BOT_W - 40);
 	int pick = -1;
-	bool close = false;
-	if (U.buttons && !fresh) {
-		if (g_krepeat & KEY_RIGHT) TY.sel = (TY.sel + 1) % (TY_N + 1);
-		if (g_krepeat & KEY_LEFT) TY.sel = (TY.sel + TY_N) % (TY_N + 1);
-		if (g_krepeat & KEY_DOWN) TY.sel = TY.sel == TY_N ? 0 : TY.sel + COLS < TY_N ? TY.sel + COLS : TY_N;
-		if (g_krepeat & KEY_UP) TY.sel = TY.sel == TY_N ? TY_N - 1 : TY.sel >= COLS ? TY.sel - COLS : TY_N;
+	if (U.buttons && live) {
+		if (g_krepeat & KEY_RIGHT) TY.sel = (TY.sel + 1) % TY_N;
+		if (g_krepeat & KEY_LEFT) TY.sel = (TY.sel + TY_N - 1) % TY_N;
+		if (g_krepeat & KEY_DOWN) TY.sel = TY.sel + COLS < TY_N ? TY.sel + COLS : TY.sel % COLS;
+		if (g_krepeat & KEY_UP) TY.sel = TY.sel >= COLS ? TY.sel - COLS : (rows - 1) * COLS + TY.sel < TY_N ? (rows - 1) * COLS + TY.sel : TY.sel;
 	}
+	float sa = g_fa;
 	for (int i = 0; i < TY_N; i++) {
-		float cx = X0 + (i % COLS) * (CW + G), cy = y + 36 + (i / COLS) * (CH + G);
-		bool now = !strcasecmp(cur, TY_EXT[i]), hl = (U.buttons && TY.sel == i) || touch_in(cx, cy, CW, CH);
-		draw_rrect(cx, cy, CW, CH, CH / 2, now ? col_alpha(T.accent, 0.25f) : hl ? T.surface2 : T.bg);
-		if (U.buttons && TY.sel == i)
-			draw_rrect_outline(cx, cy, CW, CH, CH / 2, 1.5f, T.accent);
+		float cx = 16 + (i % COLS) * (CW + G), cy = y + 76 + (i / COLS) * (CH + G);
+		float k = f_stagger(TY.anim, i), s = g_a11y.reduce_motion ? 1 : 0.7f + 0.3f * ease_out_back(k);
+		g_fa = sa * k;
+		bool now = !strcasecmp(cur, TY_EXT[i]), me = U.buttons && TY.sel == i, pr = live && touch_in(cx, cy, CW, CH);
+		float w = CW * s, h = CH * s, x = cx + (CW - w) / 2, yy = cy + (CH - h) / 2 + (pr ? 1 : 0);
+		if (now)
+			draw_button_body(x, yy, w, h, h / 2, FA(T.fill), pr, g_fa);
+		else {
+			draw_shadow(x, yy + 2, w, h, h / 2, FA(col_alpha(T.shadow, 0.5f)));
+			draw_surface(x, yy, w, h, h / 2, g_fa);
+			if (pr)
+				draw_rrect(x, yy, w, h, h / 2, FA(col_alpha(T.text, 0.06f)));
+		}
+		if (me)
+			draw_rrect_outline(x - 3, yy - 3, w + 6, h + 6, h / 2 + 3, 1.5f, FA(T.accent));
 		char t[12];
 		snprintf(t, sizeof t, ".%s", TY_EXT[i]);
-		text_draw_center(t, cx + CW / 2, cy + (CH - text_lineh(TS_BODY)) / 2, TS_BODY, now ? T.accent : T.text);
-		if (!fresh && (tap(cx, cy, CW, CH) || (U.buttons && TY.sel == i && (g_kdown & KEY_A))))
+		text_draw_center_clip(t, cx + CW / 2, yy + (h - text_lineh(TS_BODY)) / 2, w - 8, TS_BODY, FA(now ? T.on_fill : T.text));
+		if (live && (tap(cx, cy, CW, CH) || (me && (g_kdown & KEY_A))))
 			pick = i;
 	}
-	float by = y + h - 40;
-	bool bp = touch_in(X0, by, BOT_W - 2 * X0, 32);
-	draw_rrect(X0, by, BOT_W - 2 * X0, 32, 16, bp || (U.buttons && TY.sel == TY_N) ? T.surface2 : T.bg);
-	char cl[48];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
-	text_draw_center(cl, BOT_W / 2, by + (32 - text_lineh(TS_BODY)) / 2, TS_BODY, T.text);
-	if (!fresh && (tap(X0, by, BOT_W - 2 * X0, 32) || (U.buttons && TY.sel == TY_N && (g_kdown & KEY_A)) || (g_kdown & KEY_B) ||
-	               (g_touch.up && !g_touch.drag && g_touch.sy < y)))
-		close = true;
+	g_fa = 1;
+	if (!live)
+		return;
 	if (pick >= 0) {
 		TY.open = false;
 		f_set_type(TY_EXT[pick]);
-	} else if (close) {
+	} else if ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)) {
 		TY.open = false;
 	}
 	g_kdown &= ~(KEY_A | KEY_B);
@@ -13248,6 +13460,7 @@ static void fa_run(int a)
 		                                 : _("«%s» irá a la papelera. Podrás recuperarlo durante %d días."),
 		         e->name, TRASH_DAYS);
 		dialog_open(DLG_FDELETE, _("¿Eliminar?"), msg, _("Eliminar"), true);
+		dialog_icon(IC_TRASH);
 	} else if (a == FA_MOVE || a == FA_COPY) {
 		FP.mode = a;
 		FP.n = 0;
@@ -13290,8 +13503,6 @@ static void f_menu(void)
 	FM.anim = approach(FM.anim, FM.open ? 1 : 0, 16);
 	if (FM.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(FM.anim);
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 	if (FM.idx >= F.n || strcmp(F.e[FM.idx].name, FM.name)) { // la carpeta cambió (web, copia…): el mismo de antes
 		int k;
 		for (k = 0; k < F.n && strcmp(F.e[k].name, FM.name); k++)
@@ -13315,10 +13526,8 @@ static void f_menu(void)
 			sec[ns++] = FM.acts[i];
 	const float X = 6, W = BOT_W - 12, PAD = 10, HH = 34, PH = 56, RH = 24, CH = 26;
 	int srows = (ns + 1) / 2;
-	float h = PAD + HH + 6 + PH + 8 + 1 + 6 + srows * RH + 6 + CH + 6;
-	float y = SCR_H - 6 - h + (1 - a) * 40;
-	draw_shadow(X, y + 3, W, h, 18, col_alpha(T.shadow, a));
-	draw_surface(X, y, W, h, 18, 1);
+	float h = PAD + 8 + HH + 6 + PH + 8 + 1 + 6 + srows * RH + 6 + CH + 10;
+	float y = f_sheet_bg(FM.anim, h) + 8; // sube con un pequeño rebote, con su agarradera arriba
 	if (!FM.open)
 		return;
 	static const u32 MK[7] = {0, 0xFF4444EF, 0xFF1673F9, 0xFF08B3EA, 0xFF5EC522, 0xFFF6823B, 0xFFF755A8};
@@ -13372,7 +13581,8 @@ static void f_menu(void)
 		float icx = px + pw / 2, icy = py + 18;
 		if (U.buttons && FM.sel == me)
 			draw_rrect_outline(px + 4, py, pw - 8, PH, 12, 1.5f, T.accent);
-		draw_circle(icx, icy, 17, del ? col_alpha(T.danger, hl ? 0.3f : 0.16f) : hl ? T.divider : T.surface2);
+		float pk = f_stagger(FM.anim, k), pr = 17 * (g_a11y.reduce_motion ? 1 : 0.6f + 0.4f * ease_out_back(pk));
+		draw_circle(icx, icy, pr, del ? col_alpha(T.danger, hl ? 0.3f : 0.16f) : hl ? T.divider : T.surface2);
 		draw_icon(fa_icon(act), icx, icy, 15, del ? T.danger : T.text2);
 		const char *pl = act == FA_MOVE ? _("Cortar") : act == FA_COPY ? _("Copiar") : fa_name(act);
 		text_draw_center_clip(pl, icx, py + 39, pw - 6, 0.38f, del ? T.danger : T.text);
@@ -13466,23 +13676,53 @@ enum { XP_ASK, XP_REPLACE, XP_KEEP, XP_SKIP }; // al pegar, lo que ya exista: pr
 static void f_paste(int policy);
 
 // ---- mover o copiar: se elige la carpeta navegando y se confirma con X o con el botón
+// la cápsula de abajo para pegar (o descargar de la nube) aquí: «X Pegar aquí», cuántos, y «Vaciar».
+// Sube con un pequeño rebote al aparecer; el número da un salto cuando cambia
+static float g_pbar;
+static void f_cap_bar(const char *label, int count, bool *go, bool *cancel)
+{
+	static int last;
+	static float pop = 1;
+	if (count != last)
+		last = count, pop = 0;
+	pop = g_a11y.reduce_motion ? 1 : approach(pop, 1, 9);
+	g_pbar = g_a11y.reduce_motion ? 1 : approach(g_pbar, 1, 9);
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(g_pbar), a = ease_out_cubic(g_pbar);
+	const float x = 10, w = BOT_W - 20, h = 44, dvx = BOT_W - 84;
+	float y = VIEW_Y + VIEW_H - QR_PAD - h + (1 - k) * (h + 16); // por encima del botón del QR
+	bool pg = touch_in(x, y, dvx - x, h), pc = touch_in(dvx, y, x + w - dvx, h);
+	draw_shadow(x, y + 3, w, h, h / 2, col_alpha(T.shadow, a));
+	draw_button_body(x, y, w, h, h / 2, col_alpha(T.fill, a), pg, a);
+	if (pc)
+		draw_rrect(dvx, y + 4, x + w - dvx - 4, h - 8, (h - 8) / 2, col_alpha(T.on_fill, 0.12f * a));
+	u32 fg = col_alpha(T.on_fill, a);
+	float cy = y + h / 2 + (pg ? 1 : 0);
+	float gw = text_width(GLYPH_X, TS_BODY), lw = text_width(label, TS_BODY);
+	float bw = count > 1 ? fmaxf(22, text_width("000", TS_SUB) * (count > 99 ? 1 : 0.7f) + 8) : 0;
+	float tw = gw + 6 + lw + (bw ? 8 + bw : 0), tx = x + (dvx - x) / 2 - tw / 2;
+	text_draw(GLYPH_X, tx, cy - text_lineh(TS_BODY) / 2, TS_BODY, fg);
+	text_draw(label, tx + gw + 6, cy - text_lineh(TS_BODY) / 2, TS_BODY, fg);
+	if (bw) {
+		float s = 0.6f + 0.4f * ease_out_back(pop), bx = tx + gw + 6 + lw + 8;
+		draw_rrect(bx + bw * (1 - s) / 2, cy - 8 * s, bw * s, 16 * s, 8 * s, col_alpha(T.on_fill, 0.2f * a));
+		char n[12];
+		snprintf(n, sizeof n, "%d", count);
+		text_draw_center(n, bx + bw / 2, cy - text_lineh(TS_SUB) / 2, TS_SUB, fg);
+	}
+	draw_rect(dvx, y + 12, 1, h - 24, col_alpha(T.on_fill, 0.35f * a));
+	text_draw_center(_("Vaciar"), dvx + (x + w - dvx) / 2, cy - text_lineh(TS_SUB) / 2, TS_SUB, fg);
+	*cancel = tap(dvx, y, x + w - dvx, h);
+	*go = (g_kdown & KEY_X) || (!*cancel && tap(x, y, dvx - x, h));
+}
+
 static void f_pick_bar(void)
 {
 	if (!FP.mode && CC.mode && !F.trash && !F.search && !F.titles && !F.nosaves && F.path[0] == '/') { // de la nube: se descarga aquí
-		float y = VIEW_Y + VIEW_H - QR_PAD - 34, w = BOT_W - 20;
-		draw_shadow(10, y + 2, w, 30, 15, T.shadow);
-		draw_rrect(10, y, w, 30, 15, T.fill);
-		char t[96];
-		if (CC.n > 1)
-			snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, _("Descargar aquí"), CC.n);
-		else
-			snprintf(t, sizeof t, "%s %s", GLYPH_X, _("Descargar aquí"));
-		text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
-		draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(0xFFFFFFFF, 0.4f));
-		text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, 0xFFFFFFFF);
-		if (tap(BOT_W - 70, y, 60, 30))
+		bool go, cancel;
+		f_cap_bar(_("Descargar aquí"), CC.n, &go, &cancel);
+		if (cancel)
 			CC.mode = CC.n = 0;
-		else if ((g_kdown & KEY_X) || tap(10, y, w - 60, 30)) {
+		else if (go) {
 			for (int k = 0; k < CC.n; k++)
 				cloud_download_to(&CC.it[k], F.path);
 			toast_icon(_("Descargando de OneDrive a esta carpeta. Puedes seguir el progreso en Descargas."), IC_DOWNLOAD, T.ok);
@@ -13491,30 +13731,19 @@ static void f_pick_bar(void)
 		}
 		return;
 	}
-	if (!FP.mode)
+	if (!FP.mode) {
+		g_pbar = 0; // la próxima vez vuelve a subir
 		return;
-	float y = VIEW_Y + VIEW_H - QR_PAD - 34, w = BOT_W - 20; // por encima del botón del QR
-	draw_shadow(10, y + 2, w, 30, 15, T.shadow);
-	draw_rrect(10, y, w, 30, 15, T.fill);
-	char t[96];
-	int cn = FP.n > 1 ? FP.n : 1;
-	if (cn > 1)
-		snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, _("Pegar aquí"), cn);
-	else
-		snprintf(t, sizeof t, "%s %s", GLYPH_X, _("Pegar aquí"));
-	text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
-	draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(T.on_fill, 0.4f));
-	text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, T.on_fill);
-	bool cancel = tap(BOT_W - 70, y, 60, 30);
-	bool go = (g_kdown & KEY_X) || (!cancel && tap(10, y, w - 60, 30));
+	}
+	bool go, cancel;
+	f_cap_bar(_("Pegar aquí"), FP.n > 1 ? FP.n : 1, &go, &cancel);
 	if (cancel) {
 		FP.mode = 0;
 		FP.n = 0;
 		return;
 	}
-	if (!go)
-		return;
-	f_paste(XP_ASK);
+	if (go)
+		f_paste(XP_ASK);
 }
 
 // pegar lo copiado aquí. policy: qué hacer con lo que ya exista; XP_ASK pregunta antes (si hay algo repetido)
@@ -13650,11 +13879,13 @@ static void xs_draw(void)
 	                      _("Conservar ambos (con otro nombre)"), XS.n == 1 ? _("Omitir") : _("Omitir los que ya existen")};
 	const u32 col[3] = {T.warn, T.text, T.text2};
 	char t[200];
-	if (XS.n == 1)
-		snprintf(t, sizeof t, _("Ya existe «%s» aquí"), XS.name);
-	else
+	int r;
+	if (XS.n == 1) {
+		r = f_sheet_list(&XS.open, &XS.just, &XS.anim, &XS.sel, f_fake(XS.name, XS.dir), NULL, XS.name, _("Ya existe aquí"), ic, lab, col, 3);
+	} else {
 		snprintf(t, sizeof t, _("Ya existen %d elementos aquí"), XS.n);
-	int r = sheet_list(&XS.open, &XS.just, &XS.anim, &XS.sel, t, ic, lab, col, 3);
+		r = f_sheet_list(&XS.open, &XS.just, &XS.anim, &XS.sel, NULL, NULL, t, NULL, ic, lab, col, 3);
+	}
 	if (r >= 0)
 		f_paste(r == 0 ? XP_REPLACE : r == 1 ? XP_KEEP : XP_SKIP);
 }

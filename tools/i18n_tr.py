@@ -4225,4 +4225,9 @@ TR = {
     '1 archivo': ('1 file', 'ファイル 1個'),
     '%d archivos': ('%d files', 'ファイル %d個'),
     'Se conservan %d días': ('Kept for %d days', '%d日間保持'),
+    'Ya existe aquí': ('Already exists here', 'ここに既にあります'),
+    'Comprimido': ('Compressed', '圧縮時'),
+    'Al extraer': ('Extracted', '展開後'),
+    'Hay espacio': ('Enough space', '空きあり'),
+    'Falta %s': ('%s short', 'あと %s 必要'),
 }

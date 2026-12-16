@@ -506,13 +506,18 @@ void toast_draw_float(void) {
 #define DLG_BH 34.0f
 
 void dialog_open(int ctx, const char *title, const char *msg, const char *ok, bool danger) {
-    g_dialog.open = true; g_dialog.anim = 0; g_dialog.ctx = ctx; g_dialog.danger = danger;
+    g_dialog.open = true; g_dialog.anim = 0; g_dialog.ctx = ctx; g_dialog.danger = danger; g_dialog.icon = 0;
     snprintf(g_dialog.title, sizeof(g_dialog.title), "%s", tr(title));
     snprintf(g_dialog.msg, sizeof(g_dialog.msg), "%s", tr(msg));
     snprintf(g_dialog.ok, sizeof(g_dialog.ok), "%s", tr(ok));
 }
 
-static float dlg_by(void) { return DLG_Y + DLG_H - DLG_BH - 14; }
+void dialog_icon(int ic) { g_dialog.icon = ic; }
+
+// con icono, el diálogo es más alto (el círculo va encima del título)
+static float dlg_h(void) { return g_dialog.icon ? 184.0f : DLG_H; }
+static float dlg_y(void) { return g_dialog.icon ? (SCR_H - dlg_h()) / 2 : DLG_Y; }
+static float dlg_by(void) { return dlg_y() + dlg_h() - DLG_BH - 14; }
 
 // al cerrarse, el diálogo se queda con la pulsación: si no, la fila de debajo
 // recibe el mismo A (o el mismo toque) en ese frame y vuelve a abrirlo
@@ -530,7 +535,7 @@ int dialog_update(void) {
     if ((g_kdown & KEY_B) || tap(DLG_X + 14, by, DLG_BW, DLG_BH)) return dialog_close(0);
     if ((g_kdown & KEY_A) || tap(DLG_X + DLG_W - 14 - DLG_BW, by, DLG_BW, DLG_BH)) return dialog_close(1);
     // tocar fuera también cancela
-    if (g_touch.up && !g_touch.drag && !(g_touch.sx >= DLG_X && g_touch.sx < DLG_X + DLG_W && g_touch.sy >= DLG_Y && g_touch.sy < DLG_Y + DLG_H))
+    if (g_touch.up && !g_touch.drag && !(g_touch.sx >= DLG_X && g_touch.sx < DLG_X + DLG_W && g_touch.sy >= dlg_y() && g_touch.sy < dlg_y() + dlg_h()))
         return dialog_close(0);
     return -1;
 }
@@ -549,14 +554,22 @@ void dialog_draw(void) {
     if (!g_dialog.open) return;
     float a = ease_out_cubic(g_dialog.anim);
     draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-    float y = DLG_Y + (1 - a) * 14;
-    draw_shadow(DLG_X, y + 3, DLG_W, DLG_H, 16, col_alpha(T.shadow, a));
-    draw_surface(DLG_X, y, DLG_W, DLG_H, 16, 1);
+    float H = dlg_h(), y = dlg_y() + (1 - a) * 14, ty = y + 14, my = y + 44;
+    draw_shadow(DLG_X, y + 3, DLG_W, H, g_dialog.icon ? 20 : 16, col_alpha(T.shadow, a));
+    draw_surface(DLG_X, y, DLG_W, H, g_dialog.icon ? 20 : 16, 1);
+    u32 mcol = T.text3;
+    if (g_dialog.icon) { // el icono en su círculo, que aparece con un pequeño salto
+        u32 c = g_dialog.danger ? T.danger : T.accent;
+        float k = g_a11y.reduce_motion ? 1 : ease_out_back(fminf(1, g_dialog.anim * 1.15f)), r = 20 * k;
+        draw_circle(BOT_W / 2, y + 34, r, col_alpha(c, 0.14f));
+        draw_icon((IconId)g_dialog.icon, BOT_W / 2, y + 34, 20 * k, c);
+        ty = y + 62, my = y + 88, mcol = T.text2;
+    }
     float tw = text_width(g_dialog.title, 0.58f);
-    text_draw_clip(g_dialog.title, DLG_X + (DLG_W - fminf(tw, DLG_W - 28)) / 2, y + 14, DLG_W - 28, 0.58f, T.text);
+    text_draw_clip(g_dialog.title, DLG_X + (DLG_W - fminf(tw, DLG_W - 28)) / 2, ty, DLG_W - 28, 0.58f, T.text);
     // texto centrado línea a línea
     float sc = 0.44f, lw = DLG_W - 36;
-    int nl = text_wrap_lines(g_dialog.msg, lw, sc, 4, 0, 0, 0, false);
+    int nl = text_wrap_lines(g_dialog.msg, lw, sc, g_dialog.icon ? 3 : 4, 0, 0, 0, false);
     const char *p = g_dialog.msg;
     for (int l = 0; l < nl && *p; l++) {
         char line[300]; int n = 0; float w = 0; const char *last_sp = NULL; int last_n = 0;
@@ -576,9 +589,9 @@ void dialog_draw(void) {
         line[n] = 0;
         if (*p == '\n') p++;
         while (*p == ' ') p++;
-        text_draw_center(line, BOT_W / 2, y + 44 + l * text_lineh(sc), sc, T.text3);
+        text_draw_center(line, BOT_W / 2, my + l * text_lineh(sc), sc, mcol);
     }
-    float by = y + DLG_H - DLG_BH - 14;
+    float by = y + H - DLG_BH - 14;
     dlg_button(GLYPH_B, tr("Cancelar"), DLG_X + 14, by, T.text, T.surface2);
     dlg_button(GLYPH_A, g_dialog.ok, DLG_X + DLG_W - 14 - DLG_BW, by, g_dialog.danger ? 0xFFFFFFFF : T.on_fill, g_dialog.danger ? T.danger : T.fill);
 }
