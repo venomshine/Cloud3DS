@@ -4021,4 +4021,13 @@ TR = {
         ("You'll find it in Downloads.", 'ダウンロードで確認できます。'),
     'SE GUARDA EN':
         ('SAVED TO', '保存先'),
+    'ARCHIVO': ('FILE', 'ファイル'),
+    'APLICACIÓN CIA': ('CIA APP', 'CIAアプリ'),
+    'HOMEBREW 3DSX': ('3DSX HOMEBREW', '3DSX自作ソフト'),
+    'ARCHIVO COMPRIMIDO': ('COMPRESSED FILE', '圧縮ファイル'),
+    'ENLACE': ('LINK', 'リンク'),
+    'HOY': ('TODAY', '今日'),
+    'AYER': ('YESTERDAY', '昨日'),
+    'ESTA SEMANA': ('THIS WEEK', '今週'),
+    'ANTES': ('EARLIER', 'それ以前'),
 }

@@ -13920,18 +13920,41 @@ static struct {
 	int om_sel, om_i;
 } HI;
 
-static IconId hi_icon(const char *name, u32 *col)
+// qué es, por su extensión: el dibujo de su ficha y cómo se llama el tipo (arriba, en versalitas)
+static IconId hi_icon(const char *name, const char **kind)
 {
 	const char *e = strrchr(name, '.');
+	const char *k = _("ARCHIVO");
+	IconId ic = IC_FILE;
 	if (e && !strcasecmp(e, ".cia"))
-		return *col = T.ok, IC_GAMEPAD;
-	if (e && !strcasecmp(e, ".3dsx"))
-		return *col = T.accent2, IC_CODE;
-	if (e && (!strcasecmp(e, ".zip") || !strcasecmp(e, ".7z") || !strcasecmp(e, ".rar")))
-		return *col = T.warn, IC_ARCHIVE;
-	return *col = T.accent, IC_FILE;
+		k = _("APLICACIÓN CIA"), ic = IC_GAMEPAD;
+	else if (e && !strcasecmp(e, ".3dsx"))
+		k = _("HOMEBREW 3DSX"), ic = IC_CODE;
+	else if (e && (!strcasecmp(e, ".zip") || !strcasecmp(e, ".7z") || !strcasecmp(e, ".rar")))
+		k = _("ARCHIVO COMPRIMIDO"), ic = IC_ARCHIVE;
+	if (kind)
+		*kind = k;
+	return ic;
 }
 
+// el nombre sin la extensión cuando el tipo ya lo dice (CIA, 3DSX, comprimido)
+static void hi_title(const char *name, char *out, size_t n)
+{
+	util_strlcpy(out, name, n);
+	char *e = strrchr(out, '.');
+	if (e && e != out && hi_icon(name, NULL) != IC_FILE)
+		*e = 0;
+}
+
+// el sello de «instalado»: un círculo verde con ✓, recortado sobre el fondo
+static void hi_seal(float cx, float cy, float r, u32 ring)
+{
+	draw_circle(cx, cy, r + 2, ring);
+	draw_circle(cx, cy, r, T.ok);
+	draw_icon(IC_CHECK, cx, cy, r * 1.08f, 0xFFFFFFFF);
+}
+
+// arriba, la elegida: su ficha (con el sello si se instaló), el tipo, el nombre, cuándo y cuánto, de dónde; y su enlace
 static void hi_top(void)
 {
 	HistEnt e;
@@ -13939,26 +13962,36 @@ static void hi_top(void)
 		app_idle_top(IC_CLOCK, _("Historial"), _("Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras."));
 		return;
 	}
-	float y = BODY_Y, h = SCR_H - 8 - y;
-	draw_shadow(CARD_X, y + 3, CARD_W, h, 16, T.shadow);
-	draw_surface(CARD_X, y, CARD_W, h, 16, 1);
-	u32 c;
-	IconId ic = hi_icon(e.name, &c);
-	const float S = 56, ix = CARD_X + 16, iy = y + 16;
-	draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(c, 0.18f));
-	draw_icon(ic, ix + S / 2, iy + S / 2, 28, c);
-	float tx = ix + S + 12, tw = CARD_X + CARD_W - 16 - tx;
-	text_draw_clip(e.name, tx, iy + 2, tw, TS_TITLE, T.text);
-	char sz[24], when[48], sub[120];
+	const float ls = text_lineh(TS_SUB), ch = 30 + 2 * ls + 8, cy = SCR_H - 10 - ch;
+	const float S = clampf(cy - 12 - (BODY_Y + 8), 56, 84);
+	const float x = 26, y = BODY_Y + fmaxf(4, (cy - 10 - BODY_Y - S) / 2);
+	const char *kind;
+	IconId ic = hi_icon(e.name, &kind);
+	ui_tile(NULL, ic, x, y, S, 1);
+	if (e.installed)
+		hi_seal(x + S - 2, y + S - 2, 12, T.bg);
+	const float tx = x + S + 20, tw = TOP_W - 22 - tx;
+	text_draw_clip(kind, tx, y + 2, tw, TS_CAPS, T.text3);
+	char nm[128];
+	hi_title(e.name, nm, sizeof nm);
+	text_draw_clip(nm, tx, y + 15, tw, 0.72f, T.text);
+	char sz[24], when[48], sub[100];
 	util_fmt_size(sz, sizeof sz, e.size);
 	util_fmt_when(when, sizeof when, e.when);
-	snprintf(sub, sizeof sub, "%s · %s%s", when, sz, e.installed ? _(" · se instaló al bajar") : "");
-	text_draw_clip(sub, tx, iy + 6 + text_lineh(TS_TITLE), tw, TS_SUB, T.text2);
-	text_draw_clip(e.host, tx, iy + 8 + text_lineh(TS_TITLE) + text_lineh(TS_SUB), tw, TS_SUB, T.text3);
-	float ly = iy + S + 14;
-	draw_rect(CARD_X + 16, ly, CARD_W - 32, 1, T.divider);
-	text_draw(_("Enlace"), CARD_X + 16, ly + 8, TS_SUB, T.text3);
-	text_wrap_lines(e.url, CARD_W - 32, TS_SUB, 4, CARD_X + 16, ly + 10 + text_lineh(TS_SUB), T.text, true);
+	snprintf(sub, sizeof sub, "%s · %s", when, sz);
+	float ly = y + 15 + text_lineh(0.72f);
+	text_draw_clip(sub, tx, ly, tw, TS_BODY, T.text2);
+	float chy = ly + text_lineh(TS_BODY) + 8, cx = tx;
+	if (e.installed)
+		cx += ui_chip(cx, chy, _("Instalado"), IC_CHECK, true, T.ok, col_lerp(T.bg, T.ok, 0.16f), true, 1) + 6;
+	if (e.host[0] && cx + ui_chip(0, 0, e.host, IC_GLOBE, true, 0, 0, false, 1) <= TOP_W - 22)
+		ui_chip(cx, chy, e.host, IC_GLOBE, true, T.text2, 0, true, 1);
+	// el enlace, en su tarjeta
+	draw_shadow(x, cy + 3, TOP_W - 2 * x, ch, 14, T.shadow);
+	draw_surface(x, cy, TOP_W - 2 * x, ch, 14, 1);
+	draw_icon(IC_LINK, x + 18, cy + 16, 11, T.text3);
+	text_draw(_("ENLACE"), x + 28, cy + 10, TS_CAPS, T.text3);
+	text_wrap_lines(e.url, TOP_W - 2 * x - 28, TS_SUB, 2, x + 14, cy + 26, T.text, true);
 }
 
 static void hi_options(void)
@@ -14003,36 +14036,105 @@ static void hi_bottom(void)
 		hm_show();
 		return;
 	}
-	const float RH = 44;
+	// por días, como el historial de Safari: HOY, AYER, ESTA SEMANA y ANTES, cada grupo en su tarjeta
+	const float RH = 40, CAP = 18, GAP = 10, CX = 12, CW = BOT_W - 24;
+	static float ry[HIST_MAX];
+	static signed char rg[HIST_MAX];
+	static HistEnt e; // (grande: mejor fuera de la pila)
+	if (n > HIST_MAX)
+		n = HIST_MAX;
+	long today = (long)(time(NULL) / 86400);
+	float cur = 4;
+	for (int r = 0; r < n; r++) {
+		int g = 3;
+		if (hist_get(r, &e)) {
+			long d = today - (long)(e.when / 86400);
+			g = d <= 0 ? 0 : d == 1 ? 1 : d < 7 ? 2 : 3;
+		}
+		rg[r] = (signed char)g;
+		if (!r || g != rg[r - 1])
+			cur += (r ? GAP : 0) + CAP;
+		ry[r] = cur, cur += RH;
+	}
+	float total = cur + 8;
 	u32 kd = g_kdown, kr = g_krepeat;
 	if (HI.om || g_dialog.open)
 		g_kdown = g_krepeat = 0;
-	list_update(&HI.l, n, RH);
+	// el desplazamiento: como list_update, pero con las filas donde caen (los títulos de cada día ocupan sitio)
+	List *l = &HI.l;
+	float vh = VIEW_H - g_list_bar, max = fmaxf(0, total + QR_PAD - vh);
+	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
+		l->target -= g_touch.y - g_touch.py;
+		l->off = l->target;
+	}
+	if (U.buttons && !g_dialog.open && n) {
+		if (g_krepeat & KEY_DOWN) l->sel++;
+		if ((g_krepeat & KEY_UP) && !(l->sel == 0 && hdr_enter())) l->sel--;
+		if (l->sel >= n) l->sel = n - 1;
+		if (l->sel < 0) l->sel = 0;
+		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
+			bool first = !l->sel || rg[l->sel] != rg[l->sel - 1];
+			float top = ry[l->sel] - (first ? CAP : 0) - 4; // (que se vea el título del día de la primera)
+			if (top < l->target) l->target = top;
+			if (ry[l->sel] + RH + 4 > l->target + vh) l->target = ry[l->sel] + RH + 4 - vh;
+		}
+	}
+	l->target = clampf(l->target, 0, max);
+	l->off = approach(l->off, l->target, 18);
 	if (!n)
 		empty_state(IC_CLOCK, _("Sin descargas todavía"), _("Lo que descargues desde un enlace o un código QR aparecerá aquí, con su enlace guardado."));
+	const char *gn[4] = {_("HOY"), _("AYER"), _("ESTA SEMANA"), _("ANTES")};
 	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
 	for (int r = 0; r < n; r++) {
-		float y = VIEW_Y + r * RH - HI.l.off;
+		float y = VIEW_Y + ry[r] - l->off;
+		bool first = !r || rg[r] != rg[r - 1];
+		if (first) { // el título del día y la tarjeta de todo el grupo
+			int last = r;
+			while (last + 1 < n && rg[last + 1] == rg[r])
+				last++;
+			float h = ry[last] + RH - ry[r];
+			if (y + h >= VIEW_Y && y - CAP <= VIEW_Y + VIEW_H) {
+				text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
+				draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+				draw_surface(CX, y, CW, h, 14, 1);
+			}
+		}
 		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
 			continue;
-		HistEnt e;
 		if (!hist_get(r, &e))
 			break;
-		bool t = row(&HI.l, r, y, RH);
-		if (!HI.om && (t || activate(&HI.l, r)))
+		// la fila: resaltada al pulsarla o con la cruceta, dentro de su tarjeta
+		bool press = inview && touch_in(CX, y, CW, RH), focus = U.buttons && r == l->sel && !g_dialog.open;
+		if (press || focus)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (focus)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 2, T.accent);
+		bool t = inview && !g_dialog.open && tap(CX, y, CW, RH);
+		if (t)
+			l->sel = r;
+		if (!HI.om && (t || activate(l, r)))
 			HI.om = HI.om_just = true, HI.om_sel = 0, HI.om_i = r;
-		u32 c;
-		IconId ic = hi_icon(e.name, &c);
-		draw_rrect(14, y + (RH - 30) / 2, 30, 30, 8, col_alpha(c, 0.16f));
-		draw_icon(ic, 29, y + RH / 2, 16, c);
+		if (!first && !press && !focus)
+			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
+		ui_tile(NULL, hi_icon(e.name, NULL), CX + 10, y + (RH - 28) / 2, 28, 1);
 		char when[48], sub[120];
-		util_fmt_when(when, sizeof when, e.when);
+		if (rg[r] <= 1) {
+			time_t ts = (time_t)e.when;
+			struct tm tm;
+			gmtime_r(&ts, &tm);
+			snprintf(when, sizeof when, "%02d:%02d", tm.tm_hour, tm.tm_min);
+		} else
+			util_fmt_when(when, sizeof when, e.when);
 		snprintf(sub, sizeof sub, "%s · %s", e.host, when);
-		g_clip_ell = HI.l.sel != r;
-		text_draw_clip(e.name, 54, y + 6, BOT_W - 82, TS_BODY, T.text);
-		text_draw_clip(sub, 54, y + 24, BOT_W - 82, TS_SUB, T.text3);
+		float rx = CX + CW - 12 - (e.installed ? 26 : 8);
+		g_clip_ell = l->sel != r;
+		text_draw_clip(e.name, 58, y + 4, rx - 64, TS_BODY, T.text);
+		text_draw_clip(sub, 58, y + 21, rx - 64, TS_SUB, T.text3);
 		g_clip_ell = false;
-		draw_icon(IC_DOTS, BOT_W - 18, y + RH / 2, 14, T.text3);
+		if (e.installed)
+			hi_seal(CX + CW - 34, y + RH / 2, 7, 0);
+		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
 	}
 	gfx_clip_off();
 	g_kdown = kd, g_krepeat = kr;
