@@ -3172,6 +3172,32 @@ static void list_update(List *l, int count, float rh)
 	l->off = approach(l->off, l->target, 18);
 }
 
+// lo mismo, con cada fila en su sitio (ys: dónde empieza; encima puede llevar un título) y algo fijo arriba (band)
+static void list_update_v(List *l, int count, const float *ys, float rh, float total, float band)
+{
+	float vh = VIEW_H - g_list_bar - band;
+	float max = total + QR_PAD - vh;
+	if (max < 0)
+		max = 0;
+	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
+		l->target -= g_touch.y - g_touch.py;
+		l->off = l->target;
+	}
+	if (U.buttons && !g_dialog.open) {
+		if (g_krepeat & KEY_DOWN) l->sel++;
+		if ((g_krepeat & KEY_UP) && !(l->sel == 0 && hdr_enter())) l->sel--;
+		if (l->sel >= count) l->sel = count - 1;
+		if (l->sel < 0) l->sel = 0;
+		if ((g_krepeat & (KEY_UP | KEY_DOWN)) && count) {
+			float y = l->sel ? ys[l->sel - 1] + rh : 0; // (con su título, si lo lleva)
+			if (y < l->target) l->target = y;
+			if (ys[l->sel] + rh > l->target + vh) l->target = ys[l->sel] + rh - vh;
+		}
+	}
+	l->target = clampf(l->target, 0, max);
+	l->off = approach(l->off, l->target, 18);
+}
+
 // fila: resaltado (selección con botones o al pulsar) y si se tocó
 static bool row(List *l, int i, float y, float h)
 {
@@ -9034,6 +9060,7 @@ static struct {
 	int napl;
 	char (*fa_art)[128]; // la foto de cada artista que se sigue
 	int atab;            // la sección del perfil a la vista (0 populares, 1 canciones, 2 álbumes, 3 listas)
+	int rtab;            // la búsqueda: la pestaña a la vista (0 todo, 1 canciones, 2 artistas, 3 álbumes, 4 playlists)
 } SCV;
 
 // el perfil del que se abrió un álbum o una lista: para volver a él con B sin pedirlo otra vez
@@ -9491,9 +9518,60 @@ static void sc_news_tick(void)
 	sc_news_notify(nn, &nt[0]);
 }
 
+// ---- la búsqueda, como en Spotify. Los resultados van en un índice global: canciones [0, nt), artistas [nt, nt + na)
+// y listas (álbumes y playlists) después. El resultado principal: el artista que se llama como lo buscado, si no el
+// álbum, si no el primer artista verificado que lo contenga y si no la primera canción
+static bool has_ci(const char *h, const char *n)
+{
+	size_t ln = strlen(n);
+	for (; *h; h++)
+		if (!strncasecmp(h, n, ln))
+			return true;
+	return false;
+}
+
+static int sc_top_result(void)
+{
+	if (!SCV.q[0])
+		return -1;
+	for (int k = 0; k < SCV.na; k++)
+		if (!strcasecmp(SCV.a[k].name, SCV.q))
+			return SCV.nt + k;
+	for (int k = 0; k < SCV.nl; k++)
+		if (SCV.l[k].album && !strcasecmp(SCV.l[k].title, SCV.q))
+			return SCV.nt + SCV.na + k;
+	for (int k = 0; k < SCV.na; k++)
+		if (SCV.a[k].verified && has_ci(SCV.a[k].name, SCV.q))
+			return SCV.nt + k;
+	return SCV.nt ? 0 : SCV.na ? SCV.nt : SCV.nl ? SCV.nt + SCV.na : -1;
+}
+
+// lo que sale en una pestaña, en orden (map: su índice global; cap: empieza una sección, con su título encima)
+#define SC_RMAX (2 * SC_MAX + SC_ARTISTS)
+static int sc_rmap(int tab, short *map, bool *cap)
+{
+	int n = 0, top = tab == 0 ? sc_top_result() : -1;
+	if (top >= 0)
+		cap[n] = true, map[n++] = (short)top;
+	for (int pass = 1; pass <= 4; pass++) {
+		if (tab && tab != pass)
+			continue;
+		int a = pass == 1 ? 0 : pass == 2 ? SCV.nt : SCV.nt + SCV.na, b = pass == 1 ? SCV.nt : pass == 2 ? SCV.nt + SCV.na : SCV.nt + SCV.na + SCV.nl;
+		bool first = true;
+		for (int g = a; g < b && n < SC_RMAX; g++) {
+			if (g == top || (pass == 3 && !SCV.l[g - a].album) || (pass == 4 && SCV.l[g - a].album))
+				continue;
+			cap[n] = tab == 0 && first, map[n++] = (short)g, first = false;
+		}
+	}
+	return n;
+}
+
 // buscar (desde el teclado, un género o una búsqueda reciente)
 static void sc_go(const char *q)
 {
+	if (strcmp(SCV.q, q)) // (otra búsqueda: a «Todo»; con la marca de verificados se queda donde estaba)
+		SCV.rtab = 0;
 	util_strlcpy(SCV.q, q, sizeof SCV.q);
 	SCA.valid = false;
 	SCV.view = SV_RESULTS, SCV.want = 1, SCV.nt = SCV.nl = SCV.na = 0;
@@ -10135,9 +10213,12 @@ static void sc_top(void)
 			snprintf(dur, sizeof dur, _(" · %lu min"), (unsigned long)(total / 60));
 		if (busy)
 			snprintf(sub, sizeof sub, "%s", SCV.view == SV_LIST ? _("Cargando…") : _("Buscando…"));
-		else if (SCV.view == SV_RESULTS)
-			snprintf(sub, sizeof sub, SCS.verified ? _("Solo verificados: %d canciones · %d artistas · %d playlists") : _("%d canciones · %d artistas · %d playlists"), SCV.nt,
-			         SCV.na, SCV.nl);
+		else if (SCV.view == SV_RESULTS) {
+			int nal = 0;
+			for (int k = 0; k < SCV.nl; k++)
+				nal += SCV.l[k].album;
+			snprintf(sub, sizeof sub, SCS.verified ? _("Solo verificados · %d canciones, %d artistas, %d álbumes") : _("%d canciones, %d artistas, %d álbumes"), SCV.nt, SCV.na, nal);
+		}
 		else if (SCV.lk == LK_FOLLOWS)
 			snprintf(sub, sizeof sub, SCV.nfa == 1 ? _("1 artista") : _("%d artistas"), SCV.nfa);
 		else if (SCV.lk == LK_ARTIST && SCV.artist.a.id[0]) {
@@ -10148,9 +10229,19 @@ static void sc_top(void)
 			snprintf(sub, sizeof sub, n == 1 ? _("1 canción") : _("%d canciones"), n);
 			strncat(sub, dur, sizeof sub - strlen(sub) - 1);
 		}
-		if (SCV.view == SV_RESULTS)
+		const char *rtitle = SCV.q, *rkind = _("Búsqueda");
+		if (SCV.view == SV_RESULTS) {
 			ic = IC_SEARCH;
-		else if (SCV.lk == LK_ARTIST) {
+			int top = busy ? -1 : sc_top_result();
+			if (top >= 0 && top < SCV.nt)
+				rtitle = SCV.t[top].title, art = SCV.t[top].art, rkind = _("Resultado principal · Canción");
+			else if (top >= 0 && top < SCV.nt + SCV.na)
+				rtitle = SCV.a[top - SCV.nt].name, art = SCV.a[top - SCV.nt].art, round = true, ic = IC_USER, rkind = _("Resultado principal · Artista");
+			else if (top >= 0) {
+				const ScList *p = &SCV.l[top - SCV.nt - SCV.na];
+				rtitle = p->title, art = p->art, ic = IC_LIST, rkind = p->album ? _("Resultado principal · Álbum") : _("Resultado principal · Playlist");
+			}
+		} else if (SCV.lk == LK_ARTIST) {
 			round = true, ic = IC_USER, icol = MU_ACC;
 			art = SCV.artist.a.art[0] ? SCV.artist.a.art : SCV.list_art;
 		} else if (SCV.lk == LK_LIKES)
@@ -10159,14 +10250,14 @@ static void sc_top(void)
 			ic = IC_SPARK;
 		else if (SCV.lk == LK_FOLLOWS)
 			ic = IC_USER, icol = MU_ACC, art = "";
-		const char *k = SCV.view == SV_RESULTS ? _("Búsqueda")
+		const char *k = SCV.view == SV_RESULTS ? rkind
 		              : SCV.lk == LK_ARTIST   ? (scl_following(SCV.aid) ? _("Artista que sigues") : SCV.artist.a.verified ? _("Artista verificado") : _("Artista"))
 		              : SCV.lk == LK_SC       ? _("Playlist de SoundCloud")
 		              : SCV.lk == LK_LIKES    ? _("Tu biblioteca")
 		              : SCV.lk == LK_NEW      ? _("De los artistas que sigues")
 		              : SCV.lk == LK_FOLLOWS  ? _("Tu biblioteca")
 		                                      : _("Tu lista");
-		sc_hero_top(k, SCV.view == SV_LIST ? SCV.list_title : SCV.q, sub, art, round, ic, icol, msg, mc);
+		sc_hero_top(k, SCV.view == SV_LIST ? SCV.list_title : rtitle, sub, art, round, ic, icol, msg, mc);
 	}
 	char dt[128];
 	int pct;
@@ -10528,9 +10619,9 @@ static void sc_bottom(void)
 			draw_line(dx + 9.5f, 16.2f, dx + 12, 18.6f, 1.4f, T.text3);
 			draw_line(dx + 12, 18.6f, dx + 16.5f, 13.6f, 1.4f, T.text3);
 		}
-		if (!sheet && (hdr_hit(dx + 1, 4, 24, 24) || (g_kdown & KEY_L))) {
+		if (!sheet && hdr_hit(dx + 1, 4, 24, 24)) {
 			SCS.verified = !SCS.verified, scs_save();
-			toast_icon(SCS.verified ? _("Solo artistas verificados") : _("Todos los artistas"), IC_CHECK, SCS.verified ? MU_ACC : T.text2);
+			toast_icon(SCS.verified ? _("Solo verificados") : _("Todo lo que aparezca"), IC_CHECK, SCS.verified ? MU_ACC : T.text2);
 			sc_go(SCV.q);
 		}
 	}
@@ -10583,7 +10674,45 @@ static void sc_bottom(void)
 		cnt = ntr + npl;
 	}
 	const float RH = 44, AS = 34;
-	if (!agrid)
+	// la búsqueda, como en Spotify: arriba, las pestañas (L y R, o con el dedo); en «Todo», el resultado principal y
+	// luego canciones, artistas, álbumes y playlists, cada sección con su título
+	const float BAND = res ? 30 : 0, CAP = 18;
+	static short rmap[SC_RMAX];
+	static bool rcap[SC_RMAX];
+	static float rys[SC_RMAX];
+	int gcnt = cnt; // (los índices globales: canciones, artistas y listas)
+	float rtotal = 0;
+	if (res) {
+		static const char *const RT[5] = {N_("Todo"), N_("Canciones"), N_("Artistas"), N_("Álbumes"), N_("Playlists")};
+		float tw5[5], sum = 0, gap = 5;
+		for (int k = 0; k < 5; k++)
+			tw5[k] = text_width(_(RT[k]), TS_SUB), sum += tw5[k];
+		float pad = fminf(20, (BOT_W - 20 - sum - 4 * gap) / 5), x = 10, by = VIEW_Y + 4, bh = 22;
+		int hit = -1;
+		for (int k = 0; k < 5; k++) {
+			float w = tw5[k] + pad;
+			bool on = k == SCV.rtab;
+			draw_rrect(x, by, w, bh, bh / 2, on ? T.text : touch_in(x, by, w, bh) && !sheet ? T.surface2 : T.surface);
+			text_draw_center(_(RT[k]), x + w / 2, by + bh / 2 - text_lineh(TS_SUB) / 2, TS_SUB, on ? T.bg : T.text2);
+			if (!sheet && tap(x, by, w, bh))
+				hit = k;
+			x += w + gap;
+		}
+		if (!sheet && (g_kdown & (KEY_L | KEY_ZL)))
+			hit = (SCV.rtab + 4) % 5;
+		if (!sheet && (g_kdown & (KEY_R | KEY_ZR)))
+			hit = (SCV.rtab + 1) % 5;
+		if (hit >= 0 && hit != SCV.rtab)
+			SCV.rtab = hit, l->sel = 0, l->off = l->target = 0;
+		cnt = sc_rmap(SCV.rtab, rmap, rcap);
+		for (int i = 0; i < cnt; i++) {
+			if (rcap[i])
+				rtotal += CAP;
+			rys[i] = rtotal, rtotal += RH;
+		}
+		list_update_v(l, cnt, rys, RH, rtotal, BAND);
+		gfx_clip(0, VIEW_Y + BAND, BOT_W, VIEW_H - BAND);
+	} else if (!agrid)
 		list_update(l, cnt, RH);
 	else if (cnt) { // álbumes o listas del artista: tres por fila, con su carátula, año y canciones
 		const int C = 3;
@@ -10667,16 +10796,28 @@ static void sc_bottom(void)
 			empty_state(SCV.lk == LK_LIKES ? IC_HEART : IC_LIST, _("Aún no hay canciones"),
 			            _("Con Y en una canción puedes darle «Me gusta» o añadirla a una lista."));
 		else if (res && SCS.verified)
-			empty_state(IC_CHECK, _("Ningún artista verificado"), _("No hay artistas verificados para esta búsqueda. Pulsa L o el botón de la marca para ver todos."));
+			empty_state(IC_CHECK, _("Nada verificado"), _("No hay nada verificado para esta búsqueda. Toca la marca de arriba para ver todo lo que aparezca."));
 		else
 			empty_state(IC_SEARCH, _("Sin resultados"), _("Prueba con otras palabras."));
 	}
 	MusicState ms;
 	music_get(&ms);
+	Touch tband = g_touch;
+	bool masked = res && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + BAND;
+	if (masked)
+		memset(&g_touch, 0, sizeof g_touch);
+	int top_i = res && SCV.rtab == 0 && cnt && rcap[0] && sc_top_result() == rmap[0] ? 0 : -1; // (el resultado principal)
 	for (int i = 0; i < (agrid ? 0 : cnt); i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+		float y = res ? VIEW_Y + BAND + rys[i] - l->off : VIEW_Y + i * RH - l->off;
+		if (y + RH < VIEW_Y || y - CAP > VIEW_Y + VIEW_H)
 			continue;
+		int g = res ? rmap[i] : i; // (su índice global)
+		if (res && rcap[i]) { // el título de la sección
+			const char *ct = i == top_i ? _("RESULTADO PRINCIPAL") : g < ntr ? _("CANCIONES") : g < ntr + nar ? _("ARTISTAS") : pls[g - ntr - nar].album ? _("ÁLBUMES") : _("PLAYLISTS");
+			text_draw(ct, 20, y - CAP + 4, TS_CAPS, T.text3);
+		}
+		if (i == top_i) // (en su tarjeta)
+			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, col_alpha(T.text, 0.06f));
 		bool was = l->sel == i;
 		bool t = row(l, i, y, RH);
 		char t1[160], t2[200];
@@ -10687,14 +10828,14 @@ static void sc_bottom(void)
 		bool liked = false, now = false;
 		int s1 = -1, s2 = -1; // (verificado: dónde va la insignia, en el título o en la línea de debajo)
 		bool lock_ = false;
-		if (i < ntr) {
+		if (g < ntr) {
 			const char *id, *title, *artist;
 			u32 dur;
 			bool prev = false;
 			if (placeholder)
 				id = SCV.sv[i].id, title = SCV.sv[i].title, artist = SCV.sv[i].artist, dur = SCV.sv[i].dur_ms, art = SCV.sv[i].art;
 			else
-				id = trk[i].id, title = trk[i].title, artist = trk[i].artist, dur = trk[i].dur_ms, prev = trk[i].preview, art = trk[i].art;
+				id = trk[g].id, title = trk[g].title, artist = trk[g].artist, dur = trk[g].dur_ms, prev = trk[g].preview, art = trk[g].art;
 			util_strlcpy(t1, title, sizeof t1);
 			char d[16], pc[16];
 			mu_fmt(dur, d, sizeof d);
@@ -10706,18 +10847,18 @@ static void sc_bottom(void)
 					snprintf(t2, sizeof t2, "%.4s · %s", trk[i].created, d);
 			} else {
 				snprintf(t2, sizeof t2, "%s%s%s", artist, artist[0] ? " · " : "", d);
-				if (!placeholder && trk[i].verified && artist[0])
+				if (!placeholder && trk[g].verified && artist[0])
 					s2 = (int)strlen(artist);
 			}
 			if (prev)
 				strncat(t2, _(" · Fragmento de 30 s"), sizeof t2 - strlen(t2) - 1);
-			if (!placeholder && trk[i].locked) // (con DRM: se ve, pero no se puede escuchar)
+			if (!placeholder && trk[g].locked) // (con DRM: se ve, pero no se puede escuchar)
 				snprintf(t2, sizeof t2, "%s", _("Protegida: solo en la app oficial de SoundCloud")), s2 = -1, lock_ = true;
 			now = mu_on() && !strncmp(ms.name, "sc:", 3) && !strcmp(ms.name + 3, id);
 			liked = scl_liked(id);
 			col = art_tone(artist);
-		} else if (i < ntr + nar) {
-			const ScArtist *a = &arts[i - ntr];
+		} else if (g < ntr + nar) {
+			const ScArtist *a = &arts[g - ntr];
 			util_strlcpy(t1, a->name, sizeof t1);
 			char fc[16];
 			fmt_count(a->followers, fc, sizeof fc);
@@ -10727,11 +10868,11 @@ static void sc_bottom(void)
 				snprintf(t2, sizeof t2, a->tracks == 1 ? _("Artista · %s seguidores · 1 canción") : _("Artista · %s seguidores · %d canciones"), fc, a->tracks);
 			if (!fol && scl_following(a->id))
 				strncat(t2, _(" · lo sigues"), sizeof t2 - strlen(t2) - 1);
-			art = fol ? SCV.fa_art[i - ntr] : a->art, ar = AS / 2, ic = IC_USER, col = art_tone(a->name);
+			art = fol ? SCV.fa_art[g - ntr] : a->art, ar = AS / 2, ic = IC_USER, col = art_tone(a->name);
 			if (!fol && a->verified)
 				s1 = (int)strlen(t1);
 		} else {
-			const ScList *p = &pls[i - ntr - nar];
+			const ScList *p = &pls[g - ntr - nar];
 			util_strlcpy(t1, p->title, sizeof t1);
 			const char *kind = p->album ? _("Álbum") : _("Playlist");
 			if (art_pg)
@@ -10767,7 +10908,7 @@ static void sc_bottom(void)
 		else
 			text_draw_clip(t2, tx, y + 25, tw, TS_SUB, T.text3);
 		g_clip_ell = false;
-		if (!was && l->sel != i + 1 && i + 1 < cnt) // (una línea fina entre filas, desde el texto)
+		if (!was && l->sel != i + 1 && i + 1 < cnt && !(res && rcap[i + 1]) && i != top_i) // (una línea fina entre filas, desde el texto)
 			draw_rect(tx, y + RH - 0.5f, BOT_W - tx - 10, 1, col_alpha(T.text3, 0.18f));
 		if (liked)
 			draw_icon(IC_HEART, BOT_W - 48, y + RH / 2, 11, MU_ACC);
@@ -10777,22 +10918,24 @@ static void sc_bottom(void)
 		}
 		bool open = (t && was) || activate(l, i);
 		if (t && was && g_touch.px > BOT_W - 44)
-			SCV.om = SCV.om_just = true, SCV.om_sel = 0, SCV.om_i = i;
+			SCV.om = SCV.om_just = true, SCV.om_sel = 0, SCV.om_i = g;
 		else if (open) {
-			if (i < ntr) {
+			if (g < ntr) {
 				if (placeholder)
 					toast_icon(_("Cargando la lista… un momento"), IC_CLOCK, T.text2);
 				else
-					sc_play(trk, ntr, i, false);
-			} else if (i < ntr + nar)
-				sc_open_art(LK_ARTIST, arts[i - ntr].id, arts[i - ntr].name, 0, fol ? SCV.fa_art[i - ntr] : arts[i - ntr].art);
+					sc_play(trk, ntr, g, false);
+			} else if (g < ntr + nar)
+				sc_open_art(LK_ARTIST, arts[g - ntr].id, arts[g - ntr].name, 0, fol ? SCV.fa_art[g - ntr] : arts[g - ntr].art);
 			else
-				sc_open_art(LK_SC, pls[i - ntr - nar].id, pls[i - ntr - nar].title, 0, pls[i - ntr - nar].art);
+				sc_open_art(LK_SC, pls[g - ntr - nar].id, pls[g - ntr - nar].title, 0, pls[g - ntr - nar].art);
 		}
 	}
+	if (masked)
+		g_touch = tband;
 	gfx_clip_off();
 	if ((g_kdown & KEY_Y) && cnt && !SCV.om && !agrid)
-		SCV.om = SCV.om_just = true, SCV.om_sel = 0, SCV.om_i = l->sel;
+		SCV.om = SCV.om_just = true, SCV.om_sel = 0, SCV.om_i = res && l->sel < cnt ? rmap[l->sel] : l->sel;
 	if (sheet)
 		g_kdown = kd, g_krepeat = kr, g_touch = tc;
 	// opciones de una fila
@@ -10818,7 +10961,7 @@ static void sc_bottom(void)
 				ic[n] = IC_USER, lab[n] = _("Ir al artista"), col[n] = T.text, act[n++] = A_ARTIST;
 			if (st_->downloadable)
 				ic[n] = IC_DOWNLOAD, lab[n] = _("Descargar a la SD"), col[n] = T.text, act[n++] = A_DL;
-		} else if (i >= ntr && i < cnt) {
+		} else if (i >= ntr && i < gcnt) {
 			util_strlcpy(title, i < ntr + nar ? arts[i - ntr].name : pls[i - ntr - nar].title, sizeof title);
 			ic[n] = i < ntr + nar ? IC_USER : IC_LIST, lab[n] = _("Abrir"), col[n] = MU_ACC, act[n++] = A_OPEN;
 			if (i < ntr + nar) {
