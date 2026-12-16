@@ -120,6 +120,8 @@ void share_hide(const char *path, bool hide);
 int  share_build_state(char *name, size_t nn, char *who, size_t wn, u64 *done, u64 *total);
 /* lo que hay que contestar (el primero); share_answer lo contesta */
 bool share_prompt(SharePrompt *out);
+/* lo que espera respuesta, sin darlo por preguntado (para avisar en el menú HOME desde otro hilo) */
+int  share_pending(SharePrompt *out, int max);
 void share_answer(int rid, bool yes);
 /* enviar archivos y carpetas (rutas de la SD) a una consola vinculada; false si ya hay un envío en marcha */
 bool share_send_files(int peer, const char *const *paths, int n);

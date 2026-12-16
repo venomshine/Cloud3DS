@@ -32,6 +32,8 @@ void state_init(void)
 	G.wifi = -1;
 	G.upd_auto = true;
 	G.mu_lid = true;
+	G.nw_home = G.upd_6h = true;
+	G.nw_mask = 1 | 2 | 8; /* versión nueva, descargas y solicitudes (NW_UPD | NW_DL | NW_REQ) */
 	G.f_sysapart = G.f_pin = true;
 	pin_regen();
 }
@@ -413,6 +415,10 @@ void config_load(void)
 	G.upd_auto = jbool(r, "upd_auto", true);
 	G.mu_lid = jbool(r, "mu_lid", true);
 	G.cc_hide = (u16)jnum(r, "cc_hide", 0);
+	G.nw_home = jbool(r, "nw_home", true);
+	G.nw_mask = (u8)jnum(r, "nw_mask", 1 | 2 | 8);
+	G.upd_6h = jbool(r, "upd_6h", true);
+	util_strlcpy(G.nw_ver, jstr(r, "nw_ver"), sizeof G.nw_ver);
 	G.f_sort = (u8)jnum(r, "f_sort", 0) % 4;
 	G.f_desc = jbool(r, "f_desc", false);
 	G.f_group = (u8)jnum(r, "f_group", 0) % 5;
@@ -493,6 +499,10 @@ void config_save(void)
 	cJSON_AddBoolToObject(r, "upd_auto", G.upd_auto);
 	cJSON_AddBoolToObject(r, "mu_lid", G.mu_lid);
 	cJSON_AddNumberToObject(r, "cc_hide", G.cc_hide);
+	cJSON_AddBoolToObject(r, "nw_home", G.nw_home);
+	cJSON_AddNumberToObject(r, "nw_mask", G.nw_mask);
+	cJSON_AddBoolToObject(r, "upd_6h", G.upd_6h);
+	cJSON_AddStringToObject(r, "nw_ver", G.nw_ver);
 	cJSON_AddNumberToObject(r, "f_sort", G.f_sort);
 	cJSON_AddBoolToObject(r, "f_desc", G.f_desc);
 	cJSON_AddNumberToObject(r, "f_group", G.f_group);

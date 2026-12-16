@@ -1245,6 +1245,24 @@ bool share_prompt(SharePrompt *out)
 	return got;
 }
 
+int share_pending(SharePrompt *out, int max)
+{
+	int n = 0;
+	lock();
+	for (int i = 0; i < S.nrq && n < max; i++) {
+		Req *r = &S.rq[i];
+		if (r->st || util_ms() - r->t > 110000)
+			continue;
+		SharePrompt *o = &out[n++];
+		memset(o, 0, sizeof *o);
+		o->rid = r->rid, o->kind = r->kind, o->size = r->size, o->count = r->count;
+		util_strlcpy(o->who, r->kind == SP_PAIR ? r->pname : r->peer >= 0 && r->peer < S.np ? S.p[r->peer].name : "3DS", sizeof o->who);
+		util_strlcpy(o->item, r->name, sizeof o->item);
+	}
+	unlock();
+	return n;
+}
+
 void share_answer(int rid, bool yes)
 {
 	bool saved = false;

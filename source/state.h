@@ -119,6 +119,10 @@ typedef struct {
 	bool upd_auto;    /* buscar actualizaciones al abrir */
 	bool mu_lid;      /* la música sigue con la tapa cerrada (si no, se pausa y la consola se duerme) */
 	u16  cc_hide;     /* botones del centro de control que no salen (un bit por cada uno) */
+	bool nw_home;     /* Ajustes → Notificaciones: también en las Notificaciones de la consola (menú HOME) */
+	u8   nw_mask;     /* cuáles: NW_* (news.h) */
+	bool upd_6h;      /* buscar actualizaciones también cada 6 horas, mientras la app esté abierta */
+	char nw_ver[16];  /* la última versión nueva que se avisó en el menú HOME (no se repite al abrir otra vez) */
 
 	/* servidor */
 	char console[48]; /* «Mi 3DS» */

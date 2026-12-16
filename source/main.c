@@ -15,6 +15,7 @@
 #include "ops.h"
 #include "hist.h"
 #include "card.h"
+#include "news.h"
 #include "sfx.h"
 #include "led.h"
 #include "lcd.h"
@@ -126,9 +127,9 @@ static bool set_is_engine(int page);  // las páginas de Ajustes por secciones
 
 enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
 enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y, PAGE_ICONS,
-       PAGE_FSET, PAGE_MSET, PAGE_CSET, PAGE_SSET, PAGE_SHAPPS, PAGE_TRUST, PAGE_OTHERS, PAGE_CCSET, PAGE_N };
+       PAGE_FSET, PAGE_MSET, PAGE_CSET, PAGE_SSET, PAGE_SHAPPS, PAGE_TRUST, PAGE_OTHERS, PAGE_CCSET, PAGE_NSET, PAGE_N };
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
-enum { SET_CONSOLE, SET_READONLY, SET_PROTECT, SET_THEME, SET_ICONS, SET_LANG, SET_A11Y, SET_FILES, SET_MUSIC, SET_CLOUD, SET_SHARE, SET_CC,
+enum { SET_CONSOLE, SET_READONLY, SET_PROTECT, SET_THEME, SET_ICONS, SET_LANG, SET_A11Y, SET_FILES, SET_MUSIC, SET_CLOUD, SET_SHARE, SET_CC, SET_NOTIF,
        SET_UPDATE, SET_ABOUT, SET_RESET, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
 enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_NODEV, DLG_RESTORE, DLG_SHTRUST, DLG_RESET };
@@ -10405,16 +10406,7 @@ static void sc_news_notify(int n, const ScTrack *first)
 	else
 		snprintf(msg, sizeof msg, _("%s ha subido «%s» y hay %d canciones nuevas más. Ábrelas en i3DS > Música."), first->artist, first->title, n - 1);
 	toast_icon(msg, IC_SPARK, 0xFF0055FF);
-	if (R_FAILED(newsInit())) // (y en las notificaciones del sistema)
-		return;
-	u16 t16[33], m16[300];
-	ssize_t tl = utf8_to_utf16(t16, (const u8 *)title, 32), ml = utf8_to_utf16(m16, (const u8 *)msg, 299);
-	if (tl > 0 && ml > 0) {
-		t16[tl] = 0, m16[ml] = 0;
-		Result r = NEWS_AddNotification(t16, (u32)tl, m16, (u32)ml, NULL, 0, false);
-		util_log("soundcloud: notificación del sistema: %08lX", (unsigned long)r);
-	}
-	newsExit();
+	news_post(title, msg); // (y en las notificaciones del sistema)
 }
 
 static void sc_news_tick(void)
@@ -15890,6 +15882,14 @@ static void sh_prompts(void)
 		dialog_open(DLG_SHARE, t, ms, _("Enviar"), false);
 		dialog_icon(IC_DOWNLOAD);
 	}
+	char nb[96]; // (y en el panel de notificaciones, para saber luego qué se pidió)
+	if (sp.kind == SP_PAIR)
+		snprintf(nb, sizeof nb, _("Código %s"), sp.code);
+	else if (sp.kind == SP_FILES)
+		util_strlcpy(nb, sz, sizeof nb);
+	else
+		snprintf(nb, sizeof nb, _("Solicita «%s»"), sp.item);
+	nt_post(NA_SHARE, -1, t, nb);
 }
 
 static void sh_kind_text(const ShareItem *it, char *out, size_t n)
@@ -17695,6 +17695,7 @@ static int set_row_of(int p)
 	case PAGE_CSET: return SET_CLOUD;
 	case PAGE_SSET: return SET_SHARE;
 	case PAGE_CCSET: return SET_CC;
+	case PAGE_NSET: return SET_NOTIF;
 	case PAGE_PIN: return 4; // (en Esta consola)
 	case PAGE_SHAPPS: return 0;
 	case PAGE_TRUST: return 1;
@@ -18090,6 +18091,8 @@ static void set_main(bool live)
 	                      .desc = _("Las apps que compartes, las consolas de confianza y las otras 3DS en las que entras sin PIN.")};
 	r[SET_CC] = (SRow){.kind = SG_NAV, .ic = IC_MENU, .t = _("Centro de control"), .s = _("Qué botones salen"),
 	                   .desc = _("Elige qué botones salen en el centro de control. Los que quites dejan su hueco.")};
+	r[SET_NOTIF] = (SRow){.kind = SG_NAV, .ic = IC_BELL, .t = _("Notificaciones"), .s = _("También en el menú HOME"),
+	                      .desc = _("Qué avisos de i3DS llegan también a las Notificaciones de la consola, en el menú HOME.")};
 	r[SET_UPDATE] = (SRow){.cap = _("Sistema"), .kind = SG_NAV, .ic = IC_REFRESH, .t = _("Actualizaciones"),
 	                       .s = U.upd.st == UPD_AVAILABLE ? _("Hay una versión nueva") : U.upd.st == UPD_LATEST ? _("i3DS está al día")
 	                          : U.upd.st == UPD_CHECKING ? _("Buscando actualizaciones…") : _("Buscar versiones nuevas"),
@@ -18127,6 +18130,7 @@ static void set_main(bool live)
 		break;
 	case SET_SHARE: set_open(PAGE_SSET, 0); break;
 	case SET_CC: set_open(PAGE_CCSET, 0); break;
+	case SET_NOTIF: set_open(PAGE_NSET, 0); break;
 	case SET_UPDATE:
 		set_open(PAGE_UPDATE, 0);
 		if (U.upd.st == UPD_IDLE || U.upd.st == UPD_ERROR)
@@ -18496,6 +18500,7 @@ static void set_reset(void)
 	G.qr_min = G.srv_off = false;
 	G.f_sort = 0, G.f_desc = false, G.f_group = 0, G.f_sysapart = G.f_pin = true, G.f_grid = false, G.ins_del = false;
 	G.upd_auto = true, G.mu_lid = true, G.cc_hide = 0;
+	G.nw_home = G.upd_6h = true, G.nw_mask = NW_UPD | NW_DL | NW_REQ;
 	G.remote_rev++;
 	G.dirty_cfg = true;
 	G.rev++;
@@ -18521,6 +18526,47 @@ static void set_foot(const char *t, int g)
 	wrap_center(t, BOT_W / 2, SV.end_y + 10, BOT_W - 48, TS_SUB, 3, FA(T.text3));
 	gfx_clip_off();
 	g_fa = sa;
+}
+
+// ---- Notificaciones: cuáles llegan también al menú HOME (las manda news.c, en su hilo)
+static void set_notif(bool live)
+{
+	tab_header(_("Notificaciones"), true);
+	enum { R_HOME, R_UPD, R_DL, R_REQ, R_SHARE, R_N };
+	static const u8 bit[R_N] = {0, NW_UPD, NW_DL, NW_REQ, NW_SHARE};
+	const char *lim = _("Solo con i3DS abierta o detrás del menú HOME.");
+	SRow r[R_N];
+	memset(r, 0, sizeof r);
+	bool home = V.nw_home;
+	r[R_HOME] = (SRow){.cap = _("En el menú HOME"), .kind = SG_TOG, .ic = IC_HOME, .t = _("También en el menú HOME"),
+	                   .s = _("En las Notificaciones de la consola"), .on = home, .st = home ? lim : _("Desactivado"), .stc = T.text3,
+	                   .desc = home ? _("Los avisos que elijas llegan a las Notificaciones de la consola y se enciende su luz, aunque estés en otra app del menú HOME.")
+	                                : _("Ahora los avisos solo salen dentro de i3DS, como tiras y en el panel de notificaciones.")};
+	r[R_UPD] = (SRow){.cap = _("Qué avisos llegan"), .kind = SG_TOG, .ic = IC_REFRESH, .t = _("Versión nueva de i3DS"), .s = _("Cuando sale una actualización"),
+	                  .desc = _("Cuando i3DS encuentra una versión nueva, al abrirla o en la búsqueda de cada 6 horas."), .st = lim, .stc = T.text3};
+	r[R_DL] = (SRow){.kind = SG_TOG, .ic = IC_DOWNLOAD, .t = _("Descargas"), .s = _("Terminadas o fallidas"),
+	                 .desc = _("Cuando una descarga termina, no se pudo hacer o su comprobación no coincide.")};
+	r[R_REQ] = (SRow){.kind = SG_TOG, .ic = IC_LINK, .t = _("Solicitudes"), .s = _("Vincularse, pedirte una app o enviarte algo"),
+	                  .desc = _("Cuando otra 3DS quiere vincularse, te pide una app o te quiere enviar archivos. Vuelve a i3DS antes de 2 minutos para contestar.")};
+	r[R_SHARE] = (SRow){.kind = SG_TOG, .ic = IC_3DS, .t = _("Recibido de otra 3DS"), .s = _("Lo que te envían por Compartir"),
+	                    .desc = _("Cuando otra 3DS te termina de enviar algo por Compartir, o no se pudo recibir.")};
+	for (int i = R_UPD; i < R_N; i++) {
+		r[i].on = home && (V.nw_mask & bit[i]);
+		r[i].dim = !home;
+		r[i].tcap = _("Qué avisos llegan");
+	}
+	int h = srows(r, R_N, live);
+	set_foot(_("Solo llegan con i3DS abierta o detrás del menú HOME. Con la app cerrada no puede avisar."), 2);
+	if (h == R_HOME)
+		set_flag(&G.nw_home);
+	else if (h > R_HOME && home) {
+		state_lock();
+		G.nw_mask ^= bit[h];
+		G.dirty_cfg = true;
+		G.rev++;
+		memcpy(&V, &G, sizeof G);
+		state_unlock();
+	}
 }
 
 // ---- Idioma: el del sistema o uno fijo
@@ -18646,7 +18692,7 @@ static void set_pin(bool live)
 static void set_update(bool live)
 {
 	tab_header(_("Actualizaciones"), true);
-	enum { R_MAIN, R_FILE, R_AUTO, R_N };
+	enum { R_MAIN, R_FILE, R_AUTO, R_6H, R_N };
 	SRow r[R_N];
 	memset(r, 0, sizeof r);
 	int st = U.upd.st;
@@ -18665,6 +18711,9 @@ static void set_update(bool live)
 	r[R_FILE] = (SRow){.kind = SG_NAV, .ic = IC_FOLDER, .t = _("Instalar desde un archivo"), .dim = busy,
 	                   .s = hb ? _("Un archivo .3dsx de i3DS copiado en la SD") : _("Un archivo CIA de i3DS copiado en la SD")};
 	r[R_AUTO] = (SRow){.cap = "", .kind = SG_TOG, .ic = IC_CLOCK, .t = _("Buscar al abrir la app"), .s = _("Consulta GitHub en segundo plano"), .on = V.upd_auto};
+	r[R_6H] = (SRow){.kind = SG_TOG, .ic = IC_REFRESH, .t = _("Buscar cada 6 horas"), .s = _("Mientras i3DS esté abierta"), .on = V.upd_6h,
+	                 .tcap = _("Actualizaciones"),
+	                 .desc = _("Si dejas i3DS abierta o detrás del menú HOME, vuelve a mirar en GitHub cada 6 horas. Si hay versión nueva, te avisa en el menú HOME.")};
 	int h = srows(r, R_N, live);
 	// arriba, siempre cómo va: el logo con su marca, qué pasa y las versiones
 	const char *info = _("i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).");
@@ -18694,6 +18743,8 @@ static void set_update(bool live)
 	SV.top_bot = notes ? 128 : st == UPD_DOWNLOADING || st == UPD_INSTALLING ? 150 : 0;
 	if (h == R_AUTO) {
 		set_flag(&G.upd_auto);
+	} else if (h == R_6H) {
+		set_flag(&G.upd_6h);
 	} else if (h == R_FILE) {
 		UL.n = upd_find_local(UL.f, 6);
 		if (!UL.n)
@@ -18870,6 +18921,7 @@ static void settings_engine(void)
 	case PAGE_TRUST: set_trust(live); break;
 	case PAGE_OTHERS: set_others(live); break;
 	case PAGE_CCSET: set_cc(live); break;
+	case PAGE_NSET: set_notif(live); break;
 	default: set_main(live); break;
 	}
 	if (U.page == PAGE_FSET)
@@ -25327,6 +25379,7 @@ int main(int argc, char **argv)
 	ins_init();
 	share_init(); // (contesta a otras consolas aunque no se abra Compartir)
 	ot_init();    // (abrir otra 3DS desde Conectar)
+	news_init();  // los avisos en el menú HOME (y buscar actualizaciones cada 6 horas)
 	if (G.upd_auto)
 		upd_check();
 	U.splash = 0;
@@ -25449,6 +25502,7 @@ int main(int argc, char **argv)
 	sc_exit();
 	mlib_exit();
 	ot_exit();
+	news_exit(); // (antes que lo que vigila)
 	share_exit();
 	dl_exit();
 	ops_exit();

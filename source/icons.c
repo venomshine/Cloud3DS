@@ -320,6 +320,10 @@ void draw_icon(IconId id, float cx, float cy, float s, u32 c) {
         draw_circle(cx, cy + 9 * k, 2.2f * k, c);
         draw_circle(cx, cy - 8.8f * k, 1.3f * k, c);
         break;
+    case IC_HOME: // la casita del menú HOME, rellena: el tejado y la casa
+        draw_tri(cx - 10 * k, cy - 1 * k, cx, cy - 10 * k, cx + 10 * k, cy - 1 * k, c);
+        draw_rrect(cx - 7 * k, cy - 2 * k, 14 * k, 11 * k, 1.5f * k, c);
+        break;
     case IC_3DS: { // la consola, con el logo de la app: un cuadrado redondeado con dos huecos, uno encima de otro
         float f = 18.0f / 14.0f, o = -9;
         draw_rrect_outline(cx + o * k, cy + o * k, 18 * k, 18 * k, 4 * f * k, 2.5f * f * k, c);
