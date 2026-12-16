@@ -2534,6 +2534,7 @@ static void dl_top(void);
 static bool DLV;      // Descargas: viendo lo descargado (si no, sus tarjetas)
 static bool DLQ;      // Descargas: la cola (pausar, reanudar, cancelar…)
 static int DLV_n = -1; // cuántos hay en la carpeta (-1: contarlos)
+static u64 DLV_sz;     // y cuánto ocupan
 static void hm_top(void);
 static void hm_bottom(void);
 static void hm_show(void);
@@ -2601,6 +2602,12 @@ static void qrs_open(void);
 static const char *dl_dest_dir(const char *url);
 // Descargas: desde un enlace o escaneando un QR; arriba, lo que se está descargando
 static void dl_recent_top(void);
+static void dlv_top(void);
+static void dlv_body(void);
+static void hi_seal(float cx, float cy, float r, u32 ring);
+static void dl_view_close(void);
+static bool f_open_item(int vi);
+static void f_menu_open(void);
 static void dl_top(void)
 {
 	const Xfer *xs[MAX_XFERS];
@@ -2609,8 +2616,7 @@ static void dl_top(void)
 		f += xs[i]->kind == XF_FETCH;
 	(void)f;
 	if (DLV) {
-		files_top(1);
-		sd_bar(1);
+		dlv_top();
 		return;
 	}
 	dl_recent_top();
@@ -3259,93 +3265,228 @@ static void dl_status(const DlItem *d, char *out, size_t n, u32 *col)
 	}
 }
 
-// Descargas, arriba: las más recientes primero (cómo van o por qué fallaron)
 static bool dl_count_cb(const FsxEntry *e, void *u);
+// el icono de una descarga, por su nombre (un .cia, un .3dsx, un comprimido…)
+static IconId hi_icon(const char *name, const char **kind);
+static IconId dl_icon(const DlItem *d)
+{
+	const char *n = d->name[0] ? d->name : d->url;
+	const char *s = strrchr(n, '/');
+	char b[256];
+	snprintf(b, sizeof b, "%.*s", (int)strcspn(s ? s + 1 : n, "?#"), s ? s + 1 : n);
+	if (!d->name[0] && strstr(d->url, "github.com/"))
+		return IC_GAMEPAD; // (una release de GitHub: casi siempre un .cia)
+	return hi_icon(b, NULL);
+}
+
+static bool dl_live(const DlItem *d) { return d->st == DL_RUN || d->st == DL_QUEUED || d->st == DL_PAUSED; }
+
+// cómo va, en pocas palabras (para las filas de arriba)
+static void dl_short(const DlItem *d, char *out, size_t n, u32 *col)
+{
+	char sz[24];
+	*col = T.text3;
+	switch (d->st) {
+	case DL_RUN:
+		if (d->total)
+			snprintf(out, n, "%d %% · %s", (int)(d->done * 100 / d->total), d->host);
+		else
+			util_fmt_size(sz, sizeof sz, d->done), snprintf(out, n, "%s · %s", sz, d->host);
+		break;
+	case DL_QUEUED:
+		if (d->tries)
+			*col = T.warn, snprintf(out, n, "%s", _("Reintentando"));
+		else
+			snprintf(out, n, "%s · %s", _("En cola"), d->host);
+		break;
+	case DL_PAUSED: snprintf(out, n, "%s", _("En pausa")); break;
+	case DL_CANCELED: snprintf(out, n, "%s", _("Cancelada")); break;
+	case DL_FAIL: *col = T.danger, snprintf(out, n, "%s", dl_err_text(d->err)); break;
+	default:
+		util_fmt_size(sz, sizeof sz, d->total);
+		*col = d->installed ? T.ok : T.text3;
+		snprintf(out, n, "%s · %s", d->installed ? _("Instalado") : _("Descargado"), sz);
+	}
+}
+
+// lo que hay en /Downloads: cuántos y cuánto ocupan (se cuenta una vez; -1, contarlo otra vez)
+static void dlv_count(void)
+{
+	if (DLV_n >= 0)
+		return;
+	DLV_n = 0;
+	DLV_sz = 0;
+	fsx_list(DL_DIR, false, dl_count_cb, &DLV_n);
+}
+
+// el pie de arriba: lo guardado en /Downloads y las descargas de la semana
+static void dl_top_foot(void)
+{
+	dlv_count();
+	int week = 0;
+	u64 now = (u64)time(NULL);
+	for (int i = 0; i < V.hist_n; i++) {
+		const Event *e = ev(i);
+		if (e->kind == EV_FETCH && e->when + 7 * 86400 >= now)
+			week++;
+	}
+	float fy = SCR_H - 10 - text_lineh(TS_SUB);
+	const char *k = _("EN /DOWNLOADS");
+	text_draw(k, 26, fy + 1.5f, TS_CAPS, T.text3);
+	char f[96], sz[24];
+	if (!DLV_n)
+		util_strlcpy(f, _("Sin archivos"), sizeof f);
+	else {
+		util_fmt_size(sz, sizeof sz, DLV_sz);
+		if (DLV_n == 1)
+			snprintf(f, sizeof f, _("1 elemento · %s"), sz);
+		else
+			snprintf(f, sizeof f, _("%d elementos · %s"), DLV_n, sz);
+	}
+	text_draw(f, 26 + text_width(k, TS_CAPS) + 6, fy, TS_SUB, T.text2);
+	if (week) {
+		char w[64];
+		snprintf(w, sizeof w, week == 1 ? _("1 descarga esta semana") : _("%d descargas esta semana"), week);
+		text_draw_right(w, TOP_W - 26, fy, TS_SUB, T.text2);
+	}
+}
+
+// una fila de las de arriba: su ficha, el nombre y, a la derecha, cómo va
+static void dl_top_row(IconId ic, const char *name, const char *st, u32 sc, float y, float RH, bool first)
+{
+	const float X = 26, W = TOP_W - 52;
+	if (!first)
+		draw_rect(X + 40, y, W - 48, 1, col_alpha(T.divider, 0.7f));
+	ui_tile(NULL, ic, X + 10, y + (RH - 24) / 2, 24, 1);
+	float sw = fminf(text_width(st, TS_SUB), W * 0.48f);
+	text_draw_clip(name, X + 44, y + RH / 2 - text_lineh(TS_BODY) / 2, W - 44 - sw - 22, TS_BODY, T.text);
+	text_draw_clip(st, X + W - 12 - sw, y + RH / 2 - text_lineh(TS_SUB) / 2, sw, TS_SUB, sc);
+}
+
+// Descargas, arriba: la que se está bajando en grande (su ficha, el tanto por ciento y la barra), lo que espera
+// detrás y, al pie, lo guardado. Sin nada en marcha, las últimas descargas. Aquí no hay botones: todo se hace abajo
 static void dl_recent_top(void)
 {
 	ds_refresh();
-	if (!DS.n) { // la cola está vacía (p. ej., al volver a abrir la app): las últimas descargas del historial
-		const Event *evs[4];
-		int ne = 0;
-		for (int i = 0; i < V.hist_n && ne < 4; i++) {
-			const Event *e = ev(i);
-			if (e->kind != EV_FETCH && e->kind != EV_INSTALL)
-				continue;
-			bool dup = false; // (una descarga instalada deja dos: se enseña una)
-			for (int k = 0; k < ne && !dup; k++)
-				dup = !strcmp(evs[k]->name, e->name) && (evs[k]->when > e->when ? evs[k]->when - e->when : e->when - evs[k]->when) < 600;
-			if (!dup)
-				evs[ne++] = e;
+	int cur = -1, live = 0;
+	for (int i = 0; i < DS.n; i++)
+		if (dl_live(&DS.it[i])) { // (la de ahora: la primera que se está bajando; si no, la primera que espera)
+			live++;
+			if (cur < 0 || (DS.it[i].st == DL_RUN && DS.it[cur].st != DL_RUN))
+				cur = i;
 		}
-		if (!ne) {
-			app_idle_top(IC_DOWNLOAD, _("Sin descargas recientes"), _("Los archivos CIA se instalan durante la descarga. Los archivos descargados se guardan en /Downloads."));
-			return;
+	const float RH = 34, X = 26, W = TOP_W - 52;
+	if (cur >= 0) {
+		const DlItem *d = &DS.it[cur];
+		const float S = 74, x = 26, y = BODY_Y + 6, tx = x + S + 18, tw = TOP_W - 26 - tx;
+		ui_tile(NULL, dl_icon(d), x, y, S, 1);
+		char cap[96];
+		const char *what = d->st == DL_PAUSED ? _("EN PAUSA") : d->st == DL_QUEUED ? _("EN COLA") : d->installing ? _("INSTALANDO") : _("DESCARGANDO");
+		if (live > 1) {
+			char more[48];
+			snprintf(more, sizeof more, live == 2 ? _("1 MÁS EN COLA") : _("%d MÁS EN COLA"), live - 1);
+			snprintf(cap, sizeof cap, "%s · %s", what, more);
+		} else
+			util_strlcpy(cap, what, sizeof cap);
+		text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+		text_draw_clip(d->name[0] ? d->name : d->host, tx, y + 13, tw, 0.66f, T.text);
+		float py = y + 34, f = d->total ? (float)((double)d->done / d->total) : 0;
+		char big[16], rate[80] = "";
+		if (d->total) {
+			snprintf(big, sizeof big, "%d", (int)(f * 100));
+			text_draw(big, tx, py, 1.1f, T.text);
+			text_draw("%", tx + text_width(big, 1.1f) + 3, py + text_lineh(1.1f) - text_lineh(TS_BODY) - 5, TS_BODY, T.text2);
+		} else {
+			util_fmt_size(big, sizeof big, d->done);
+			text_draw(big, tx, py + text_lineh(1.1f) - text_lineh(TS_TITLE) - 5, TS_TITLE, T.text);
 		}
-		float y0 = BODY_Y, h = SCR_H - 8 - y0;
-		draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
-		draw_surface(CARD_X, y0, CARD_W, h, 16, 1);
-		const float X = CARD_X + 14, W = CARD_W - 28;
-		text_draw(_("Últimas descargas"), X, y0 + 10, TS_TITLE, T.text);
-		float y = y0 + 12 + text_lineh(TS_TITLE) + 6;
-		for (int k = 0; k < ne; k++, y += 38) {
-			const Event *e = evs[k];
-			bool inst = e->kind == EV_INSTALL;
-			for (int i = 0; i < V.hist_n && !inst; i++) { // ¿se instaló también?
-				const Event *o = ev(i);
-				inst = o->kind == EV_INSTALL && !strcmp(o->name, e->name);
+		if (d->st == DL_RUN && d->speed) {
+			char sp[24];
+			util_fmt_speed(sp, sizeof sp, d->speed);
+			if (d->total > d->done) {
+				u64 left = (d->total - d->done) / d->speed;
+				if (left < 60)
+					snprintf(rate, sizeof rate, _("%s · quedan %d s"), sp, (int)left);
+				else
+					snprintf(rate, sizeof rate, _("%s · quedan %d min"), sp, (int)((left + 59) / 60));
+			} else
+				util_strlcpy(rate, sp, sizeof rate);
+		} else if (d->st != DL_RUN) {
+			u32 c;
+			dl_short(d, rate, sizeof rate, &c);
+		}
+		text_draw_right(rate, TOP_W - 26, py + text_lineh(1.1f) - text_lineh(TS_SUB) - 5, TS_SUB, T.text3);
+		draw_metal_bar(tx, y + S - 4, tw, 5, f, d->st == DL_PAUSED ? 0.45f : 1);
+		// a continuación: lo que espera detrás (lo más nuevo, abajo)
+		float cy = BODY_Y + 96;
+		int nx = 0, nxt[2];
+		for (int i = 0; i < DS.n && nx < 2; i++)
+			if (i != cur && dl_live(&DS.it[i]))
+				nxt[nx++] = i;
+		if (nx) {
+			text_draw(_("A CONTINUACIÓN"), X, cy, TS_CAPS, T.text3);
+			cy += 15;
+			draw_shadow(X, cy + 3, W, RH * nx, 14, T.shadow);
+			draw_surface(X, cy, W, RH * nx, 14, 1);
+			for (int k = 0; k < nx; k++) {
+				const DlItem *o = &DS.it[nxt[k]];
+				char st[160];
+				u32 sc;
+				dl_short(o, st, sizeof st, &sc);
+				dl_top_row(dl_icon(o), o->name[0] ? o->name : o->host, st, sc, cy + k * RH, RH, !k);
 			}
-			char sz[24], when[24], st[160];
-			util_fmt_size(sz, sizeof sz, e->size);
-			util_fmt_when(when, sizeof when, e->when);
-			snprintf(st, sizeof st, "%s · %s%s%s", inst ? _("Instalado") : _("Descargado"), sz, e->kind == EV_FETCH && e->device[0] ? " · " : "",
-			         e->kind == EV_FETCH ? e->device : "");
-			draw_circle(X + 13, y + 15, 13, col_alpha(inst ? T.ok : T.accent, 0.16f));
-			draw_icon(inst ? IC_CHECK : IC_DOWNLOAD, X + 13, y + 15, 13, inst ? T.ok : T.accent);
-			float ww = text_width(when, TS_SUB);
-			text_draw_clip(e->name, X + 34, y, W - 34 - ww - 8, TS_BODY, T.text);
-			text_draw_right(when, X + W, y + 2, TS_SUB, T.text3);
-			text_draw_clip(st, X + 34, y + 17, W - 34, TS_SUB, inst ? T.ok : T.text3);
 		}
-		if (DLV_n < 0) { // (lo que hay en /Downloads)
-			DLV_n = 0;
-			fsx_list(DL_DIR, false, dl_count_cb, &DLV_n);
-		}
-		char f[96], q[64];
-		snprintf(f, sizeof f, DLV_n == 1 ? _("1 elemento en /Downloads") : _("%d elementos en /Downloads"), DLV_n);
-		snprintf(q, sizeof q, _("%s Cola de descargas"), GLYPH_X);
-		text_draw(f, X, y0 + h - 8 - text_lineh(TS_SUB), TS_SUB, T.text3);
-		text_draw_right(q, X + W, y0 + h - 8 - text_lineh(TS_SUB), TS_SUB, T.text3);
+		dl_top_foot();
 		return;
 	}
-	// las descargas (las más recientes primero): cómo van o por qué fallaron
-	float y0 = BODY_Y, h = SCR_H - 8 - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
-	draw_surface(CARD_X, y0, CARD_W, h, 16, 1);
-	const float X = CARD_X + 14, W = CARD_W - 28;
-	int run = 0;
-	for (int i = 0; i < DS.n; i++)
-		run += DS.it[i].st == DL_RUN || DS.it[i].st == DL_QUEUED;
-	char t[64];
-	snprintf(t, sizeof t, run == 1 ? _("1 descarga en curso") : run ? _("%d descargas en curso") : _("Descargas recientes"), run);
-	text_draw(t, X, y0 + 10, TS_TITLE, T.text);
-	float y = y0 + 12 + text_lineh(TS_TITLE) + 6;
-	for (int k = DS.n - 1, shown = 0; k >= 0 && shown < 4; k--, shown++) {
+	// sin nada en marcha: las últimas (las de la cola o, si está vacía, las del historial de la consola)
+	IconId ic[4];
+	char nm[4][128], st[4][96];
+	u32 sc[4];
+	int ne = 0;
+	for (int k = DS.n - 1; k >= 0 && ne < 4; k--, ne++) {
 		const DlItem *d = &DS.it[k];
-		u32 col;
-		char st[160];
-		dl_status(d, st, sizeof st, &col);
-		bool fail = d->st == DL_FAIL;
-		draw_circle(X + 13, y + 15, 13, col_alpha(fail ? T.danger : d->st == DL_DONE ? T.ok : T.accent, 0.16f));
-		draw_icon(fail ? IC_CLOSE : d->st == DL_DONE ? IC_CHECK : IC_DOWNLOAD, X + 13, y + 15, 13, fail ? T.danger : d->st == DL_DONE ? T.ok : T.accent);
-		text_draw_clip(d->name[0] ? d->name : d->url, X + 34, y, W - 34, TS_BODY, T.text);
-		text_draw_clip(st, X + 34, y + 17, W - 34, TS_SUB, col);
-		if (d->st == DL_RUN && d->total) {
-			draw_rrect(X + 34, y + 32, W - 34, 4, 2, T.surface2);
-			draw_rrect(X + 34, y + 32, fmaxf(4, (W - 34) * (float)((double)d->done / d->total)), 4, 2, T.accent);
-		}
-		y += 42;
+		ic[ne] = dl_icon(d);
+		util_strlcpy(nm[ne], d->name[0] ? d->name : d->host, sizeof nm[0]);
+		dl_short(d, st[ne], sizeof st[0], &sc[ne]);
 	}
-	text_draw_right(_("Pulsa X para gestionar la cola de descargas"), X + W, y0 + h - 8 - text_lineh(TS_SUB), TS_SUB, T.text3);
+	const Event *evs[4];
+	int nev = 0;
+	for (int i = 0; i < V.hist_n && !DS.n && nev < 4; i++) {
+		const Event *e = ev(i);
+		if (e->kind != EV_FETCH && e->kind != EV_INSTALL)
+			continue;
+		bool dup = false; // (una descarga instalada deja dos: se enseña una)
+		for (int k = 0; k < nev && !dup; k++)
+			dup = !strcmp(evs[k]->name, e->name) && (evs[k]->when > e->when ? evs[k]->when - e->when : e->when - evs[k]->when) < 600;
+		if (dup)
+			continue;
+		evs[nev++] = e;
+		bool inst = e->kind == EV_INSTALL;
+		for (int j = 0; j < V.hist_n && !inst; j++) { // ¿se instaló también?
+			const Event *o = ev(j);
+			inst = o->kind == EV_INSTALL && !strcmp(o->name, e->name);
+		}
+		char sz[24], when[24];
+		util_fmt_size(sz, sizeof sz, e->size);
+		util_fmt_when(when, sizeof when, e->when);
+		ic[ne] = hi_icon(e->name, NULL);
+		util_strlcpy(nm[ne], e->name, sizeof nm[0]);
+		snprintf(st[ne], sizeof st[0], "%s · %s", inst ? _("Instalado") : sz, when);
+		sc[ne++] = inst ? T.ok : T.text3;
+	}
+	if (!ne) {
+		app_idle_top(IC_DOWNLOAD, _("Sin descargas recientes"), _("Los archivos CIA se instalan durante la descarga. Los archivos descargados se guardan en /Downloads."));
+		return;
+	}
+	float cy = BODY_Y + 10;
+	text_draw(_("ÚLTIMAS DESCARGAS"), X, cy, TS_CAPS, T.text3);
+	cy += 15;
+	draw_shadow(X, cy + 3, W, RH * ne, 14, T.shadow);
+	draw_surface(X, cy, W, RH * ne, 14, 1);
+	for (int k = 0; k < ne; k++)
+		dl_top_row(ic[k], nm[k], st[k], sc[k], cy + k * RH, RH, !k);
+	dl_top_foot();
 }
 
 // ------------------------------------------------------------ nube (OneDrive)
@@ -6681,7 +6822,7 @@ static void qrs_download(bool install)
 	qrs_close();
 }
 
-// pantalla de arriba: la cámara a pantalla completa, con el recuadro donde poner el código
+// pantalla de arriba: la cámara a pantalla completa, con el recuadro redondeado donde poner el código (verde al leerlo)
 static void qr_top(void)
 {
 	if (QRS.px && qrcam_frame(QRS.px, &QRS.seen))
@@ -6698,19 +6839,20 @@ static void qr_top(void)
 	draw_rect(0, y0, x0, S, dim);
 	draw_rect(x0 + S, y0, TOP_W - x0 - S, S, dim);
 	QRS.flash = approach(QRS.flash, QRS.st == 1 ? 1 : 0, 8);
-	u32 bc = col_lerp(0xFFFFFFFF, T.ok, QRS.flash);
-	const float L = 26, Wd = 3 + QRS.flash * 2;
-	draw_rect(x0, y0, L, Wd, bc), draw_rect(x0, y0, Wd, L, bc);
-	draw_rect(x0 + S - L, y0, L, Wd, bc), draw_rect(x0 + S - Wd, y0, Wd, L, bc);
-	draw_rect(x0, y0 + S - Wd, L, Wd, bc), draw_rect(x0, y0 + S - L, Wd, L, bc);
-	draw_rect(x0 + S - L, y0 + S - Wd, L, Wd, bc), draw_rect(x0 + S - Wd, y0 + S - L, Wd, L, bc);
+	draw_rrect_outline(x0, y0, S, S, 20, 2 + QRS.flash, col_lerp(0xFFFFFFFF, T.ok, QRS.flash));
 	const char *msg = cs == QRC_FAIL ? _("No se pudo abrir la cámara") : cs == QRC_STARTING ? _("Abriendo la cámara…")
 	                : QRS.st == 1 ? _("Código leído") : _("Apunta la cámara al código QR");
-	float mw = text_width(msg, TS_BODY) + 28;
-	draw_rrect(TOP_W / 2 - mw / 2, SCR_H - 34, mw, 24, 12, col_alpha(0xFF000000, 0.6f));
-	text_draw_center(msg, TOP_W / 2, SCR_H - 34 + 12 - text_lineh(TS_BODY) / 2, TS_BODY, QRS.st == 1 ? T.ok : cs == QRC_FAIL ? T.danger : 0xFFFFFFFF);
+	bool ok = QRS.st == 1;
+	float mw = text_width(msg, TS_BODY) + 30 + (ok ? 14 : 0), mx = TOP_W / 2 - mw / 2;
+	draw_rrect(mx, SCR_H - 34, mw, 24, 12, col_alpha(0xFF000000, 0.6f));
+	if (ok)
+		draw_icon(IC_CHECK, mx + 18, SCR_H - 22, 10, T.ok);
+	text_draw(msg, mx + 15 + (ok ? 14 : 0), SCR_H - 22 - text_lineh(TS_BODY) / 2, TS_BODY, ok ? T.ok : cs == QRC_FAIL ? T.danger : 0xFFFFFFFF);
 }
 
+static bool lb_btn(float x, float y, float w, float h, const char *glyph, const char *label, u32 fg, u32 bg);
+static IconId hi_icon(const char *name, const char **kind);
+// abajo: buscando (su ficha y cómo usarlo; X cambia de cámara) o, ya leído, qué archivo es, adónde va y qué hacer
 static void qrs_draw(void)
 {
 	if (!QRS.open)
@@ -6723,39 +6865,33 @@ static void qrs_draw(void)
 		}
 	}
 	draw_screen_bg(BOT_W);
-	// cabecera: título y cerrar
-	text_draw(_("Escanear QR"), 14, 7, TS_TITLE, T.text);
-	char cl[48];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
-	float cw = text_width(cl, TS_SUB) + 20, cx = BOT_W - 10 - cw;
-	draw_rrect(cx, 6, cw, 20, 10, touch_in(cx, 4, cw, 24) ? T.surface2 : T.surface);
-	text_draw_center(cl, cx + cw / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text2);
-	if (tap(cx, 4, cw, 24) || (g_kdown & KEY_B)) {
+	// cabecera: ‹ Código QR (tocándola o con B se cierra)
+	const char *ttl = _("Código QR");
+	if (touch_in(0, 0, 170, VIEW_Y))
+		draw_rrect(6, 4, text_width(ttl, TS_TITLE) + 36, 24, 12, T.surface);
+	draw_icon(IC_CHEV_LEFT, 20, 16, 14, T.accent);
+	text_draw(ttl, 32, 7, TS_TITLE, T.text);
+	if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B)) {
 		qrs_close();
 		g_kdown = 0;
 		return;
 	}
-	float y = 40;
 	if (QRS.st == 0) {
 		Result err;
 		int cs = qrcam_state(&err);
-		draw_circle(BOT_W / 2, y + 40, 26, T.surface);
-		draw_icon(IC_QR, BOT_W / 2, y + 40, 26, cs == QRC_FAIL ? T.danger : T.accent);
+		ui_tile(NULL, IC_QR, BOT_W / 2 - 30, 52, 60, 1);
 		if (cs == QRC_FAIL) {
 			char e[160];
 			snprintf(e, sizeof e, _("No se pudo abrir la cámara (error %08lX). Ciérrala en otras aplicaciones y vuelve a intentarlo."), (unsigned long)err);
-			wrap_center(e, BOT_W / 2, y + 80, BOT_W - 40, TS_SUB, 4, T.text3);
+			text_draw_center(_("No se pudo abrir la cámara"), BOT_W / 2, 124, TS_TITLE, T.danger);
+			wrap_center(e, BOT_W / 2, 146, BOT_W - 40, TS_SUB, 3, T.text2);
 		} else {
-			text_draw_center(_("Buscando un código QR…"), BOT_W / 2, y + 78, TS_BODY, T.text);
-			wrap_center(_("Admite cualquier código QR con un enlace, como los de FBI. Los archivos .cia se instalan durante la descarga."),
-			            BOT_W / 2, y + 100, BOT_W - 40, TS_SUB, 3, T.text3);
+			text_draw_center(cs == QRC_STARTING ? _("Abriendo la cámara…") : _("Buscando un código…"), BOT_W / 2, 124, TS_TITLE, T.text);
+			wrap_center(_("Sirve cualquier código QR con un enlace, como los de FBI. Los archivos .cia se instalan al descargarse."),
+			            BOT_W / 2, 146, BOT_W - 48, TS_SUB, 3, T.text2);
 		}
-		char sw[64];
-		snprintf(sw, sizeof sw, "%s %s", GLYPH_X, QRS.inner ? _("Cámara exterior") : _("Cámara interior"));
-		float sx = BOT_W / 2 - 80;
-		draw_rrect(sx, SCR_H - 50, 160, 30, 15, touch_in(sx, SCR_H - 50, 160, 30) ? T.surface2 : T.surface);
-		text_draw_center(sw, BOT_W / 2, SCR_H - 35 - text_lineh(TS_SUB) / 2, TS_SUB, T.text2);
-		if (tap(sx, SCR_H - 50, 160, 30) || (g_kdown & KEY_X)) {
+		if (lb_btn(BOT_W / 2 - 90, SCR_H - 44, 180, 34, GLYPH_X, QRS.inner ? _("Cámara exterior") : _("Cámara interior"), T.text, T.surface2) ||
+		    (g_kdown & KEY_X)) {
 			QRS.inner = !QRS.inner;
 			qrcam_start(QRS.inner);
 		}
@@ -6763,54 +6899,68 @@ static void qrs_draw(void)
 		g_touch.up = false;
 		return;
 	}
-	// leído: los enlaces y adónde van
+	// leído: el archivo (por el primer enlace), de dónde viene y adónde va
+	float y = VIEW_Y + 2;
+	bool cia = qrs_cia();
+	const float CX = 12, CW = BOT_W - 24, h = 64;
 	if (QRS.nurl) {
-		text_draw(QRS.nurl == 1 ? _("Enlace leído") : _("Enlaces leídos"), 14, y, TS_SUB, T.text3);
-		y += 16;
-		for (int i = 0; i < QRS.nurl && i < 3; i++, y += 18)
-			text_draw_clip(QRS.url[i], 14, y, BOT_W - 28, TS_SUB, T.accent);
-		if (QRS.nurl > 3) {
-			char more[48];
-			snprintf(more, sizeof more, _("y %d más"), QRS.nurl - 3);
-			text_draw(more, 14, y, TS_SUB, T.text3);
-			y += 18;
-		}
+		text_draw(QRS.nurl == 1 ? _("ENLACE LEÍDO") : _("ENLACES LEÍDOS"), 24, y + 1.5f, TS_CAPS, T.text3);
+		y += 14;
+		const char *u = QRS.url[0];
+		char path[1024], host[64] = "", nm[256], sub[200];
+		snprintf(path, sizeof path, "%.*s", (int)strcspn(u, "?#"), u);
+		const char *hs = strstr(path, "://");
+		hs = hs ? hs + 3 : path;
+		snprintf(host, sizeof host, "%.*s", (int)strcspn(hs, "/"), hs);
+		const char *b = strrchr(hs, '/');
+		util_strlcpy(nm, b && b[1] ? b + 1 : host, sizeof nm);
+		IconId ic = strstr(u, "github.com/") && !strchr(nm, '.') ? IC_GAMEPAD : hi_icon(nm, NULL);
+		if (QRS.nurl > 1)
+			snprintf(sub, sizeof sub, _("%s · y %d más"), host, QRS.nurl - 1);
+		else if (cia)
+			snprintf(sub, sizeof sub, "%s · %s", host, _("se instala al descargarse"));
+		else
+			util_strlcpy(sub, host, sizeof sub);
+		draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+		draw_surface(CX, y, CW, h, 14, 1);
+		ui_tile(NULL, ic, CX + 10, y + 8, 28, 1);
+		text_draw_clip(nm, 58, y + 6, CX + CW - 12 - 58, TS_BODY, T.text);
+		text_draw_clip(sub, 58, y + 23, CX + CW - 12 - 58, TS_SUB, T.text3);
+		draw_rect(CX + 10, y + 44, CW - 20, 1, col_alpha(T.divider, 0.7f));
+		draw_icon(IC_FOLDER, CX + 17, y + 54, 10, T.text3);
 		char d[600];
 		snprintf(d, sizeof d, _("Se guardará en %s"), QRS.dest);
-		text_draw_clip(d, 14, y + 4, BOT_W - 28, TS_SUB, T.text2);
-	} else {
-		text_draw(_("El código no contiene ningún enlace"), 14, y, TS_SUB, T.text3);
-		wrap_center(QRS.text, BOT_W / 2, y + 22, BOT_W - 28, TS_BODY, 4, T.text);
+		text_draw_clip(d, CX + 28, y + 54 - text_lineh(TS_SUB) / 2, CW - 40, TS_SUB, T.text2);
+	} else { // un código sin enlaces: lo que dice
+		text_draw(_("TEXTO LEÍDO"), 24, y + 1.5f, TS_CAPS, T.text3);
+		y += 14;
+		draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+		draw_surface(CX, y, CW, h, 14, 1);
+		text_wrap_lines(QRS.text, CW - 24, TS_SUB, 3, CX + 12, y + 8, T.text, true);
+		text_draw_center(_("El código no contiene ningún enlace"), BOT_W / 2, y + h + 6, TS_SUB, T.text3);
 	}
-	// botones: A descargar (e instalar), X solo descargar, Y otro
-	bool cia = qrs_cia();
-	struct { const char *g, *t; u32 bg, fg; bool on; u32 key; } B[3] = {
-		{GLYPH_A, cia ? _("Descargar e instalar") : _("Descargar"), T.accent, 0xFFFFFFFF, QRS.nurl > 0, KEY_A},
-		{GLYPH_X, _("Solo descargar"), T.surface2, T.text, QRS.nurl > 0 && cia, KEY_X},
-		{GLYPH_Y, _("Escanear otro"), T.surface2, T.text, true, KEY_Y}};
-	float by = SCR_H - 12 - 3 * 32;
-	for (int i = 0; i < 3; i++) {
-		if (!B[i].on)
-			continue;
-		bool p = touch_in(14, by, BOT_W - 28, 28);
-		draw_rrect(14, by, BOT_W - 28, 28, 14, p ? col_lerp(B[i].bg, T.text, 0.12f) : B[i].bg);
-		char t[96];
-		snprintf(t, sizeof t, "%s %s", B[i].g, B[i].t);
-		text_draw_center(t, BOT_W / 2, by + 14 - text_lineh(TS_BODY) / 2, TS_BODY, B[i].fg);
-		if (tap(14, by, BOT_W - 28, 28) || (g_kdown & B[i].key)) {
-			g_kdown = 0;
-			if (i == 0)
-				qrs_download(cia);
-			else if (i == 1)
-				qrs_download(false);
-			else
-				QRS.st = 0;
-			return;
-		}
-		by += 32;
-	}
+	y += h + 14 + (QRS.nurl ? 0 : 14);
+	// qué hacer: A descargar (e instalar), X solo descargar, Y escanear otro
+	int act = -1;
+	const float hw = (BOT_W - 32 - 10) / 2;
+	if (QRS.nurl) {
+		if (lb_btn(16, y, BOT_W - 32, 34, GLYPH_A, cia ? _("Descargar e instalar") : _("Descargar"), T.on_fill, T.fill) || (g_kdown & KEY_A))
+			act = 0;
+		y += 42;
+		if (cia && (lb_btn(16, y, hw, 32, GLYPH_X, _("Solo descargar"), T.text, T.surface2) || (g_kdown & KEY_X)))
+			act = 1;
+		if (lb_btn(cia ? 16 + hw + 10 : 16, y, cia ? hw : BOT_W - 32, 32, GLYPH_Y, _("Escanear otro"), T.text, T.surface2) || (g_kdown & KEY_Y))
+			act = 2;
+	} else if (lb_btn(16, y, BOT_W - 32, 34, GLYPH_Y, _("Escanear otro"), T.on_fill, T.fill) || (g_kdown & (KEY_A | KEY_Y)))
+		act = 2;
 	g_kdown = 0;
 	g_touch.up = false;
+	if (act == 0)
+		qrs_download(cia);
+	else if (act == 1)
+		qrs_download(false);
+	else if (act == 2)
+		QRS.st = 0;
 }
 
 static void f_new_menu(void)
@@ -11202,6 +11352,9 @@ static void tab_files(void)
 			return;
 		}
 		lb_body();
+		return;
+	} else if (U.app == AP_DL && f_app_root()) { // lo descargado: por días, con Instalar y Opciones al pie
+		dlv_body();
 		return;
 	} else if (F.trash) { // papelera: atrás a la raíz y «Vaciar»
 		tab_header(nm, !root);
@@ -16196,73 +16349,152 @@ static bool rv_is_open(void) { return RV.open; }
 
 static bool dl_count_cb(const FsxEntry *e, void *u)
 {
-	(void)e;
 	(*(int *)u)++;
+	DLV_sz += e->dir ? 0 : e->size;
 	return true;
 }
 
-// Descargas: desde un enlace, un QR o el enlace copiado; y, la última, lo ya descargado (la carpeta, como en Archivos)
+// la píldora de la derecha de la cabecera (como el orden de la Biblioteca); true si se pulsó
+static bool hdr_pill(const char *t, IconId ic, float *xo)
+{
+	float w = text_width(t, TS_SUB) + 32, x = BOT_W - 8 - w;
+	draw_rrect(x, 5, w, 22, 11, touch_in(x, 0, w, VIEW_Y) ? T.surface2 : T.dark ? T.surface2 : 0xFFFFFFFF);
+	if (!T.dark)
+		draw_rrect_outline(x, 5, w, 22, 11, 1, RGBA(0, 0, 0, 30));
+	draw_icon(ic, x + 12, 16, 10, T.text);
+	text_draw(t, x + 21, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text);
+	if (xo)
+		*xo = x;
+	return !g_dialog.open && hdr_hit(x, 5, w, 22);
+}
+
+// una fila suelta en su tarjeta (la que va ahora, lo guardado), resaltada al pulsarla o con la cruceta
+static void dl_card(float y, float h, bool focus)
+{
+	draw_shadow(12, y + 3, BOT_W - 24, h, 14, T.shadow);
+	draw_surface(12, y, BOT_W - 24, h, 14, 1);
+	if (touch_in(12, y, BOT_W - 24, h) || focus)
+		draw_rrect(15, y + 3, BOT_W - 30, h - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+	if (focus)
+		draw_rrect_outline(15, y + 3, BOT_W - 30, h - 6, 11, 1.5f, T.accent);
+}
+
+// Descargas, abajo: las tres formas de bajar algo (un enlace, un código QR o el enlace copiado), la que va ahora y lo
+// ya guardado en /Downloads. La cola, en la píldora de la cabecera (o con X)
 static void dl_bottom(void)
 {
 	tab_header(_("Descargas"), false);
+	ds_refresh();
+	dlv_count();
+	char q[48];
+	snprintf(q, sizeof q, _("Cola · %d"), DS.n);
+	if (hdr_pill(q, IC_LIST, NULL) || (!g_dialog.open && (g_kdown & KEY_X))) {
+		DLQ = true;
+		g_kdown &= ~KEY_X;
+		return;
+	}
 	if ((g_kdown & KEY_B) && !g_dialog.open) {
 		hm_show();
 		return;
 	}
-	static int sel;
-	if (DLV_n < 0) {
-		DLV_n = 0;
-		fsx_list(DL_DIR, false, dl_count_cb, &DLV_n);
-	}
 	const char *cl = clip_text();
 	bool clu = !strncasecmp(cl, "http://", 7) || !strncasecmp(cl, "https://", 8);
+	int cur = -1; // la de ahora (la que se baja; si no, la que espera), o la última
+	for (int i = 0; i < DS.n; i++)
+		if (dl_live(&DS.it[i]) && (cur < 0 || (DS.it[i].st == DL_RUN && DS.it[cur].st != DL_RUN)))
+			cur = i;
+	bool live = cur >= 0;
+	if (!live && DS.n)
+		cur = DS.n - 1;
+	const DlItem *d = cur >= 0 ? &DS.it[cur] : NULL;
+	// la cruceta: ← → entre las tres fichas; ↓ ↑ entre las fichas, la de ahora y lo guardado
+	static int sel;
+	if (!g_dialog.open && (g_krepeat & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) {
+		bool was = U.buttons;
+		U.buttons = true;
+		if (was) {
+			if ((g_krepeat & KEY_LEFT) && sel > 0 && sel <= 2)
+				sel--;
+			if ((g_krepeat & KEY_RIGHT) && sel < 2)
+				sel++;
+			if (g_krepeat & KEY_DOWN)
+				sel = sel <= 2 ? (d ? 3 : 4) : 4;
+			if ((g_krepeat & KEY_UP) && !(sel <= 2 && hdr_enter()))
+				sel = sel == 4 && d ? 3 : sel >= 3 ? 0 : sel;
+		}
+	}
+	if (sel == 3 && !d)
+		sel = 4;
+	int run = -1;
+	bool foc = U.buttons && !g_dialog.open;
+	// nueva descarga: tres fichas iguales
+	text_draw(_("NUEVA DESCARGA"), 24, VIEW_Y + 1.5f, TS_CAPS, T.text3);
+	const IconId tic[3] = {IC_LINK, IC_QR, IC_DUP};
+	const char *tl[3] = {_("Enlace"), _("Código QR"), _("Portapapeles")};
+	const float tw = (BOT_W - 24 - 16) / 3.0f, ty = VIEW_Y + 13, tH = 58;
+	for (int i = 0; i < 3; i++) {
+		float x = 12 + i * (tw + 8), a = i == 2 && !clu ? 0.45f : 1;
+		bool f = foc && sel == i;
+		draw_shadow(x, ty + 3, tw, tH, 14, T.shadow);
+		draw_surface(x, ty, tw, tH, 14, 1);
+		if (touch_in(x, ty, tw, tH) || f)
+			draw_rrect(x + 3, ty + 3, tw - 6, tH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (f)
+			draw_rrect_outline(x + 3, ty + 3, tw - 6, tH - 6, 11, 1.5f, T.accent);
+		ui_tile(NULL, tic[i], x + tw / 2 - 14, ty + 9, 28, a);
+		text_draw_center_clip(tl[i], x + tw / 2, ty + 40, tw - 8, TS_SUB, col_alpha(T.text, a));
+		if (!g_dialog.open && tap(x, ty, tw, tH))
+			run = i, sel = i;
+	}
+	// la de ahora (o la última): tocándola, su pantalla de descarga; si ya acabó, la cola
+	float y = VIEW_Y + 79;
+	text_draw(live || !d ? _("EN CURSO") : _("LA ÚLTIMA"), 24, y + 1.5f, TS_CAPS, T.text3);
+	y += 14;
+	const float RH = 44;
+	dl_card(y, RH, foc && sel == 3);
+	if (d) {
+		ui_tile(NULL, dl_icon(d), 22, y + 8, 28, 1);
+		char st[160];
+		u32 sc;
+		dl_status(d, st, sizeof st, &sc);
+		float pw = 0;
+		if (d->st == DL_RUN && d->total) {
+			char pc[16];
+			snprintf(pc, sizeof pc, "%d %%", (int)(d->done * 100 / d->total));
+			pw = text_width(pc, TS_BODY) + 8;
+			text_draw_right(pc, BOT_W - 36, y + 5, TS_BODY, T.text2);
+		}
+		text_draw_clip(d->name[0] ? d->name : d->host, 58, live ? y + 5 : y + 6, BOT_W - 36 - 58 - pw, TS_BODY, T.text);
+		if (live) {
+			draw_metal_bar(58, y + 23, BOT_W - 36 - 58, 4, d->total ? (float)((double)d->done / d->total) : 0, d->st == DL_PAUSED ? 0.45f : 1);
+			text_draw_clip(st, 58, y + 29, BOT_W - 36 - 58, TS_SUB, sc);
+		} else
+			text_draw_clip(st, 58, y + 23, BOT_W - 36 - 58, TS_SUB, sc);
+		draw_icon(IC_CHEV_RIGHT, BOT_W - 26, y + RH / 2, 11, T.text3);
+		if (!g_dialog.open && tap(12, y, BOT_W - 24, RH))
+			run = 3, sel = 3;
+	} else {
+		ui_tile(NULL, IC_DOWNLOAD, 22, y + 8, 28, 0.5f);
+		text_draw_clip(_("Nada descargándose ahora"), 58, y + RH / 2 - text_lineh(TS_BODY) / 2, BOT_W - 36 - 58, TS_BODY, T.text3);
+	}
+	// lo guardado: /Downloads, como en Archivos
+	y += RH + 8;
+	text_draw(_("GUARDADO"), 24, y + 1.5f, TS_CAPS, T.text3);
+	y += 14;
+	dl_card(y, 40, foc && sel == 4);
+	ui_tile(NULL, IC_FOLDER, 22, y + 6, 28, 1);
 	char cnt[64];
 	if (DLV_n == 0)
 		util_strlcpy(cnt, _("Sin archivos · /Downloads"), sizeof cnt);
 	else
 		snprintf(cnt, sizeof cnt, DLV_n == 1 ? _("1 elemento · /Downloads") : _("%d elementos · /Downloads"), DLV_n);
-	struct { IconId ic; u32 col; const char *t, *s; int act; } C[4];
-	int n = 0;
-	C[n++] = (typeof(C[0])){IC_LINK, T.warn, _("Desde un enlace"), _("Escribe la dirección de un archivo o de un proyecto de GitHub"), 0};
-	C[n++] = (typeof(C[0])){IC_CAMERA, T.ok, _("Escanear un código QR"), _("Con la cámara, como en FBI"), 1};
-	if (clu)
-		C[n++] = (typeof(C[0])){IC_DUP, T.accent2, _("Enlace del portapapeles"), cl, 2};
-	C[n++] = (typeof(C[0])){IC_FOLDER, T.accent, _("Archivos descargados"), cnt, 3};
-	if (g_krepeat & KEY_DOWN)
-		sel = (sel + 1) % n, U.buttons = true;
-	if (g_krepeat & KEY_UP)
-		sel = (sel + n - 1) % n, U.buttons = true;
-	if (sel >= n)
-		sel = 0;
-	int run = -1;
-	float y = VIEW_Y + 8;
-	for (int i = 0; i < n; i++, y += 45) {
-		bool hl = touch_in(10, y, BOT_W - 20, 40) || (U.buttons && sel == i);
-		draw_rrect(10, y, BOT_W - 20, 40, 13, hl ? T.surface2 : T.surface);
-		if (U.buttons && sel == i)
-			draw_rrect_outline(10, y, BOT_W - 20, 40, 13, 1.5f, T.accent);
-		draw_circle(34, y + 20, 13, col_alpha(C[i].col, 0.18f));
-		draw_icon(C[i].ic, 34, y + 20, 14, C[i].col);
-		text_draw_clip(C[i].t, 58, y + 3, BOT_W - 80, TS_BODY, T.text);
-		text_draw_clip(C[i].s, 58, y + 21, BOT_W - 80, TS_SUB, T.text3);
-		if (!g_dialog.open && tap(10, y, BOT_W - 20, 40))
-			run = C[i].act, sel = i;
-	}
+	text_draw_clip(_("Archivos descargados"), 58, y + 4, BOT_W - 36 - 58, TS_BODY, T.text);
+	text_draw_clip(cnt, 58, y + 21, BOT_W - 36 - 58, TS_SUB, T.text3);
+	draw_icon(IC_CHEV_RIGHT, BOT_W - 26, y + 20, 11, T.text3);
+	if (!g_dialog.open && tap(12, y, BOT_W - 24, 40))
+		run = 4, sel = 4;
 	if (!g_dialog.open && (g_kdown & KEY_A))
-		run = C[sel].act;
-	ds_refresh();
-	{ // la cola: X o tocando aquí
-		char q[80];
-		snprintf(q, sizeof q, _("%s Cola de descargas (%d)"), GLYPH_X, DS.n);
-		float qw = text_width(q, TS_SUB) + 24, qx = (BOT_W - qw) / 2, qy = SCR_H - 26;
-		draw_rrect(qx, qy, qw, 22, 11, touch_in(qx, qy - 2, qw, 26) ? T.surface2 : T.surface);
-		text_draw_center(q, BOT_W / 2, qy + (22 - text_lineh(TS_SUB)) / 2, TS_SUB, T.accent);
-		if (!g_dialog.open && (tap(qx, qy - 2, qw, 26) || (g_kdown & KEY_X))) {
-			DLQ = true;
-			g_kdown &= ~KEY_X;
-			return;
-		}
-	}
+		run = sel;
 	if (run == 0)
 		U.want_dlurl = true;
 	else if (run == 1)
@@ -16270,11 +16502,18 @@ static void dl_bottom(void)
 	else if (run == 2) {
 		char url[1024];
 		util_strlcpy(url, cl, sizeof url);
-		if (dl_add(url, dl_dest_dir(url), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) == 0)
+		if (!clu)
+			toast_icon(_("No hay ningún enlace copiado"), IC_DUP, T.text2);
+		else if (dl_add(url, dl_dest_dir(url), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) == 0)
 			toast_icon(_("Descargando el enlace del portapapeles"), IC_DOWNLOAD, T.accent);
 		else
 			toast_icon(_("No se pudo descargar ese enlace"), IC_CLOSE, T.danger);
-	} else if (run == 3) {
+	} else if (run == 3 && d) {
+		if (live)
+			dw_show(d);
+		else
+			DLQ = true;
+	} else if (run == 4) {
 		g_kdown &= ~(KEY_A | KEY_B);
 		fsx_mkdirs(DL_DIR);
 		F.ret_from[0] = F.ret_to[0] = 0;
@@ -16283,7 +16522,16 @@ static void dl_bottom(void)
 	}
 }
 
-// la cola de descargas: cada una con cómo va; A, sus opciones (pausar, reanudar, cancelar, reintentar, su carpeta…)
+// el sello pequeño de una fila: ✓ verde (bajada bien) o ✕ rojo (falló), recortado sobre la tarjeta
+static void dl_badge(float cx, float cy, bool ok)
+{
+	draw_circle(cx, cy, 8.5f, T.dark ? col_hex(0x1C1C1E) : 0xFFFFFFFF);
+	draw_circle(cx, cy, 7, ok ? T.ok : T.danger);
+	draw_icon(ok ? IC_CHECK : IC_CLOSE, cx, cy, 8, 0xFFFFFFFF);
+}
+
+// la cola de descargas: EN MARCHA (las que se bajan, esperan o están en pausa) y TERMINADAS, cada grupo en su
+// tarjeta; cada fila con su ficha, cómo va y su barra. A o tocar una: sus opciones (pausar, reanudar, cancelar…)
 static void dlq_bottom(void)
 {
 	tab_header(_("Cola de descargas"), true);
@@ -16294,41 +16542,376 @@ static void dlq_bottom(void)
 	ds_refresh();
 	static List l;
 	int nd = DS.n;
-	const float RH = 40;
-	list_update(&l, nd, RH);
 	if (!nd) {
 		empty_state(IC_DOWNLOAD, _("La cola está vacía"), _("Aquí aparecerán las descargas desde un enlace, un código QR o la Nube. Puedes pausarlas, reanudarlas o cancelarlas."));
 		return;
 	}
+	// el orden: primero las que siguen en marcha y luego las terminadas, lo más reciente arriba en cada grupo
+	static int ord[DL_MAX];
+	static float ry[DL_MAX];
+	static signed char rg[DL_MAX];
+	int n = 0;
+	for (int g = 0; g < 2; g++)
+		for (int k = nd - 1; k >= 0; k--)
+			if (dl_live(&DS.it[k]) == (g == 0))
+				ord[n] = k, rg[n++] = (signed char)g;
+	const float RH = 37, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24;
+	float cy = 4;
+	for (int r = 0; r < n; r++) {
+		if (!r || rg[r] != rg[r - 1])
+			cy += (r ? GAP : 0) + CAP;
+		ry[r] = cy, cy += RH;
+	}
+	float total = cy + 8, vh = VIEW_H, max = fmaxf(0, total + QR_PAD - vh);
+	u32 kd = g_kdown, kr = g_krepeat;
+	if (DS.open || g_dialog.open)
+		g_kdown = g_krepeat = 0;
+	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
+		l.target -= g_touch.y - g_touch.py;
+		l.off = l.target;
+	}
+	if (l.sel >= n)
+		l.sel = n - 1;
+	if (U.buttons && !g_dialog.open) {
+		if (g_krepeat & KEY_DOWN) l.sel++;
+		if ((g_krepeat & KEY_UP) && !(l.sel == 0 && hdr_enter())) l.sel--;
+		if (l.sel >= n) l.sel = n - 1;
+		if (l.sel < 0) l.sel = 0;
+		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
+			bool first = !l.sel || rg[l.sel] != rg[l.sel - 1];
+			float top = ry[l.sel] - (first ? CAP : 0) - 4;
+			if (top < l.target) l.target = top;
+			if (ry[l.sel] + RH + 4 > l.target + vh) l.target = ry[l.sel] + RH + 4 - vh;
+		}
+	}
+	l.target = clampf(l.target, 0, max);
+	l.off = approach(l.off, l.target, 18);
+	const char *gn[2] = {_("EN MARCHA"), _("TERMINADAS")};
 	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-	for (int r = 0; r < nd; r++) {
-		float y = VIEW_Y + r * RH - l.off;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
+	for (int r = 0; r < n; r++) {
+		float y = VIEW_Y + ry[r] - l.off;
+		bool first = !r || rg[r] != rg[r - 1];
+		if (first) { // el título del grupo y su tarjeta
+			int last = r;
+			while (last + 1 < n && rg[last + 1] == rg[r])
+				last++;
+			float h = ry[last] + RH - ry[r];
+			if (y + h >= VIEW_Y && y - CAP <= VIEW_Y + VIEW_H) {
+				text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
+				draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+				draw_surface(CX, y, CW, h, 14, 1);
+			}
+		}
 		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
 			continue;
-		const DlItem *d = &DS.it[nd - 1 - r]; // (la más reciente arriba)
-		bool t = row(&l, r, y, RH);
-		if (!U.buttons && l.sel == r)
-			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, T.surface);
-		if (!DS.open && (t || activate(&l, r))) {
+		const DlItem *d = &DS.it[ord[r]];
+		bool press = inview && touch_in(CX, y, CW, RH), focus = U.buttons && r == l.sel && !g_dialog.open;
+		if (press || focus)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (focus)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 2, T.accent);
+		bool t = inview && !g_dialog.open && tap(CX, y, CW, RH);
+		if (t)
+			l.sel = r;
+		if (!DS.open && (t || (U.buttons && !g_dialog.open && r == l.sel && (g_kdown & KEY_A)))) {
 			DS.id = d->id;
 			DS.open = DS.just = true, DS.sel = 0;
 		}
+		if (!first && !press && !focus && r - 1 != l.sel)
+			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
+		ui_tile(NULL, dl_icon(d), CX + 10, y + (RH - 28) / 2, 28, 1);
+		if (d->st == DL_DONE)
+			dl_badge(CX + 36, y + RH / 2 + 11, d->hash_ok != 0 || !d->hash[0]);
+		else if (d->st == DL_FAIL)
+			dl_badge(CX + 36, y + RH / 2 + 11, false);
 		u32 sc;
 		char st[160];
 		dl_status(d, st, sizeof st, &sc);
-		u32 ic = d->st == DL_FAIL ? T.danger : d->st == DL_DONE ? T.ok : T.accent;
-		draw_rrect(14, y + (RH - 26) / 2, 26, 26, 8, col_alpha(ic, 0.16f));
-		draw_icon(d->st == DL_FAIL ? IC_CLOSE : d->st == DL_DONE ? IC_CHECK : d->st == DL_PAUSED ? IC_CLOCK : IC_DOWNLOAD, 27, y + RH / 2, 14, ic);
+		bool bar = (d->st == DL_RUN || d->st == DL_PAUSED) && d->total;
+		const float TX = 58, TW = CX + CW - 30 - TX;
 		g_clip_ell = l.sel != r;
-		text_draw_clip(d->name[0] ? d->name : d->host, 50, y + 5, BOT_W - 64, TS_BODY, T.text);
-		text_draw_clip(st, 50, y + 22, BOT_W - 64, TS_SUB, sc);
+		text_draw_clip(d->name[0] ? d->name : d->host, TX, y + 4, TW, TS_BODY, T.text);
+		text_draw_clip(st, TX, bar ? y + 17 : y + 19, TW, TS_SUB, sc);
 		g_clip_ell = false;
-		if ((d->st == DL_RUN || d->st == DL_PAUSED) && d->total) {
-			draw_rect(50, y + RH - 4, BOT_W - 64, 2, T.surface2);
-			draw_rect(50, y + RH - 4, (BOT_W - 64) * (float)((double)d->done / d->total), 2, d->st == DL_PAUSED ? T.text3 : T.accent);
+		if (bar) {
+			float f = (float)((double)d->done / d->total);
+			if (d->st == DL_RUN)
+				draw_metal_bar(TX, y + 32, TW, 3, f, 1);
+			else {
+				draw_rrect(TX, y + 32, TW, 3, 1.5f, T.surface2);
+				draw_rrect(TX, y + 32, fmaxf(3, TW * f), 3, 1.5f, T.text3);
+			}
+		}
+		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
+	}
+	gfx_clip_off();
+	g_kdown = kd, g_krepeat = kr;
+}
+
+// ---- Archivos descargados (/Downloads): por días como el Historial, con Instalar (o Abrir) y Opciones al pie
+static int DLVS; // el orden: 0 recientes (por días), 1 por nombre, 2 por tamaño
+static int dlv_cmp(const void *a, const void *b)
+{
+	const FEnt *x = &F.e[F.v[*(const short *)a].idx], *y = &F.e[F.v[*(const short *)b].idx];
+	if (DLVS == 1)
+		return strcasecmp(x->name, y->name);
+	if (DLVS == 2)
+		return x->size < y->size ? 1 : x->size > y->size ? -1 : strcasecmp(x->name, y->name);
+	return x->mtime < y->mtime ? 1 : x->mtime > y->mtime ? -1 : strcasecmp(x->name, y->name);
+}
+
+// lo que el historial sabe de un archivo de /Downloads (de dónde vino y si se instaló); se busca solo al cambiar
+static const HistEnt *dlv_hist(const char *name)
+{
+	static HistEnt he;
+	static char last[128] = "\x01";
+	static int last_n = -1;
+	static bool found;
+	int hn = hist_count();
+	if (strcmp(last, name) || hn != last_n) {
+		util_strlcpy(last, name, sizeof last);
+		last_n = hn;
+		found = false;
+		for (int i = 0; i < hn && i < HIST_MAX && !found; i++)
+			found = hist_get(i, &he) && !strcmp(he.name, name);
+	}
+	return found ? &he : NULL;
+}
+
+// los instalados, para el sello de la lista (se vuelve a mirar cuando cambia la carpeta o el historial)
+static bool dlv_installed(int idx)
+{
+	static u8 inst[F_MAX];
+	static u32 key = 0xFFFFFFFF;
+	int hn = hist_count();
+	u32 k = (u32)F.n * 2654435761u ^ (u32)hn << 20 ^ (u32)(uintptr_t)F.e;
+	for (int j = 0; j < F.n && j < F_MAX; j++) // (y los nombres: la carpeta pudo volver a leerse)
+		k = k * 31 + (u8)F.e[j].name[0] + ((u8)F.e[j].name[1] << 8);
+	if (k != key) {
+		key = k;
+		memset(inst, 0, sizeof inst);
+		static HistEnt he;
+		for (int i = 0; i < hn && i < HIST_MAX; i++)
+			if (hist_get(i, &he) && he.installed)
+				for (int j = 0; j < F.n && j < F_MAX; j++)
+					if (!strcmp(F.e[j].name, he.name))
+						inst[j] = 1;
+	}
+	return idx >= 0 && idx < F_MAX && inst[idx];
+}
+
+// arriba, el elegido: su ficha (con el sello si se instaló), qué es, cuándo y cuánto, y de qué enlace vino
+static void dlv_top(void)
+{
+	const FEnt *e = f_selected();
+	if (!f_app_root() || F.search || MS.on || ZS.open || HS.open || (e && f_is_img(e))) { // (una foto: su vista previa, como en Archivos)
+		files_top(1);
+		sd_bar(1);
+		return;
+	}
+	if (!e) {
+		app_idle_top(IC_FOLDER, _("Archivos descargados"), _("Aquí se guarda lo que descargues desde un enlace, un código QR o la Nube."));
+		return;
+	}
+	const HistEnt *h = e->dir ? NULL : dlv_hist(e->name);
+	bool inst = h && h->installed;
+	const float ls = text_lineh(TS_SUB), ch = 30 + 2 * ls + 8, fy = SCR_H - 8 - ls, cy = fy - 8 - ch;
+	const float S = clampf(cy - 12 - (BODY_Y + 8), 56, 84);
+	const float x = 26, y = BODY_Y + fmaxf(4, (cy - 10 - BODY_Y - S) / 2);
+	const char *kind = _("CARPETA");
+	IconId ic = e->dir ? IC_FOLDER : hi_icon(e->name, &kind);
+	ui_tile(NULL, ic, x, y, S, 1);
+	if (inst)
+		hi_seal(x + S - 2, y + S - 2, 12, T.bg);
+	const float tx = x + S + 20, tw = TOP_W - 22 - tx;
+	char cap[96];
+	snprintf(cap, sizeof cap, "%s · /DOWNLOADS", kind);
+	text_draw_clip(cap, tx, y + 2, tw, TS_CAPS, T.text3);
+	text_draw_clip(e->name, tx, y + 15, tw, 0.66f, T.text);
+	char sz[24], when[48], sub[100];
+	util_fmt_size(sz, sizeof sz, e->size);
+	if (e->mtime)
+		util_fmt_when(when, sizeof when, e->mtime);
+	if (e->mtime && !e->dir)
+		snprintf(sub, sizeof sub, "%s · %s", when, sz);
+	else
+		util_strlcpy(sub, e->dir ? (e->mtime ? when : "") : sz, sizeof sub);
+	float ly = y + 15 + text_lineh(0.66f);
+	text_draw_clip(sub, tx, ly, tw, TS_BODY, T.text2);
+	float chy = ly + text_lineh(TS_BODY) + 8, cx = tx;
+	if (inst)
+		cx += ui_chip(cx, chy, _("Ya instalado"), IC_CHECK, true, T.ok, col_lerp(T.bg, T.ok, 0.16f), true, 1) + 6;
+	if (h && h->host[0] && cx + ui_chip(0, 0, h->host, IC_GLOBE, true, 0, 0, false, 1) <= TOP_W - 22)
+		ui_chip(cx, chy, h->host, IC_GLOBE, true, T.text2, 0, true, 1);
+	// de dónde vino (su enlace) o, si no se sabe, dónde está
+	draw_shadow(x, cy + 3, TOP_W - 2 * x, ch, 14, T.shadow);
+	draw_surface(x, cy, TOP_W - 2 * x, ch, 14, 1);
+	draw_icon(h ? IC_LINK : IC_FOLDER, x + 18, cy + 16, 11, T.text3);
+	text_draw(h ? _("DE DÓNDE VIENE") : _("DÓNDE ESTÁ"), x + 28, cy + 10, TS_CAPS, T.text3);
+	char path[700];
+	if (!h)
+		snprintf(path, sizeof path, "%s/%s", DL_DIR, e->name);
+	text_wrap_lines(h ? h->url : path, TOP_W - 2 * x - 28, TS_SUB, 2, x + 14, cy + 26, T.text, true);
+	dlv_count();
+	char t[96];
+	util_fmt_size(sz, sizeof sz, DLV_sz);
+	snprintf(t, sizeof t, _("Todo lo que hay en /Downloads ocupa %s"), sz);
+	text_draw_center(t, TOP_W / 2, fy, TS_SUB, T.text3);
+}
+
+// abajo: la cabecera (atrás y el orden) y la lista; devuelve sin más si se salió
+static void dlv_body(void)
+{
+	tab_header_w(_("Archivos descargados"), true, 170);
+	const char *ORD[3] = {_("Recientes"), _("Por nombre"), _("Por tamaño")};
+	if (hdr_pill(ORD[DLVS], IC_SORT, NULL) || (U.buttons && !g_dialog.open && (g_kdown & KEY_Y))) {
+		DLVS = (DLVS + 1) % 3;
+		g_kdown &= ~KEY_Y;
+		F.off = F.target = 0;
+		sfx_play(SFX_MOVE);
+	}
+	if (!g_dialog.open && (tap(0, 0, 170, VIEW_Y) || (U.buttons && (g_kdown & KEY_B)))) {
+		g_kdown &= ~KEY_B;
+		dl_view_close();
+		return;
+	}
+	static short rows[F_MAX];
+	static signed char rg[F_MAX];
+	static float ry[F_MAX];
+	int n = 0;
+	for (int i = 0; i < F.nv && n < F_MAX; i++)
+		if (F.v[i].kind == FV_ITEM)
+			rows[n++] = (short)i;
+	if (!n) {
+		empty_state(IC_FOLDER, _("Aún no hay descargas"), _("Aquí se guarda lo que descargues desde un enlace, un código QR o la Nube."));
+		return;
+	}
+	qsort(rows, n, sizeof rows[0], dlv_cmp);
+	int cur = -1;
+	for (int r = 0; r < n; r++)
+		if (rows[r] == F.sel)
+			cur = r;
+	if (cur < 0)
+		cur = 0, F.sel = rows[0];
+	// los grupos: por días (HOY, AYER, ESTA SEMANA, ANTES) en «Recientes»; en los otros órdenes, uno solo
+	const float RH = 36, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46, vh = BY - 6 - Y0;
+	long today = (long)(time(NULL) / 86400);
+	float cy = 4;
+	for (int r = 0; r < n; r++) {
+		const FEnt *e = &F.e[F.v[rows[r]].idx];
+		long d = e->mtime ? today - (long)(e->mtime / 86400) : 99;
+		rg[r] = DLVS ? -1 : (signed char)(d <= 0 ? 0 : d == 1 ? 1 : d < 7 ? 2 : 3);
+		if (!r || rg[r] != rg[r - 1])
+			cy += (r ? GAP : 0) + (rg[r] >= 0 ? CAP : 0);
+		ry[r] = cy, cy += RH;
+	}
+	float total = cy + 8, max = fmaxf(0, total - vh);
+	if (g_touch.held && g_touch.drag && g_touch.sy >= Y0 && g_touch.sy < BY) {
+		F.target -= g_touch.y - g_touch.py;
+		F.off = F.target;
+	}
+	if (U.buttons && !g_dialog.open) {
+		int was = cur;
+		if (g_krepeat & KEY_DOWN)
+			cur = cur + 1 < n ? cur + 1 : cur;
+		if ((g_krepeat & KEY_UP) && !(cur == 0 && hdr_enter()))
+			cur = cur > 0 ? cur - 1 : 0;
+		if (cur != was) {
+			F.sel = rows[cur];
+			bool first = !cur || rg[cur] != rg[cur - 1];
+			float top = ry[cur] - (first && rg[cur] >= 0 ? CAP : 0) - 4;
+			if (top < F.target)
+				F.target = top;
+			if (ry[cur] + RH + 4 > F.target + vh)
+				F.target = ry[cur] + RH + 4 - vh;
+		}
+	}
+	F.target = clampf(F.target, 0, max);
+	F.off = approach(F.off, F.target, 18);
+	const char *gn[4] = {_("HOY"), _("AYER"), _("ESTA SEMANA"), _("ANTES")};
+	gfx_clip(0, Y0, BOT_W, BY - Y0);
+	bool inview = g_touch.sy >= Y0 && g_touch.sy < BY;
+	int open = -1;
+	bool opts = false;
+	for (int r = 0; r < n; r++) {
+		float y = Y0 + ry[r] - F.off;
+		bool first = !r || rg[r] != rg[r - 1];
+		if (first) {
+			int last = r;
+			while (last + 1 < n && rg[last + 1] == rg[r])
+				last++;
+			float h = ry[last] + RH - ry[r];
+			if (y + h >= Y0 && y - CAP <= BY) {
+				if (rg[r] >= 0)
+					text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
+				draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+				draw_surface(CX, y, CW, h, 14, 1);
+			}
+		}
+		if (y + RH < Y0 || y > BY)
+			continue;
+		int idx = F.v[rows[r]].idx;
+		const FEnt *e = &F.e[idx];
+		bool on = r == cur, press = inview && touch_in(CX, y, CW, RH);
+		if (press || on)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (on)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 1.5f, U.buttons ? T.accent : col_alpha(T.text, 0.25f));
+		if (!first && !on && !press && r - 1 != cur)
+			draw_rect(56, y, CX + CW - 56, 1, col_alpha(T.divider, 0.7f));
+		ui_tile(NULL, e->dir ? IC_FOLDER : hi_icon(e->name, NULL), CX + 10, y + (RH - 26) / 2, 26, 1);
+		if (!e->dir && dlv_installed(idx))
+			dl_badge(CX + 34, y + RH / 2 + 11, true);
+		char sz[24], when[48], sub[100];
+		util_fmt_size(sz, sizeof sz, e->size);
+		if (!e->mtime)
+			when[0] = 0;
+		else if (rg[r] == 0 || rg[r] == 1) {
+			time_t ts = (time_t)e->mtime;
+			struct tm tm;
+			gmtime_r(&ts, &tm);
+			snprintf(when, sizeof when, "%02d:%02d", tm.tm_hour, tm.tm_min);
+		} else
+			util_fmt_when(when, sizeof when, e->mtime);
+		if (e->dir)
+			util_strlcpy(sub, when, sizeof sub);
+		else
+			snprintf(sub, sizeof sub, when[0] ? "%s · %s" : "%s", sz, when);
+		float sw = text_width(sub, TS_SUB);
+		g_clip_ell = !on;
+		text_draw_clip(e->name, 56, y + RH / 2 - text_lineh(TS_BODY) / 2, CX + CW - 12 - 56 - sw - 10, TS_BODY, T.text);
+		g_clip_ell = false;
+		text_draw_right(sub, CX + CW - 12, y + RH / 2 - text_lineh(TS_SUB) / 2, TS_SUB, T.text3);
+		if (inview && !g_dialog.open && tap(CX, y, CW, RH)) { // tocar elige; tocar el elegido, lo abre
+			if (on)
+				open = rows[r];
+			else
+				cur = r, F.sel = rows[r];
 		}
 	}
 	gfx_clip_off();
+	// al pie: Instalar (un .cia) o Abrir, y Opciones
+	draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
+	draw_rect(0, BY, BOT_W, SCR_H - BY, T.bg);
+	draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
+	const FEnt *se = &F.e[F.v[F.sel].idx];
+	const float bw = (BOT_W - 32 - 10) / 2;
+	if (lb_btn(16, BY + 4, bw, 36, GLYPH_A, !se->dir && is_cia_ext(f_ext(se->name)) ? _("Instalar") : _("Abrir"), T.on_fill, T.fill))
+		open = F.sel;
+	opts |= lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Opciones"), T.text, T.surface2);
+	if (U.buttons && !g_dialog.open) {
+		if (g_kdown & KEY_A)
+			open = F.sel;
+		opts |= (g_kdown & KEY_X) != 0;
+		g_kdown &= ~(KEY_A | KEY_X);
+	}
+	if (opts)
+		f_menu_open();
+	else if (open >= 0) {
+		F.sel = open;
+		f_open_item(open);
+	}
 }
 
 // de lo descargado, atrás: a las tarjetas de Descargas
