@@ -1125,6 +1125,21 @@ void music_get(MusicState *s)
 	LightLock_Unlock(&M.lock);
 }
 
+bool music_next_name(char *out, size_t n)
+{
+	bool ok = false;
+	if (!M.thr || !n)
+		return false;
+	LightLock_Lock(&M.lock);
+	if (M.list && M.order && M.n && M.s.repeat != MR_ONE) {
+		int p = M.pos + 1 < M.n ? M.pos + 1 : M.s.repeat == MR_ALL ? 0 : -1;
+		if (p >= 0 && p != M.pos)
+			snprintf(out, n, "%s", M.list[M.order[p]]), ok = true;
+	}
+	LightLock_Unlock(&M.lock);
+	return ok;
+}
+
 bool music_playing(void)
 {
 	return M.thr && M.s.st == MU_PLAY;

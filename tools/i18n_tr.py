@@ -4169,4 +4169,6 @@ TR = {
     'ARTISTAS': ('ARTISTS', 'アーティスト'),
     'ÁLBUMES': ('ALBUMS', 'アルバム'),
     'PLAYLISTS': ('PLAYLISTS', 'プレイリスト'),
+    'Desde %s': ('From %s', '%sから'),
+    'A continuación: %s': ('Up next: %s', '次に再生：%s'),
 }

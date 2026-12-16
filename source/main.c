@@ -1324,8 +1324,10 @@ static struct {
 	float anim;
 	int sel;          // botón elegido con la cruceta en la hoja
 	Texture cover;
+	Texture blur;     // la carátula en 16 × 16, suavizada: el fondo difuminado de arriba
 	u32 cover_track, cover_rev;
 	float bars[24];   // la onda de arriba
+	char from[128];   // de dónde sale lo que suena en SoundCloud («Desde Me gusta»), o nada
 } MU = {.cover_track = 0xFFFFFFFF};
 
 static int g_sheets_now; // hojas de opciones a la vista en esta vuelta (la barra de la música no se pone encima)
@@ -9766,6 +9768,7 @@ static void sc_play(const ScTrack *trk, int n, int start, bool shuffle)
 	}
 	n = m, start = st;
 	music_set_shuffle(shuffle);
+	snprintf(MU.from, sizeof MU.from, "%s", SCV.view == SV_RESULTS ? _("Búsqueda") : SCV.view == SV_LIST ? SCV.list_title : "");
 	if (!music_play("", names, n, start)) {
 		MusicState ms;
 		music_get(&ms);
@@ -9869,9 +9872,52 @@ static void mu_sync_cover(void)
 	if (music_cover(&rgba, &w, &h, &tr)) {
 		ST.tint = st_tint_of(rgba, w, h);
 		tex_from_rgba(&MU.cover, rgba, w, h);
+		// la difuminada: la media de cada trozo (16 × 16) y, encima, otra pasada que mezcla cada punto con sus
+		// vecinos; estirada con el filtro lineal queda como un desenfoque
+		enum { BS = 16 };
+		static u8 sm[BS * BS * 4], sm2[BS * BS * 4];
+		for (int by = 0; by < BS; by++)
+			for (int bx = 0; bx < BS; bx++) {
+				int x0 = bx * w / BS, x1 = (bx + 1) * w / BS, y0 = by * h / BS, y1 = (by + 1) * h / BS;
+				if (x1 <= x0)
+					x1 = x0 + 1;
+				if (y1 <= y0)
+					y1 = y0 + 1;
+				u32 acc[3] = {0}, cnt = 0;
+				for (int yy = y0; yy < y1 && yy < h; yy += 2)
+					for (int xx = x0; xx < x1 && xx < w; xx += 2, cnt++)
+						for (int k = 0; k < 3; k++)
+							acc[k] += rgba[(yy * w + xx) * 4 + k];
+				u8 *o = sm + (by * BS + bx) * 4;
+				for (int k = 0; k < 3; k++)
+					o[k] = cnt ? (u8)(acc[k] / cnt) : 0;
+				o[3] = 255;
+			}
+		for (int pass = 0; pass < 2; pass++) {
+			for (int y = 0; y < BS; y++)
+				for (int x = 0; x < BS; x++) {
+					u32 acc[3] = {0}, cnt = 0;
+					for (int dy = -1; dy <= 1; dy++)
+						for (int dx = -1; dx <= 1; dx++) {
+							int xx = x + dx, yy = y + dy;
+							if (xx < 0 || yy < 0 || xx >= BS || yy >= BS)
+								continue;
+							for (int k = 0; k < 3; k++)
+								acc[k] += sm[(yy * BS + xx) * 4 + k];
+							cnt++;
+						}
+					u8 *o = sm2 + (y * BS + x) * 4;
+					for (int k = 0; k < 3; k++)
+						o[k] = (u8)(acc[k] / cnt);
+					o[3] = 255;
+				}
+			memcpy(sm, sm2, sizeof sm);
+		}
+		tex_from_rgba(&MU.blur, sm, BS, BS);
 		free(rgba);
 	} else {
 		tex_free(&MU.cover);
+		tex_free(&MU.blur);
 		ST.tint = sc ? ST_SC : ST_MAG;
 	}
 }
@@ -9889,7 +9935,7 @@ static void st_aurora(float y0, u32 c)
 }
 
 // un rótulo con las letras separadas (en mayúsculas, si son latinas)
-static void st_label(const char *s, float x, float y, float sp, float sc, u32 c)
+static float st_label(const char *s, float x, float y, float sp, float sc, u32 c)
 {
 	char ch[8];
 	for (const char *p = s; *p;) {
@@ -9905,123 +9951,204 @@ static void st_label(const char *s, float x, float y, float sp, float sc, u32 c)
 		x += text_width(ch, sc) + sp;
 		p = q;
 	}
+	return x; // (dónde acaba)
 }
 
+// un hexágono relleno (el punto naranja de SoundCloud del rótulo)
+static void st_hex(float cx, float cy, float r, u32 c)
+{
+	for (int k = 0; k < 6; k++) {
+		float a0 = (k * 60 - 90) * (float)M_PI / 180, a1 = ((k + 1) * 60 - 90) * (float)M_PI / 180;
+		draw_tri(cx, cy, cx + r * cosf(a0), cy + r * sinf(a0), cx + r * cosf(a1), cy + r * sinf(a1), c);
+	}
+}
+
+// el avatar de quien comentó: un círculo de un tono apagado (el mismo siempre para el mismo nombre) con su inicial
+static void st_avatar(const char *user, float cx, float cy, float r, float a)
+{
+	static const u32 TONES[6] = {0xD6A86A, 0xB0436E, 0x6EA58A, 0x8E7BC0, 0xC8706A, 0x5E8FC0};
+	u32 hsh = 5381;
+	for (const char *p = user; *p; p++)
+		hsh = hsh * 33 + (u8)*p;
+	draw_circle(cx, cy, r, col_alpha(col_hex(TONES[hsh % 6]), a));
+	char ini[8] = "?";
+	if (user[0]) {
+		const char *q = user;
+		utf8_next(&q);
+		int n = (int)(q - user);
+		memcpy(ini, user, n), ini[n] = 0;
+		if (n == 1)
+			ini[0] = (char)toupper((unsigned char)ini[0]);
+	}
+	float sc = r * 0.06f;
+	text_draw_center(ini, cx, cy - text_lineh(sc) / 2, sc, col_alpha(0xFFFFFFFF, a));
+}
+
+#define ST_ORA0 RGBA(255, 138, 61, 255) // el naranja de la onda (de lo más claro…)
+#define ST_ORA1 RGBA(255, 80, 0, 255)   // (…a lo más vivo, en lo que suena ahora)
+
+// Sonando: de fondo, la carátula difuminada a toda la pantalla bajo un velo del color del tema (que respira despacio);
+// encima, de dónde sale, el título grande, el artista y sus datos; la onda naranja con los comentarios debajo, y abajo
+// el tiempo y lo que suena a continuación
 static void music_stage(void)
 {
 	mu_sync_cover();
-	u32 c = ST_SC; // (el acento de siempre, sea cual sea la carátula)
 	bool play = MU.s.st == MU_PLAY && !MU.s.loading;
-	// el fondo: la carátula a todo lo ancho (un poco subida) y, de arriba abajo, cada vez más negro
-	draw_rect(0, 0, TOP_W, SCR_H, ST_BG);
-	if (MU.cover.ok) {
-		draw_texture(&MU.cover, 0, -70, TOP_W, TOP_W, 1);
-		draw_rect(0, 0, TOP_W, 180, 0x38000000); // (un poco más oscura: el texto, encima, se lee siempre)
-		draw_grad_v(0, 0, TOP_W, 40, 0x90000000, 0x00000000); // (la cabecera, legible)
-		draw_grad_v(0, 40, TOP_W, 140, ST_BG & 0x00FFFFFF, ST_BG);
-		draw_rect(0, 180, TOP_W, SCR_H - 180, ST_BG);
-		draw_halo_col(TOP_W / 2, SCR_H + 30, 220, st_shift(c, 0, 0.6f, 0.2f)); // (abajo, un reflejo de su color)
-	} else
-		st_aurora(0, c);
-	draw_header();
-	// lo que suena, abajo a la izquierda; a la derecha del rótulo, sus datos en SoundCloud
 	bool sc = !strncmp(MU.s.name, "sc:", 3), liked = sc && scl_liked(MU.s.name + 3);
+	float br = 0.5f + 0.5f * sinf(g_time * 0.35f); // (la respiración: muy despacio)
+	draw_rect(0, 0, TOP_W, SCR_H, T.bg);
+	if (MU.blur.ok) {
+		float dx = 14 * sinf(g_time * 0.11f), z = 1 + 0.04f * br;
+		draw_texture(&MU.blur, -60 * z + dx, -150 * z, 520 * z, 520 * z, 1);
+		draw_rect(0, 0, TOP_W, SCR_H, col_alpha(T.bg, (T.dark ? 0.48f : 0.56f) + 0.05f * br));
+		draw_grad_v(0, 150, TOP_W, SCR_H - 150, col_alpha(T.bg, 0), col_alpha(T.bg, T.dark ? 0.45f : 0.3f)); // (abajo: que se lea)
+	} else
+		draw_halo_col(TOP_W * 0.75f + 20 * sinf(g_time * 0.2f), 60, 230, col_alpha(ST.tint ? ST.tint : ST_SC, 0.16f + 0.05f * br));
+	draw_header();
 	ScTrack cur;
 	bool have = sc && sc_track(MU.s.name + 3, &cur);
 	const ScInfo *inf = sc && INF.in && !strcmp(INF.in->id, MU.s.name + 3) ? INF.in : NULL;
-	float x = 22, w = TOP_W - 44, y = 98;
-	st_label(MU.s.loading ? _("Cargando") : MU.s.st == MU_PAUSE ? _("En pausa") : _("Ahora suena"), x, y, 2.2f, 0.42f, st_shift(c, 0, 1, 1));
+	const float x = 26, w = TOP_W - 52;
+	// el rótulo: de dónde (y, sonando de una lista de SoundCloud, cuál), o si está en pausa o cargando
+	char lab[120], from[64] = "";
+	const char *src = sc ? "SoundCloud" : nf_is(MU.s.name) ? "OneDrive" : _("En la consola");
+	if (sc && MU.from[0]) { // (corto: el rótulo va en una línea)
+		const char *q = MU.from;
+		int k = 0;
+		while (*q && k < 22)
+			utf8_next(&q), k++;
+		snprintf(from, sizeof from, "%.*s%s", (int)(q - MU.from), MU.from, *q ? "…" : "");
+	}
+	char dsc[96];
+	snprintf(dsc, sizeof dsc, _("Desde %s"), from);
+	snprintf(lab, sizeof lab, "%s%s%s", src, MU.s.loading || MU.s.st == MU_PAUSE || from[0] ? "  ·  " : "",
+	         MU.s.loading ? _("Cargando") : MU.s.st == MU_PAUSE ? _("En pausa") : from[0] ? dsc : "");
+	float y = 42;
+	if (sc)
+		st_hex(x - 7, y + 5.5f, 3.6f, ST_ORA1);
+	float le = st_label(lab, x + (sc ? 2 : 0), y, 1.4f, 0.36f, T.text3);
 	if (MU.s.loading)
-		draw_arc(x + text_width(_("Cargando"), 0.42f) + 34, y + 7, 5, 1.6f, g_time * 6, g_time * 6 + 4.2f, st_shift(c, 0, 1, 1));
-	if (have && !MU.s.loading) { // ▶ reproducciones · ♥ me gusta · género (de derecha a izquierda)
-		float rx = x + w;
+		draw_arc(le + 10, y + 5.5f, 4.5f, 1.5f, g_time * 6, g_time * 6 + 4.2f, ST_ORA1);
+	// el título (si no cabe, se desplaza para leerlo entero) y el artista, con su insignia si es verificado
+	y += 11;
+	static u32 tk = 0xFFFFFFFF;
+	static float t0;
+	if (tk != MU.s.track)
+		tk = MU.s.track, t0 = g_time; // (una canción nueva: el título, desde el principio)
+	text_draw_ticker(MU.s.title, x, y, w, 1.0f, T.text, g_time - t0);
+	y += text_lineh(1.0f) + 3;
+	if (MU.s.artist[0]) {
+		if (have && cur.verified)
+			text_badge(MU.s.artist, (int)strlen(MU.s.artist), x, y, w, 0.56f, T.text2);
+		else
+			text_draw_clip(MU.s.artist, x, y, w, 0.56f, T.text2);
+	}
+	// sus datos, en pastillas: reproducciones, me gusta y comentarios
+	if (have && !MU.s.loading) {
+		float cx = x;
 		char nb[24];
-		if (cur.genre[0]) {
-			char g[40];
-			snprintf(g, sizeof g, "#%s", cur.genre);
-			float gw = fminf(text_width(g, TS_SUB), 110);
-			text_draw_clip(g, rx - gw, y, gw, TS_SUB, 0xB0FFFFFF);
-			rx -= gw + 12;
-		}
-		if (cur.likes) {
-			fmt_count(cur.likes, nb, sizeof nb);
-			float nw = text_width(nb, TS_SUB);
-			text_draw(nb, rx - nw, y, TS_SUB, 0xB0FFFFFF);
-			draw_icon(IC_HEART, rx - nw - 9, y + 7, 10, 0xB0FFFFFF);
-			rx -= nw + 26;
-		}
+		u32 cbg = T.dark ? col_alpha(T.text, 0.12f) : col_alpha(0xFFFFFFFF, 0.85f);
 		if (cur.plays) {
 			fmt_count(cur.plays, nb, sizeof nb);
-			float nw = text_width(nb, TS_SUB);
-			text_draw(nb, rx - nw, y, TS_SUB, 0xB0FFFFFF);
-			mu_icon(rx - nw - 9, y + 7, 9, false, 0xB0FFFFFF);
+			cx += ui_chip(cx, 115, nb, IC_SPEAKER, true, T.text, cbg, true, 1) + 6;
+		}
+		if (cur.likes || liked) {
+			fmt_count(cur.likes, nb, sizeof nb);
+			cx += ui_chip(cx, 115, nb, IC_HEART, true, liked ? MU_ACC : T.text, cbg, true, 1) + 6;
+		}
+		if (inf && inf->nc && SCS.comments) {
+			snprintf(nb, sizeof nb, "%d", inf->nc);
+			ui_chip(cx, 115, nb, IC_CHAT, true, T.text, cbg, true, 1);
 		}
 	}
-	y += 18;
-	int nl = text_wrap_lines(MU.s.title, w - (liked ? 24 : 0), 0.85f, 2, x, y, 0xFFFFFFFF, true);
-	if (liked)
-		draw_icon(IC_HEART, x + w - 8, y + text_lineh(0.85f) / 2, 14, MU_ACC);
-	y += nl * text_lineh(0.85f) + 2;
-	char sub[200];
-	int eq = music_eq();
-	snprintf(sub, sizeof sub, "%s%s%s%s%s%s", MU.s.artist, MU.s.artist[0] ? "  ·  " : "", sc ? "SoundCloud" : nf_is(MU.s.name) ? "OneDrive" : _("En la consola"), eq ? "  ·  EQ " : "",
-	         eq ? _(EQ_NAMES[eq]) : "", sc && SCS.radio && MU.s.left <= 0 && MU.s.repeat == MR_OFF ? _("  ·  Radio") : "");
-	if (have && cur.verified && MU.s.artist[0]) // (con la insignia de verificado detrás del artista)
-		text_badge(sub, (int)strlen(MU.s.artist), x, y, w, TS_BODY, 0xA8FFFFFF);
-	else
-		text_draw_clip(sub, x, y, w, TS_BODY, 0xA8FFFFFF);
 	// la onda (también el progreso): la de verdad de la canción si es de SoundCloud; si no, una que sigue el volumen.
-	// Lo escuchado, del color; lo que falta, apagado. Debajo, un punto por cada comentario
+	// Lo escuchado, en naranja (con un brillo suave); lo que falta, apagado; y una raya fina donde va
 	const int NB = SC_WAVE;
-	float wx = 22, ww = TOP_W - 44, wy = SCR_H - 32, bw = ww / NB, f = MU.s.dur_ms ? fminf(1, (float)mu_pos() / MU.s.dur_ms) : 0;
+	float wx = x, ww = w, wy = 184, bw = ww / NB, f = MU.s.dur_ms ? fminf(1, (float)mu_pos() / MU.s.dur_ms) : 0;
 	bool real = inf && inf->has_wave;
+	float px = wx + ww * f;
+	if (f > 0.01f)
+		draw_halo_col(px - 30, wy, 70, col_alpha(ST_ORA1, (T.dark ? 0.22f : 0.14f) * (0.8f + 0.2f * br)));
+	int nd = 0;
+	for (int i = 0; i < NB; i++)
+		nd += (i + 0.5f) / NB <= f;
 	for (int i = 0; i < NB; i++) {
 		float tgt = real ? 0.1f + 0.9f * inf->wave[i] / 255.0f
 		            : play ? 0.12f + MU.s.level * (0.4f + 0.6f * fabsf(sinf(g_time * (1.7f + i * 0.21f) + i * 0.9f))) : 0.06f + 0.04f * sinf(i * 0.7f);
 		ST.wave[i] = approach(ST.wave[i], fminf(1, tgt), 9);
-		float hh = fmaxf(2, ST.wave[i] * 24), bx = wx + i * bw;
-		bool done = (i + 0.5f) / NB <= f;
-		draw_rrect(bx + 0.8f, wy - hh / 2, bw - 2, hh, 1.2f, done ? st_shift(c, (float)i / NB * 0.1f, 1, 1) : 0x30FFFFFF);
+		float hh = fmaxf(2, ST.wave[i] * 26), bx = wx + i * bw;
+		bool done = i < nd;
+		draw_rrect(bx + 0.7f, wy - hh / 2, bw - 1.8f, hh, 1.1f, done ? col_lerp(ST_ORA0, ST_ORA1, nd > 1 ? (float)i / (nd - 1) : 1) : col_alpha(T.text, T.dark ? 0.2f : 0.16f));
 	}
-	draw_circle(wx + ww * f, wy, 3.5f, 0xFFFFFFFF);
+	draw_rect(px - 0.75f, wy - 16, 1.5f, 32, T.text);
 	if (SEEK.on || SEEK.pending) { // moviéndose por la canción: a dónde se va
 		char tm[16];
 		mu_fmt(mu_pos(), tm, sizeof tm);
-		float px = wx + ww * f, bw = text_width(tm, TS_BODY) + 18, bx = clampf(px - bw / 2, 8, TOP_W - 8 - bw);
-		draw_rect(px - 0.75f, wy - 18, 1.5f, 30, 0xC0FFFFFF);
-		draw_rrect(bx, wy - 42, bw, 22, 11, SEEK.on ? st_shift(c, 0, 0.9f, 1) : 0xC0000000);
-		text_draw_center(tm, bx + bw / 2, wy - 31 - text_lineh(TS_BODY) / 2, TS_BODY, 0xFFFFFFFF);
+		float sw = text_width(tm, TS_BODY) + 18, bx = clampf(px - sw / 2, 8, TOP_W - 8 - sw);
+		draw_rrect(bx, wy - 44, sw, 22, 11, SEEK.on ? ST_ORA1 : col_alpha(T.text, 0.8f));
+		text_draw_center(tm, bx + sw / 2, wy - 33 - text_lineh(TS_BODY) / 2, TS_BODY, SEEK.on ? 0xFFFFFFFF : T.bg);
 	}
+	// los comentarios: debajo de la onda, el avatar de cada uno donde se escribió (sin pisarse); y el de ahora, en un
+	// globo encima de la onda que apunta a su sitio
 	const ScComment *show = NULL;
 	if (inf && SCS.comments && MU.s.dur_ms) {
+		float last = -100;
 		for (int k = 0; k < inf->nc; k++) {
 			float cx = wx + ww * fminf(1, (float)inf->c[k].ms / MU.s.dur_ms);
-			draw_rect(cx - 0.5f, wy + 14, 1, 2, 0x50FFFFFF);
 			if (inf->c[k].ms <= mu_pos() && mu_pos() - inf->c[k].ms < 4500)
 				show = &inf->c[k]; // (el último que ya pasó, unos segundos)
+			if (cx - last < 14)
+				continue;
+			last = cx;
+			st_avatar(inf->c[k].user, cx, wy + 23, 6, show == &inf->c[k] ? 1 : 0.85f);
 		}
 	}
-	if (show) { // el comentario, en su momento: un globo encima de la onda que apunta a donde se escribió
+	if (show && !SEEK.on && !SEEK.pending) {
 		float age = (mu_pos() - show->ms) / 1000.0f, al = fminf(1, fminf(age * 4, (4.5f - age) * 2));
 		char who[48];
 		snprintf(who, sizeof who, "%s  ", show->user);
-		float uw = text_width(who, TS_SUB), bw2 = fminf(uw + text_width(show->body, TS_SUB) + 20, TOP_W - 40);
-		float px = wx + ww * fminf(1, (float)show->ms / MU.s.dur_ms), bx = clampf(px - 24, 18, TOP_W - 18 - bw2), by = wy - 40;
-		draw_rrect(bx, by, bw2, 20, 10, col_alpha(0xFF000000, 0.62f * al));
-		draw_tri(px - 4, by + 20, px + 4, by + 20, px, by + 25, col_alpha(0xFF000000, 0.62f * al));
-		text_draw_clip(who, bx + 10, by + 10 - text_lineh(TS_SUB) / 2, bw2 - 20, TS_SUB, col_alpha(st_shift(c, 0, 1, 1), al));
-		text_draw_clip(show->body, bx + 10 + uw, by + 10 - text_lineh(TS_SUB) / 2, bw2 - 20 - uw, TS_SUB, col_alpha(0xFFFFFFFF, al));
+		float uw = text_width(who, TS_SUB), bw2 = fminf(uw + text_width(show->body, TS_SUB) + 40, TOP_W - 40);
+		float cpx = wx + ww * fminf(1, (float)show->ms / MU.s.dur_ms), bx = clampf(cpx - 24, 18, TOP_W - 18 - bw2), by = wy - 41;
+		u32 bg = col_alpha(T.text, 0.92f * al);
+		draw_rrect(bx, by, bw2, 22, 11, bg);
+		draw_tri(cpx - 4, by + 22, cpx + 4, by + 22, cpx, by + 27, bg);
+		st_avatar(show->user, bx + 12, by + 11, 7, al);
+		text_draw_clip(who, bx + 24, by + 11 - text_lineh(TS_SUB) / 2, bw2 - 32, TS_SUB, col_alpha(T.bg, 0.7f * al));
+		text_draw_clip(show->body, bx + 24 + uw, by + 11 - text_lineh(TS_SUB) / 2, bw2 - 32 - uw, TS_SUB, col_alpha(T.bg, al));
 	}
+	// abajo: el tiempo, lo que suena a continuación (con su carátula) y lo que dura
 	char t1[16], t2[16];
 	mu_fmt(mu_pos(), t1, sizeof t1);
 	mu_fmt(MU.s.dur_ms, t2, sizeof t2);
-	text_draw(t1, wx, SCR_H - 15, TS_SUB, 0x90FFFFFF);
+	float by = 229 - text_lineh(TS_SUB) / 2;
+	text_draw(t1, wx, by, TS_SUB, T.text);
+	float tw2 = 0;
 	if (MU.s.dur_ms)
-		text_draw_right(t2, wx + ww, SCR_H - 15, TS_SUB, 0x90FFFFFF);
-	if (inf && inf->nc && SCS.comments) {
-		char cn[32];
-		snprintf(cn, sizeof cn, inf->nc == 1 ? _("1 comentario") : _("%d comentarios"), inf->nc);
-		text_draw_center(cn, TOP_W / 2, SCR_H - 15, TS_SUB, 0x60FFFFFF);
+		text_draw_right(t2, wx + ww, by, TS_SUB, T.text3), tw2 = text_width(t2, TS_SUB);
+	char nx[256], nl[300], ntitle[140] = "";
+	const char *nart = NULL;
+	ScTrack nt;
+	if (music_next_name(nx, sizeof nx)) {
+		if (!strncmp(nx, "sc:", 3)) {
+			if (sc_track(nx + 3, &nt))
+				snprintf(ntitle, sizeof ntitle, "%s", nt.title), nart = nt.art;
+		} else { // (de la SD o de OneDrive: el nombre del archivo, sin la carpeta ni la extensión)
+			const char *bn = strrchr(nx, '/');
+			bn = bn ? bn + 1 : nx;
+			const char *dot = strrchr(bn, '.');
+			snprintf(ntitle, sizeof ntitle, "%.*s", dot && dot > bn ? (int)(dot - bn) : (int)strlen(bn), bn);
+		}
+	}
+	float mw = ww - text_width(t1, TS_SUB) - tw2 - 36;
+	if (ntitle[0]) {
+		snprintf(nl, sizeof nl, _("A continuación: %s"), ntitle);
+		float aw = nart ? 18 : 0, lw = fminf(text_width(nl, TS_SUB), mw - aw), lx = TOP_W / 2 - (lw + aw) / 2;
+		if (nart)
+			draw_art(nart, lx, 229 - 7, 14, 3, T.text3, IC_NOTE);
+		text_draw_clip(nl, lx + aw, by, lw, TS_SUB, T.text2);
+	} else if (inf && inf->nc && SCS.comments) {
+		snprintf(nl, sizeof nl, inf->nc == 1 ? _("1 comentario") : _("%d comentarios"), inf->nc);
+		text_draw_center(nl, TOP_W / 2, by, TS_SUB, T.text3);
 	}
 }
 
@@ -10566,8 +10693,9 @@ static void sc_bottom(void)
 			SCV.atab = tabs[0];
 	}
 	const char *cl = _("En la consola");
+	bool home = SCV.view == SV_HOME;
 	float cw = text_width(cl, TS_SUB) + 34, cx = art_pg ? BOT_W + 4 : BOT_W - 8 - cw; // (en el perfil, sin «En la consola»)
-	float sx = cx - 34;
+	float sx = home ? BOT_W - 34 : cx - 34; // (al inicio, la lupa en la esquina: «En la consola» va en el centro)
 	bool mine = SCV.view == SV_LIST && (SCV.lk == LK_LIKES || SCV.lk == LK_MINE);
 	float dx = sx - 30; // (⋮ de la lista)
 	if (SCV.view != SV_HOME) {
@@ -10603,7 +10731,21 @@ static void sc_bottom(void)
 			return;
 		}
 	} else {
-		tab_header_w("SoundCloud", false, sx - 48);
+		// al inicio: SoundCloud | En la consola, en el centro (como el control segmentado de iOS)
+		tab_header_w("", false, 0);
+		const char *opts[2] = {"SoundCloud", cl};
+		const float sgw = 180, sgx = (BOT_W - sgw) / 2, sgy = 5, sgh = 22, sgs = sgw / 2;
+		draw_rrect(sgx, sgy, sgw, sgh, sgh / 2, T.dark ? T.surface2 : col_hex(0xE5E5EA));
+		draw_shadow(sgx + 2, sgy + 3, sgs - 4, sgh - 4, 9, col_alpha(T.shadow, 0.6f));
+		draw_rrect_vgrad(sgx + 2, sgy + 2, sgs - 4, sgh - 4, 9, T.dark ? col_hex(0x48484A) : col_hex(0xFFFFFF), T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF));
+		if (touch_in(sgx + sgs, sgy, sgs, sgh))
+			draw_rrect(sgx + sgs + 2, sgy + 2, sgs - 4, sgh - 4, 9, col_alpha(T.text, 0.06f));
+		for (int k = 0; k < 2; k++)
+			text_draw_center_clip(opts[k], sgx + k * sgs + sgs / 2, sgy + (sgh - text_lineh(TS_SUB)) / 2, sgs - 6, TS_SUB, k ? T.text2 : T.text);
+		if (!sheet && hdr_hit(sgx + sgs, sgy, sgs, sgh)) {
+			SCV.local = true;
+			return;
+		}
 		if ((g_kdown & KEY_B) && !sheet) {
 			hm_show();
 			return;
@@ -10635,7 +10777,7 @@ static void sc_bottom(void)
 	draw_icon(IC_SEARCH, sx + 13, 16, 14, T.text2);
 	if (!sheet && (hdr_hit(sx + 1, 4, 24, 24) || (g_kdown & KEY_X)))
 		U.want_scq = true;
-	if (!art_pg) {
+	if (!art_pg && !home) {
 		draw_rrect(cx, 5, cw, 22, 11, touch_in(cx, 3, cw, 26) ? T.surface2 : T.surface);
 		draw_icon(IC_FOLDER, cx + 14, 16, 12, MU_ACC);
 		text_draw(cl, cx + 26, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text);
