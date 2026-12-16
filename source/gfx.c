@@ -468,6 +468,66 @@ void draw_halo_col(float cx, float cy, float radius, u32 col) {
 }
 void draw_sparkle_mono(float cx, float cy, float r, float rot, u32 c) { sparkle_impl(cx, cy, r, rot, 1, false, c); }
 
+// ---------------------------------------------------------------- el estilo del banner
+// la baldosa de un icono, como las del banner: sombra difusa, degradado de arriba abajo, el filo fino y la luz de arriba
+void draw_tile_body(float x, float y, float s, float a) {
+    float r = s * 0.27f;
+    draw_shadow(x, y + s * 0.04f, s, s, r, col_alpha(T.shadow, a));
+    u32 top = T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF), bot = T.dark ? col_hex(0x1C1C1E) : col_hex(0xE8E8EE);
+    draw_rrect_vgrad(x, y, s, s, r, col_alpha(top, a), col_alpha(bot, a));
+    draw_rrect_outline(x, y, s, s, r, 1, T.dark ? RGBA(255, 255, 255, (u8)(30 * a)) : RGBA(0, 0, 0, (u8)(22 * a)));
+    if (T.dark)
+        draw_sheen(x, y, s, r, a * 3);
+}
+
+static float metal_phase(void) { return g_a11y.reduce_motion ? 0 : g_time * 0.06f; }
+
+// la barra que se llena con el brillo metálico del banner (el de la barra del espacio de la SD)
+void draw_metal_bar(float x, float y, float w, float h, float f, float a) {
+    float r = h / 2;
+    draw_rrect(x, y, w, h, r, col_alpha(T.surface2, a));
+    f = clampf(f, 0, 1);
+    float fw = fmaxf(h, w * f), ph = metal_phase();
+    const int N = 10;
+    float x0 = x + r, x1 = x + fw - r;
+    draw_circle(x + r, y + r, r, col_alpha(brand_grad(ph), a));
+    draw_circle(x1 > x0 ? x1 : x0, y + r, r, col_alpha(brand_grad(ph + 0.75f * (fw - r) / fw), a));
+    if (x1 <= x0) return;
+    for (int i = 0; i < N; i++) {
+        float sx = x0 + (x1 - x0) * i / N, ex = x0 + (x1 - x0) * (i + 1) / N;
+        u32 c0 = col_alpha(brand_grad(ph + 0.75f * (sx - x) / fw), a), c1 = col_alpha(brand_grad(ph + 0.75f * (ex - x) / fw), a);
+        draw_grad_h(sx, y, ex - sx + 0.5f, h, c0, c1);
+    }
+}
+
+// el anillo que se llena alrededor del icono, con el mismo brillo; sin saber cuánto falta, un trozo que gira
+void draw_metal_ring(float cx, float cy, float r, float th, float f, float a) {
+    draw_ring(cx, cy, r, th, col_alpha(T.surface2, a));
+    float a0 = -(float)M_PI / 2, span = 2 * (float)M_PI * clampf(f, 0, 1), ph = metal_phase();
+    if (f < 0) {
+        a0 += g_a11y.reduce_motion ? 0 : g_time * 4;
+        span = (float)M_PI * 0.45f;
+    }
+    if (span <= 0.001f) return;
+    int n = (int)(span / (2 * (float)M_PI) * 40) + 2;
+    for (int i = 0; i < n; i++) {
+        float t0 = a0 + span * i / n, t1 = a0 + span * (i + 1) / n + 0.02f;
+        draw_arc(cx, cy, r, th, t0, t1, col_alpha(brand_grad(ph + 0.9f * i / n), a));
+    }
+    float e = a0 + span;
+    draw_circle(cx + cosf(a0) * r, cy + sinf(a0) * r, th / 2, col_alpha(brand_grad(ph), a));
+    draw_circle(cx + cosf(e) * r, cy + sinf(e) * r, th / 2, col_alpha(brand_grad(ph + 0.9f), a));
+}
+
+// un círculo con volumen (el aviso, el resultado): dos aros suaves de su color alrededor, el degradado y la luz de arriba
+void draw_glow_disc(float cx, float cy, float r, u32 top, u32 bot, float a) {
+    if (r < 1) return;
+    draw_circle(cx, cy, r * 1.62f, col_alpha(col_lerp(T.bg, bot, 0.07f), a));
+    draw_circle(cx, cy, r * 1.3f, col_alpha(col_lerp(T.bg, bot, 0.12f), a));
+    draw_rrect_vgrad(cx - r, cy - r, 2 * r, 2 * r, r, col_alpha(top, a), col_alpha(bot, a));
+    draw_arc(cx, cy, r - 1.2f, 1.2f, (float)M_PI * 1.15f, (float)M_PI * 1.85f, RGBA(255, 255, 255, (u8)(70 * a)));
+}
+
 // barra «cargando» con un brillo que se desplaza
 void draw_shimmer_bar(float x, float y, float w, float h, float phase) {
     u32 a = col_alpha(T.text, 0.16f), b = col_alpha(T.text, 0.05f), c = col_alpha(T.surface2, 0.6f); // brillo plateado

@@ -3925,4 +3925,94 @@ TR = {
     'Ver la descarga':
         ('View download',
          'ダウンロードを表示'),
+    'ACTUALIZACIÓN DE i3DS':
+        ('i3DS UPDATE',
+         'i3DS のアップデート'),
+    'LISTO PARA INSTALAR':
+        ('READY TO INSTALL',
+         'インストール準備完了'),
+    'Ya instalado':
+        ('Already installed',
+         'インストール済み'),
+    'Hay una más reciente':
+        ('A newer one is installed',
+         'より新しい版あり'),
+    'Se instalará como actualización y la aplicación se reiniciará.':
+        ('It will be installed as an update and the app will restart.',
+         'アップデートとしてインストールされ、アプリが再起動します。'),
+    'Ya tienes la versión %s. La consola no permite instalar versiones anteriores.':
+        ('You already have version %s. The console does not allow installing older versions.',
+         'すでにバージョン %s があります。本体は古いバージョンのインストールを許可しません。'),
+    'Descargado de %s':
+        ('Downloaded from %s',
+         '%s からダウンロード'),
+    'Quedarán %s libres de %s':
+        ('%s of %s will be left free',
+         '残り %s（全 %s）'),
+    'No hay espacio suficiente: faltan %s':
+        ('Not enough space: %s more needed',
+         '空き容量が足りません：あと %s 必要'),
+    'Solo guardar':
+        ('Just save',
+         '保存のみ'),
+    'No instalar':
+        ("Don't install",
+         'インストールしない'),
+    '¿Instalarlo ahora?':
+        ('Install it now?',
+         '今すぐインストールしますか？'),
+    '%s y %d más':
+        ('%s and %d more',
+         '%s ほか %d 件'),
+    '«No instalar» borra el archivo descargado.':
+        ("“Don't install” deletes the downloaded file.",
+         '「インストールしない」はダウンロードしたファイルを削除します。'),
+    'No se instaló. El archivo se eliminó de la SD.':
+        ('Not installed. The file was deleted from the SD card.',
+         'インストールしませんでした。ファイルはSDから削除されました。'),
+    '.cia borrado':
+        ('.cia deleted',
+         '.cia 削除済み'),
+    'INSTALANDO LA VERSIÓN NUEVA':
+        ('INSTALLING THE NEW VERSION',
+         '新しいバージョンをインストール中'),
+    'DESCARGANDO LA VERSIÓN NUEVA':
+        ('DOWNLOADING THE NEW VERSION',
+         '新しいバージョンをダウンロード中'),
+    'DESCARGANDO E INSTALANDO':
+        ('DOWNLOADING AND INSTALLING',
+         'ダウンロードしながらインストール中'),
+    'INSTALANDO EN LA CONSOLA':
+        ('INSTALLING ON THE CONSOLE',
+         '本体にインストール中'),
+    'Listo para jugar':
+        ('Ready to play',
+         'プレイできます'),
+    'Abrir ahora':
+        ('Open now',
+         '今すぐ開く'),
+    'Ni quites la SD ni pulses HOME.':
+        ("Don't remove the SD card or press HOME.",
+         'SDカードを抜いたりHOMEを押したりしないでください。'),
+    'HECHO':
+        ('DONE',
+         '完了'),
+    'VELOCIDAD':
+        ('SPEED',
+         '速度'),
+    'QUEDA':
+        ('LEFT',
+         '残り'),
+    'DESCARGA EN PAUSA':
+        ('DOWNLOAD PAUSED',
+         '一時停止中'),
+    'EN COLA':
+        ('QUEUED',
+         '待機中'),
+    'ESPERANDO LA CONEXIÓN':
+        ('WAITING FOR CONNECTION',
+         '接続を待っています'),
+    'DESCARGANDO':
+        ('DOWNLOADING',
+         'ダウンロード中'),
 }

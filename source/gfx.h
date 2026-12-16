@@ -90,6 +90,11 @@ void draw_tri(float x0, float y0, float x1, float y1, float x2, float y2, u32 c)
 void draw_sparkle(float cx, float cy, float r, float rot, float alpha);
 void draw_sparkle_mono(float cx, float cy, float r, float rot, u32 c);
 void draw_shimmer_bar(float x, float y, float w, float h, float phase);
+/* el estilo del banner: la baldosa de un icono con volumen, y la barra y el anillo que se llenan con su brillo metálico */
+void draw_tile_body(float x, float y, float s, float a);
+void draw_metal_bar(float x, float y, float w, float h, float f, float a);
+void draw_metal_ring(float cx, float cy, float r, float th, float f, float a); /* f < 0: no se sabe cuánto (gira) */
+void draw_glow_disc(float cx, float cy, float r, u32 top, u32 bot, float a);  /* un círculo con degradado y su halo */
 u32  brand_grad(float t);         // degradado de la marca: azul cielo -> violeta, t en [0,1]
 void draw_cloud(float cx, float cy, float r, float alpha);       // logo (imagen suavizada), centrado en (cx, cy)
 // logo de i3DS: el icono entero o sus piezas (fondo, mitad de arriba sin y con el corte, mitad de abajo, resplandor)

@@ -2060,6 +2060,8 @@ static void run(DlItem *s)
 				int iid = ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err);
 				if (iid < 0) // (si no, queda pendiente: la consola pregunta si instalarlo, como 3dsDL)
 					util_strlcpy(s->err, err, sizeof s->err);
+				else
+					ins_mark_fetched(iid);
 				s->after_done = true;
 			} else if (s->hash_ok != 0 && (s->after & DLA_UNZIP) && zip) {
 				for (int k = 0; k < 600 && !D.quit; k++) { // si hay otro ZIP en marcha, se espera a que acabe

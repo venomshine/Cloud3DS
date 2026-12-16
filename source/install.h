@@ -35,6 +35,7 @@ typedef struct {
 	bool del_after;     /* borrar el .cia al terminar de instalarlo bien */
 	bool n3ds_only;     /* solo para New 3DS */
 	bool zcia;          /* comprimido (.zcia, zcia.h): se descomprime al instalarlo */
+	bool fetched;       /* se acaba de descargar (Descargas): «Descargado de» y «No instalar» */
 	u64  need;          /* espacio que pide AM para instalarlo */
 	bool has_icon;
 	u16  icon[48 * 48]; /* RGB565, ya sin teselar */
@@ -47,6 +48,7 @@ void ins_init(void);
 void ins_exit(void);
 /* desde el servidor (con el cerrojo de estado NO tomado): devuelve el id o <0 */
 int  ins_request(const char *path, const char *device, bool uploaded, char *err, size_t errn);
+void ins_mark_fetched(int id);       /* lo pedido viene de una descarga (para decirlo así) */
 void ins_decide(int id, int what);   /* id < 0: todas las pendientes. Sin el cerrojo de estado tomado */
 int  ins_pending(void);
 /* copia de la cola para dibujar o para la web */

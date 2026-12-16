@@ -493,10 +493,12 @@ static void brand_bar(float x, float y, float w, float h, float frac)
 }
 
 // texto centrado línea a línea dentro de un ancho
-static void wrap_center(const char *text, float cx, float y, float maxw, float sc, int maxl, u32 c)
+// (devuelve cuántas líneas ocupó)
+static int wrap_center_n(const char *text, float cx, float y, float maxw, float sc, int maxl, u32 c)
 {
 	const char *p = text;
-	for (int l = 0; l < maxl && *p; l++) {
+	int l = 0;
+	for (; l < maxl && *p; l++) {
 		char line[240];
 		int n = 0, last_n = 0;
 		float w = 0;
@@ -521,6 +523,11 @@ static void wrap_center(const char *text, float cx, float y, float maxw, float s
 		while (*p == ' ') p++;
 		text_draw_center(line, cx, y + l * text_lineh(sc), sc, c);
 	}
+	return l;
+}
+static void wrap_center(const char *text, float cx, float y, float maxw, float sc, int maxl, u32 c)
+{
+	wrap_center_n(text, cx, y, maxw, sc, maxl, c);
 }
 
 // ------------------------------------------------------------ actualizaciones
@@ -636,6 +643,113 @@ static void update_top(void)
 	                W, TS_BODY, 4, X, y, T.text3, true);
 }
 
+// ------------------------------------------------------------ piezas con el estilo del banner (instalar, descargar)
+#define TS_CAPS 0.34f // las etiquetas pequeñas en mayúsculas
+#define TS_HUGE 1.5f  // el tanto por ciento grande
+// el icono de un juego en su baldosa con volumen (o uno genérico)
+static void ui_tile(Texture *tex, IconId fb, float x, float y, float s, float a)
+{
+	draw_tile_body(x, y, s, a);
+	if (tex && tex->ok)
+		draw_texture_round(tex, x, y, s, s, s * 0.27f, a);
+	else
+		draw_icon(fb, x + s / 2, y + s / 2, s * 0.46f, col_alpha(T.text, a));
+}
+
+// una pastilla con un dato (y su icono); devuelve lo que mide. Con draw a false, solo lo mide
+static float ui_chip(float x, float y, const char *t, IconId ic, bool has_ic, u32 fg, u32 bg, bool draw, float a)
+{
+	const float h = 20;
+	float w = text_width(t, TS_SUB) + 16 + (has_ic ? 14 : 0);
+	if (!draw)
+		return w;
+	draw_rrect(x, y, w, h, h / 2, col_alpha(bg ? bg : T.dark ? T.surface2 : T.surface, a));
+	if (!bg && !T.dark)
+		draw_rrect_outline(x, y, w, h, h / 2, 1, RGBA(0, 0, 0, (u8)(30 * a)));
+	float tx = x + 8;
+	if (has_ic)
+		draw_icon(ic, tx + 5, y + h / 2, 10, col_alpha(fg, a)), tx += 14;
+	text_draw(t, tx, y + (h - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(fg, a));
+	return w;
+}
+
+// los pasos, en una cápsula como el control segmentado de iOS: ✓ hechos, el de ahora resaltado, ○ los que faltan
+static void ui_steps(const char *const *names, int n, int cur, float x, float y, float w, float a)
+{
+	const float h = 26, sw = w / n;
+	draw_rrect(x, y, w, h, h / 2, col_alpha(T.dark ? T.surface2 : col_hex(0xE5E5EA), a));
+	for (int i = 0; i < n; i++) {
+		float sx = x + i * sw, my = y + h / 2;
+		if (i == cur) {
+			draw_shadow(sx + 2, y + 3, sw - 4, h - 4, 11, col_alpha(T.shadow, 0.6f * a));
+			draw_rrect_vgrad(sx + 2, y + 2, sw - 4, h - 4, 11, col_alpha(T.dark ? col_hex(0x48484A) : col_hex(0xFFFFFF), a),
+			                 col_alpha(T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF), a));
+		}
+		float lw = fminf(text_width(names[i], TS_SUB), sw - 26), tx = sx + sw / 2 - (lw + 14) / 2;
+		if (i < cur) {
+			draw_circle(tx + 5, my, 5.5f, col_alpha(T.ok, a));
+			draw_icon(IC_CHECK, tx + 5, my, 7, col_alpha(0xFFFFFFFF, a));
+		} else if (i == cur)
+			draw_circle(tx + 5, my, 4, col_alpha(T.text, a));
+		else
+			draw_ring(tx + 5, my, 3.8f, 1.2f, col_alpha(T.text3, a));
+		text_draw_clip(names[i], tx + 14, my - text_lineh(TS_SUB) / 2, sw - 26, TS_SUB, col_alpha(i <= cur ? T.text : T.text3, a));
+	}
+}
+
+// arriba, algo en curso (instalar, descargar): a la izquierda el icono dentro del anillo que se llena; a la derecha qué
+// es, el nombre, el tanto por ciento en grande, la barra y cuánto lleva; abajo, los pasos
+typedef struct {
+	const char *caps, *title, *line, *line2;
+	Texture *icon;
+	IconId fb;
+	bool mark;   // el logo de i3DS en lugar del icono
+	float f;     // lo hecho (0-1); < 0: aún no se sabe
+	bool paused; // la barra, gris
+	const char *const *steps;
+	int ns, cur;
+} Hero;
+static void ui_hero(const Hero *h, float a)
+{
+	const float cx = 104, cy = h->ns ? 106 : 118, R = 58, S = 74;
+	draw_halo_col(cx, cy, 70, col_alpha(T.text, (T.dark ? 0.08f : 0.05f) * a));
+	draw_metal_ring(cx, cy, R, 5, h->f, h->paused ? 0.4f * a : a);
+	if (h->mark)
+		draw_mark(cx, cy, S, a);
+	else
+		ui_tile(h->icon, h->fb, cx - S / 2, cy - S / 2, S, a);
+	const float tx = 188, tw = TOP_W - 18 - tx, lh = text_lineh(TS_SUB);
+	float y = cy - 56;
+	text_draw_clip(h->caps, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += text_lineh(TS_CAPS) + 1;
+	text_draw_clip(h->title, tx, y, tw, 0.66f, col_alpha(T.text, a));
+	y += text_lineh(0.66f);
+	if (h->f >= 0) {
+		char pc[8];
+		snprintf(pc, sizeof pc, "%d", (int)(h->f * 100));
+		text_draw(pc, tx, y, TS_HUGE, col_alpha(T.text, a));
+		float pw = text_width(pc, TS_HUGE);
+		text_draw("%", tx + pw + 3, y + text_lineh(TS_HUGE) - text_lineh(TS_TITLE) - 6, TS_TITLE, col_alpha(T.text2, a));
+		y += text_lineh(TS_HUGE) - 4;
+	} else {
+		y += 8;
+		text_draw_clip(_("Preparando…"), tx, y, tw, TS_TITLE, col_alpha(T.text2, a));
+		y += text_lineh(TS_TITLE) + 6;
+	}
+	if (h->paused) {
+		draw_rrect(tx, y, tw, 6, 3, col_alpha(T.surface2, a));
+		draw_rrect(tx, y, fmaxf(6, tw * fmaxf(h->f, 0)), 6, 3, col_alpha(T.text3, a));
+	} else
+		draw_metal_bar(tx, y, tw, 6, fmaxf(h->f, 0), a);
+	y += 12;
+	if (h->line && h->line[0])
+		text_draw_clip(h->line, tx, y, tw, TS_SUB, col_alpha(T.text2, a)), y += lh + 1;
+	if (h->line2 && h->line2[0])
+		text_draw_clip(h->line2, tx, y, tw, TS_SUB, col_alpha(T.text3, a));
+	if (h->ns)
+		ui_steps(h->steps, h->ns, h->cur, 26, SCR_H - 44, TOP_W - 52, a);
+}
+
 // ------------------------------------------------------------ instalar CIA (pedido desde la web)
 static void text_draw_center_clip(const char *t, float cx, float y, float maxw, float sc, u32 c)
 {
@@ -704,64 +818,123 @@ static void ins_refresh(void)
 	}
 }
 
-// con el QR cerrado y CIA esperando: los datos del primero, debajo de la tira
+// CIA esperando: el primero, con el estilo del banner. El icono grande con su volumen; al lado qué es, el nombre, quién
+// lo publica, unas pastillas (tamaño, versión, si es nuevo) y de dónde vino; debajo, cuánto ocupará en la SD
 static void install_top(float a)
 {
 	const InsReq *r = ins_first_pending();
 	if (!r)
 		return;
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 14, W = CARD_W - 28, IS = h - 20;
-	float px = X - 4, py = y0 + 10;
-	draw_rrect(px, py, IS, IS, 12, col_alpha(T.surface2, a));
-	if (U.ins_icon.ok)
-		draw_texture(&U.ins_icon, px + (IS - 72) / 2, py + (IS - 72) / 2, 72, 72, a);
+	const float S = 92, x = 26, y = BODY_Y + 12;
+	draw_halo_col(x + S / 2, y + S / 2, 60, col_alpha(T.text, (T.dark ? 0.10f : 0.06f) * a));
+	if (r->self)
+		draw_mark(x + S / 2, y + S / 2, S, a);
 	else
-		draw_icon(IC_GEM, px + IS / 2, py + IS / 2, 38, col_alpha(T.text3, a));
-	float tx = px + IS + 14, tw = X + W - tx, y = py + 1;
-	text_draw_clip(_("Instalar en la consola"), tx, y, tw, TS_SUB, col_alpha(T.accent, a));
+		ui_tile(&U.ins_icon, IC_GAMEPAD, x, y, S, a);
+	const float tx = x + S + 20, tw = TOP_W - 18 - tx;
+	float ty = y + 2;
+	text_draw_clip(r->self ? _("ACTUALIZACIÓN DE i3DS") : _("LISTO PARA INSTALAR"), tx, ty, tw, TS_CAPS, col_alpha(T.text3, a));
 	if (U.ins_pend > 1) {
 		char more[48];
 		snprintf(more, sizeof more, _("y %d más en espera"), U.ins_pend - 1);
-		text_draw_right(more, X + W, y, TS_SUB, col_alpha(T.text3, a));
+		text_draw_right(more, tx + tw, ty, TS_CAPS, col_alpha(T.text3, a));
 	}
-	y += 15;
-	text_draw_clip(r->title, tx, y, tw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 2;
-	char line[160], sz[24];
+	ty += text_lineh(TS_CAPS) + 1;
+	float ts = 0.74f; // el nombre, grande; si no cabe, se encoge un poco antes de cortarse
+	while (text_width(r->title, ts) > tw && ts > 0.55f)
+		ts -= 0.01f;
+	text_draw_clip(r->title, tx, ty, tw, ts, col_alpha(T.text, a));
+	ty += text_lineh(0.74f) + 1;
+	if (r->publisher[0])
+		text_draw_clip(r->publisher, tx, ty, tw, TS_BODY, col_alpha(T.text2, a));
+	ty += text_lineh(TS_BODY) + 6;
+	// las pastillas: tamaño, versión y si es nuevo, actualiza o ya está
+	char sz[24], vv[24], v[16], b[16];
 	util_fmt_size(sz, sizeof sz, r->size);
-	snprintf(line, sizeof line, "%s%s%s", r->publisher, r->publisher[0] ? " · " : "", sz);
-	text_draw_clip(line, tx, y, tw, TS_SUB, col_alpha(T.text2, a));
-	y += 18;
-	u32 col;
-	ins_version_line(r, line, sizeof line, &col);
-	y += text_wrap_lines(line, tw, TS_SUB, 2, tx, y, col_alpha(col, a), true) * text_lineh(TS_SUB) + 2;
+	snprintf(vv, sizeof vv, "v%s", ins_ver_text(r->ver, v, sizeof v));
+	const char *st;
+	u32 sc;
+	if (r->self || (r->inst_ver >= 0 && r->inst_ver < r->ver))
+		st = _("Actualización"), sc = T.ok;
+	else if (r->inst_ver < 0)
+		st = _("Nuevo"), sc = T.ok;
+	else if (r->inst_ver == r->ver)
+		st = _("Ya instalado"), sc = T.text2;
+	else
+		st = _("Hay una más reciente"), sc = T.warn;
+	float w1 = ui_chip(0, 0, sz, 0, false, 0, 0, false, a), w2 = ui_chip(0, 0, vv, 0, false, 0, 0, false, a),
+	      w3 = ui_chip(0, 0, st, 0, false, 0, 0, false, a);
+	bool show_v = w1 + w2 + w3 + 12 <= tw;
+	float cx = tx;
+	cx += ui_chip(cx, ty, sz, 0, false, T.text2, 0, true, a) + 6;
+	if (show_v)
+		cx += ui_chip(cx, ty, vv, 0, false, T.text2, 0, true, a) + 6;
+	ui_chip(cx, ty, st, 0, false, sc, col_lerp(T.bg, sc, 0.16f), true, a);
+	ty += 28;
+	// una línea: lo que hay que saber (se reiniciará, no se puede, solo New 3DS) o, si no, de dónde vino
 	bool n3ds = false;
 	APT_CheckNew3DS(&n3ds);
-	if (r->n3ds_only && !n3ds) {
-		text_draw_clip(_("Este juego es solo para New 3DS."), tx, y, tw, TS_SUB, col_alpha(T.warn, a));
-		y += 15;
+	char line[200];
+	u32 lc = T.text3;
+	if (r->self)
+		util_strlcpy(line, _("Se instalará como actualización y la aplicación se reiniciará."), sizeof line), lc = T.ok;
+	else if (r->inst_ver > r->ver) {
+		snprintf(line, sizeof line, _("Ya tienes la versión %s. La consola no permite instalar versiones anteriores."), ins_ver_text((u16)r->inst_ver, b, sizeof b));
+		lc = T.warn;
+	} else if (r->n3ds_only && !n3ds)
+		util_strlcpy(line, _("Este juego es solo para New 3DS."), sizeof line), lc = T.warn;
+	else
+		line[0] = 0;
+	if (line[0])
+		text_wrap_lines(line, tw, TS_SUB, 2, tx, ty - 2, col_alpha(lc, a), true);
+	else {
+		snprintf(line, sizeof line, r->fetched ? _("Descargado de %s") : _("Enviado desde %s"), r->device);
+		draw_icon(r->fetched ? IC_GLOBE : IC_DEVICES, tx + 5, ty + text_lineh(TS_SUB) / 2, 10, col_alpha(T.text3, a));
+		text_draw_clip(line, tx + 14, ty, tw - 14, TS_SUB, col_alpha(T.text3, a));
 	}
-	snprintf(line, sizeof line, _("Enviado desde %s"), r->device);
-	text_draw_clip(line, tx, y0 + h - 10 - text_lineh(TS_SUB), tw, TS_SUB, col_alpha(T.text3, a));
+	// la tarjeta de la SD: lo usado con el brillo del banner y, al final, lo que ocupará (en verde; en rojo si no cabe)
+	u64 fr = 0, tot = 0, need = r->need ? r->need : r->size;
+	for (int i = 0; i < U.ins_n; i++) // (con varios, lo de todos)
+		if (U.ins[i].st == INS_PENDING && &U.ins[i] != r)
+			need += U.ins[i].need ? U.ins[i].need : U.ins[i].size;
+	const float cy = SCR_H - 82, cw = TOP_W - 52;
+	draw_shadow(x, cy + 3, cw, 62, 14, col_alpha(T.shadow, a));
+	draw_surface(x, cy, cw, 62, 14, a);
+	float lx = x + 14, lw = cw - 28;
+	char ns[24], t1[96];
+	util_fmt_size(ns, sizeof ns, need);
+	snprintf(t1, sizeof t1, "+%s", ns);
+	text_draw_clip(_("Espacio en la tarjeta SD"), lx, cy + 8, lw - text_width(t1, TS_SUB) - 10, TS_SUB, col_alpha(T.text2, a));
+	text_draw_right(t1, lx + lw, cy + 8, TS_SUB, col_alpha(T.text, a));
+	float by = cy + 29;
+	if (!sd_space(&fr, &tot) || !tot) {
+		draw_rrect(lx, by, lw, 7, 3.5f, col_alpha(T.surface2, a));
+		text_draw_clip(_("No se puede leer el espacio disponible"), lx, cy + 41, lw, TS_SUB, col_alpha(T.text3, a));
+		return;
+	}
+	bool fits = need < fr;
+	float used = (float)((double)(tot - fr) / tot), add = (float)((double)need / tot);
+	draw_metal_bar(lx, by, lw, 7, used, a);
+	float nx = lx + lw * clampf(used, 0, 1);
+	draw_rrect(nx - 3.5f, by, fmaxf(10, fminf(lw * add, lx + lw - nx + 3.5f)), 7, 3.5f, col_alpha(fits ? T.ok : T.danger, a));
+	char fs[24], ts2[24];
+	if (fits) {
+		util_fmt_size(fs, sizeof fs, fr - need), util_fmt_size(ts2, sizeof ts2, tot);
+		snprintf(t1, sizeof t1, _("Quedarán %s libres de %s"), fs, ts2);
+	} else {
+		util_fmt_size(fs, sizeof fs, need - fr);
+		snprintf(t1, sizeof t1, _("No hay espacio suficiente: faltan %s"), fs);
+	}
+	text_draw_clip(t1, lx, cy + 41, lw, TS_SUB, col_alpha(fits ? T.text3 : T.danger, a));
 }
 
-// tarjeta de abajo: Instalar / Solo guardar / Rechazar (con varios, para todos)
+// tarjeta de abajo (una hoja de iOS): Instalar, grande; debajo Solo guardar | No instalar (o Cerrar); y, con lo recibido,
+// el interruptor de borrar el .cia al terminar
 #define INS_BX 16.0f
 #define INS_BW (BOT_W - 32.0f)
-static void ins_button(float y, const char *glyph, const char *label, u32 fg, u32 bg, bool on)
-{
-	bool p = on && touch_in(INS_BX, y, INS_BW, 36);
-	draw_button_body(INS_BX, y, INS_BW, 36, 12, on ? bg : T.surface2, p, 1);
-	char t[96];
-	snprintf(t, sizeof t, "%s %s", glyph, label);
-	text_draw_center(t, BOT_W / 2, y + (36 - text_lineh(0.48f)) / 2, 0.48f, on ? fg : T.text3);
-}
 
-// botones de la tarjeta: si lo que espera se acaba de subir, «Solo copiar» y «Cancelar la copia»
-// (que lo borra); si ya estaba en la SD, solo «Instalar» o «Cerrar» (se queda en la SD)
+// botones de la tarjeta: si lo que espera se acaba de subir o descargar, «Solo guardar» y «No instalar» / «Cancelar la
+// copia» (que lo borra); si ya estaba en la SD, solo «Instalar» o «Cerrar» (se queda en la SD)
 typedef struct {
 	const char *glyph, *label;
 	u32 fg, bg;
@@ -772,26 +945,25 @@ typedef struct {
 
 static int ins_buttons(InsBtn *b)
 {
-	bool can = false, up = false;
+	bool can = false, up = false, got = false;
 	for (int i = 0; i < U.ins_n; i++)
 		if (U.ins[i].st == INS_PENDING) {
 			can |= ins_can(&U.ins[i]);
 			up |= U.ins[i].uploaded;
+			got |= U.ins[i].fetched;
 		}
 	int n = 0;
 	const InsReq *f = ins_first_pending();
 	b[n++] = (InsBtn){GLYPH_A, U.ins_pend > 1 ? _("Instalar todos") : f && f->self ? _("Actualizar i3DS") : _("Instalar"), T.on_fill, T.fill, can, INS_ACCEPT, KEY_A};
 	if (up) {
-		b[n++] = (InsBtn){GLYPH_X, _("Solo guardar en la SD"), T.text, T.surface2, true, INS_KEEP, KEY_X};
-		b[n++] = (InsBtn){GLYPH_B, _("Cancelar la copia"), T.danger, T.surface2, true, INS_REJECT, KEY_B};
+		b[n++] = (InsBtn){GLYPH_X, _("Solo guardar"), T.text, T.surface2, true, INS_KEEP, KEY_X};
+		b[n++] = (InsBtn){GLYPH_B, got ? _("No instalar") : _("Cancelar la copia"), T.danger, col_alpha(T.danger, 0.13f), true, INS_REJECT, KEY_B};
 	} else {
 		b[n++] = (InsBtn){GLYPH_B, _("Cerrar"), T.text, T.surface2, true, INS_REJECT, KEY_B};
 	}
 	return n;
 }
 
-// la tarjeta mide lo que sus botones (sin hueco vacío debajo) y va centrada
-#define INS_DEL_H 28 // (la casilla «borrar el .cia después», con lo recibido)
 static bool ins_up(void)
 {
 	for (int i = 0; i < U.ins_n; i++)
@@ -799,14 +971,49 @@ static bool ins_up(void)
 			return true;
 	return false;
 }
-static float ins_card_h(int n)
+static bool ins_got(void)
 {
-	return 80 + n * 44 + (ins_up() ? INS_DEL_H : 0);
+	for (int i = 0; i < U.ins_n; i++)
+		if (U.ins[i].st == INS_PENDING && U.ins[i].fetched)
+			return true;
+	return false;
 }
 
-static float ins_card_y(int n)
+// dónde va cada cosa (lo mismo al dibujar que al tocar): la hoja mide lo que lleva y queda pegada abajo
+typedef struct {
+	float y, h;           // la hoja
+	float by[3], bx[3], bw[3], bh[3];
+	float ty;             // el interruptor (si lo hay)
+	bool del, note;
+} InsLay;
+static void ins_layout(int n, InsLay *L)
 {
-	return SCR_H - 8 - ins_card_h(n); // abajo, como una hoja de iOS
+	L->del = ins_up(), L->note = L->del && ins_got();
+	float h = 64 + 50 + 46 + (L->del ? 48 : 0) + (L->note ? 26 : 10);
+	L->h = h, L->y = SCR_H - h;
+	float y = L->y + 64;
+	L->bx[0] = INS_BX, L->bw[0] = INS_BW, L->by[0] = y, L->bh[0] = 42;
+	y += 50;
+	if (n == 3) {
+		float hw = (INS_BW - 8) / 2;
+		L->bx[1] = INS_BX, L->bx[2] = INS_BX + hw + 8, L->bw[1] = L->bw[2] = hw;
+		L->by[1] = L->by[2] = y, L->bh[1] = L->bh[2] = 38;
+	} else
+		L->bx[1] = INS_BX, L->bw[1] = INS_BW, L->by[1] = y, L->bh[1] = 38;
+	y += 46;
+	L->ty = y;
+}
+
+static void ins_button(const InsLay *L, int k, const InsBtn *b)
+{
+	float x = L->bx[k], y = L->by[k], w = L->bw[k], h = L->bh[k];
+	bool p = b->on && touch_in(x, y, w, h);
+	draw_button_body(x, y, w, h, 13, b->on ? b->bg : T.surface2, p, 1);
+	if (!(((b->bg >> 24) & 0xFF) > 200)) // (el de quitar: su filo, del color del texto)
+		draw_rrect_outline(x, y, w, h, 13, 1, col_alpha(b->fg, 0.28f));
+	char t[96];
+	snprintf(t, sizeof t, "%s %s", b->glyph, b->label);
+	text_draw_center_clip(t, x + w / 2, y + (h - text_lineh(TS_BODY)) / 2, w - 12, TS_BODY, b->on ? b->fg : T.text3);
 }
 
 static void install_card(void)
@@ -819,45 +1026,48 @@ static void install_card(void)
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 	InsBtn b[3];
 	int n = ins_buttons(b);
-	float y = ins_card_y(n) + (g_a11y.reduce_motion ? 0 : (1 - a) * 30), ch = ins_card_h(n);
-	draw_shadow(8, y + 3, BOT_W - 16, ch, 20, col_alpha(T.shadow, a));
-	draw_surface(8, y, BOT_W - 16, ch, 20, 1);
+	InsLay L;
+	ins_layout(n, &L);
+	float dy = g_a11y.reduce_motion ? 0 : (1 - a) * 40, y = L.y + dy;
+	draw_shadow(6, y + 2, BOT_W - 12, L.h + 30, 22, col_alpha(T.shadow, a));
+	draw_surface(6, y, BOT_W - 12, L.h + 30, 22, 1);
+	draw_rrect(BOT_W / 2 - 18, y + 6, 36, 4, 2, T.divider); // el asa de la hoja
 	if (!r)
 		return;
-	char title[96];
+	// la cabecera: el icono pequeño, la pregunta y qué es
+	if (r->self)
+		draw_mark(20 + 19, y + 18 + 19, 38, 1);
+	else
+		ui_tile(&U.ins_icon, IC_GAMEPAD, 20, y + 18, 38, 1);
+	char title[96], sub[140], sz[24];
 	if (U.ins_pend > 1)
 		snprintf(title, sizeof title, _("%d CIA para instalar"), U.ins_pend);
-	else if (r->title[0])
-		snprintf(title, sizeof title, _("¿Instalar «%s»?"), r->title);
+	else if (r->self)
+		util_strlcpy(title, _("¿Actualizar i3DS?"), sizeof title);
 	else
-		util_strlcpy(title, _("¿Instalar este CIA?"), sizeof title);
-	text_draw_center_clip(title, BOT_W / 2, y + 12, BOT_W - 40, TS_TITLE, T.text);
-	// nombres de los que esperan (con uno solo, ya va en la pregunta: quién lo publica y cuánto ocupa)
-	int shown = 0;
-	if (U.ins_pend == 1 && r->title[0]) {
-		char sz[24], l[120];
-		util_fmt_size(sz, sizeof sz, r->size);
-		snprintf(l, sizeof l, "%s%s%s", r->publisher, r->publisher[0] ? " · " : "", sz);
-		text_draw_center_clip(l, BOT_W / 2, y + 36, BOT_W - 60, TS_SUB, T.text2);
-		shown = 2;
+		util_strlcpy(title, _("¿Instalarlo ahora?"), sizeof title);
+	util_fmt_size(sz, sizeof sz, r->size);
+	if (U.ins_pend > 1)
+		snprintf(sub, sizeof sub, _("%s y %d más"), r->title, U.ins_pend - 1);
+	else
+		snprintf(sub, sizeof sub, "%s · %s", r->title, sz);
+	text_draw_clip(title, 68, y + 17, BOT_W - 88, TS_TITLE, T.text);
+	text_draw_clip(sub, 68, y + 19 + text_lineh(TS_TITLE), BOT_W - 88, TS_SUB, T.text2);
+	for (int k = 0; k < n; k++) {
+		InsLay M = L;
+		M.by[k] += dy;
+		ins_button(&M, k, &b[k]);
 	}
-	for (int i = 0; i < U.ins_n && shown < 2; i++)
-		if (U.ins[i].st == INS_PENDING) {
-			text_draw_center_clip(U.ins[i].title, BOT_W / 2, y + 36 + shown * 16, BOT_W - 60, TS_SUB, T.text3);
-			shown++;
-		}
-	float by = y + 76;
-	if (ins_up()) { // lo recibido: ¿se borra el .cia al instalarlo? (lo decide quien instala; se recuerda)
-		bool on = V.ins_del;
-		float cy = by + 2;
-		toggle(INS_BX + INS_BW - 36, cy, on ? 1 : 0); // un interruptor, como en Ajustes
+	if (L.del) { // lo recibido: ¿se borra el .cia al instalarlo? (lo decide quien instala; se recuerda)
+		float ty = L.ty + dy;
+		draw_rrect(INS_BX, ty, INS_BW, 40, 12, T.dark ? T.surface2 : T.bg);
+		toggle(INS_BX + INS_BW - 48, ty + 10, V.ins_del ? 1 : 0); // un interruptor, como en Ajustes
 		char t[96];
 		snprintf(t, sizeof t, "%s %s", GLYPH_Y, _("Borrar el .cia al terminar"));
-		text_draw_clip(t, INS_BX + 4, cy + (20 - text_lineh(TS_SUB)) / 2, INS_BW - 50, TS_SUB, T.text);
-		by += INS_DEL_H;
+		text_draw_clip(t, INS_BX + 12, ty + (40 - text_lineh(TS_SUB)) / 2, INS_BW - 70, TS_SUB, T.text);
+		if (L.note)
+			text_draw_center_clip(_("«No instalar» borra el archivo descargado."), BOT_W / 2, ty + 48, BOT_W - 40, TS_CAPS, T.text3);
 	}
-	for (int k = 0; k < n; k++)
-		ins_button(by + k * 44, b[k].glyph, b[k].label, b[k].fg, b[k].bg, b[k].on);
 }
 
 // botones de la tarjeta; devuelve true si se ha decidido algo
@@ -867,9 +1077,10 @@ static bool install_input(void)
 		return false;
 	InsBtn b[3];
 	int n = ins_buttons(b), what = -1;
-	float by = ins_card_y(n) + 76;
-	if (ins_up()) { // Y o tocarla: borrar (o no) el .cia al instalarlo
-		if ((g_kdown & KEY_Y) || tap(INS_BX, by, INS_BW, INS_DEL_H)) {
+	InsLay L;
+	ins_layout(n, &L);
+	if (L.del) { // Y o tocarla: borrar (o no) el .cia al instalarlo
+		if ((g_kdown & KEY_Y) || tap(INS_BX, L.ty, INS_BW, 40)) {
 			state_lock();
 			G.ins_del = !G.ins_del, G.dirty_cfg = true;
 			V.ins_del = G.ins_del;
@@ -877,17 +1088,17 @@ static bool install_input(void)
 			g_kdown &= ~KEY_Y;
 			return true;
 		}
-		by += INS_DEL_H;
 	}
 	for (int k = 0; k < n && what < 0; k++)
-		if (b[k].on && ((g_kdown & b[k].key) || tap(INS_BX, by + k * 44, INS_BW, 36)))
+		if (b[k].on && ((g_kdown & b[k].key) || tap(L.bx[k], L.by[k], L.bw[k], L.bh[k])))
 			what = b[k].what;
 	if (what < 0)
 		return true; // la tarjeta tapa lo de debajo: no pasa nada más
 	bool del = what == INS_ACCEPT && ins_up() && V.ins_del;
-	bool up = false;
+	bool up = false, got = false;
 	for (int i = 0; i < U.ins_n; i++)
-		up |= U.ins[i].st == INS_PENDING && U.ins[i].uploaded;
+		if (U.ins[i].st == INS_PENDING)
+			up |= U.ins[i].uploaded, got |= U.ins[i].fetched;
 	// Cloud3DS no se instala por la cola: va al actualizador (y luego se ofrece reiniciar)
 	bool self_upd = false;
 	for (int i = 0; i < U.ins_n; i++)
@@ -907,6 +1118,8 @@ static bool install_input(void)
 		toast_icon(del ? _("Instalando. El archivo .cia se eliminará al terminar.") : _("Instalando…"), IC_DOWNLOAD, T.ok);
 	else if (what == INS_KEEP)
 		toast_icon(_("Guardado en la SD sin instalar"), IC_FOLDER, T.accent);
+	else if (got)
+		toast_icon(_("No se instaló. El archivo se eliminó de la SD."), IC_TRASH, T.text3);
 	else if (up)
 		toast_icon(_("Copia cancelada. El archivo se eliminó de la SD."), IC_TRASH, T.text3);
 	return true;
@@ -1721,15 +1934,6 @@ static void un_elapsed(char *out, size_t n)
 	snprintf(out, n, "%llu:%02llu", (unsigned long long)(s / 60), (unsigned long long)(s % 60));
 }
 
-// el título de la operación: con nombres largos (o en otros idiomas) se encoge un poco antes de cortarse
-static void un_title(const char *t, float cx, float y, float a)
-{
-	float mw = TOP_W - 40, sc = TS_TITLE, w = text_width(t, sc);
-	while (w > mw && sc > TS_TITLE * 0.55f)
-		sc -= 0.01f, w = text_width(t, sc);
-	text_draw_center_clip(t, cx, y + (text_lineh(TS_TITLE) - text_lineh(sc)) / 2, mw, sc, col_alpha(T.text, a));
-}
-
 // ---- la pantalla de espera, al estilo de iOS (y del orden de pantallas de 3dsDL): arriba, el juego con su progreso
 // (un anillo que se llena sobre el icono, los pasos, la barra, la velocidad y el tiempo que falta); abajo, el aviso de
 // no apagar. Al terminar, el resultado se queda hasta pulsar A (antes solo salía un aviso que se iba solo)
@@ -1746,6 +1950,8 @@ static struct {
 	float left;     // segundos hasta reiniciar
 	u64 tid;        // lo que se instaló, para Abrir (como en 3dsDL)
 	bool can_open;  // es un juego o una demo y Cloud3DS está instalada como CIA (abierta como .3dsx no puede saltar)
+	u64 size;       // lo que ocupaba el CIA
+	bool cia_del;   // y se borró al terminar
 } UR;
 
 static bool un_screen(void)
@@ -1776,33 +1982,6 @@ static void un_spinner(float cx, float cy, float r, u32 c, float a)
 	}
 }
 
-// los pasos: ✓ hechos, ● el de ahora, ○ los que faltan, centrados en cx
-static void un_steps(const char *const *names, int n, int cur, float cx, float y, float a)
-{
-	const float gap = 10, sep = 14, mk = 12;
-	float w = 0;
-	for (int i = 0; i < n; i++)
-		w += mk + 4 + text_width(names[i], TS_SUB) + (i < n - 1 ? 2 * gap + sep : 0);
-	float x = cx - w / 2, my = y + text_lineh(TS_SUB) / 2;
-	for (int i = 0; i < n; i++) {
-		bool done = i < cur, now = i == cur;
-		u32 c = done ? T.ok : now ? T.text : T.text3;
-		if (done)
-			draw_icon(IC_CHECK, x + mk / 2, my, mk, col_alpha(T.ok, a));
-		else if (now)
-			draw_circle(x + mk / 2, my, 4.5f, col_alpha(T.accent, a));
-		else
-			draw_ring(x + mk / 2, my, 4, 1.3f, col_alpha(T.text3, a));
-		x += mk + 4;
-		text_draw(names[i], x, y, TS_SUB, col_alpha(c, a));
-		x += text_width(names[i], TS_SUB);
-		if (i < n - 1) {
-			draw_rect(x + gap, my - 0.75f, sep, 1.5f, col_alpha(T.divider, a));
-			x += 2 * gap + sep;
-		}
-	}
-}
-
 // el icono del juego en su baldosa (o uno genérico)
 static void un_icon(Texture *tex, IconId fb, float x, float y, float s, float a)
 {
@@ -1813,8 +1992,8 @@ static void un_icon(Texture *tex, IconId fb, float x, float y, float s, float a)
 		draw_icon(fb, x + s / 2, y + s / 2, s * 0.45f, col_alpha(T.text2, a));
 }
 
-// «1,2 MB/s · quedan 12 s» (vacío si aún no se sabe)
-static void un_rate(u64 done, u64 tot, char *out, size_t n)
+// la velocidad (bytes/s, suavizada) y los segundos que faltan; false si aún no se sabe
+static bool un_speed(u64 done, u64 tot, float *speed, u64 *left)
 {
 	static u64 t0, d0;
 	static float sp;
@@ -1826,12 +2005,22 @@ static void un_rate(u64 done, u64 tot, char *out, size_t n)
 		sp = sp > 0 ? sp * 0.6f + inst * 0.4f : inst;
 		t0 = now, d0 = done;
 	}
-	out[0] = 0;
 	if (sp < 1 || !tot || done >= tot)
+		return false;
+	*speed = sp, *left = (u64)((tot - done) / sp) + 1;
+	return true;
+}
+
+// «1,2 MB/s · quedan 12 s» (vacío si aún no se sabe)
+static void un_rate(u64 done, u64 tot, char *out, size_t n)
+{
+	float sp;
+	u64 left;
+	out[0] = 0;
+	if (!un_speed(done, tot, &sp, &left))
 		return;
 	char s1[24];
 	util_fmt_speed(s1, sizeof s1, (u64)sp);
-	u64 left = (u64)((tot - done) / sp) + 1;
 	if (left < 60)
 		snprintf(out, n, _("%s · quedan %d s"), s1, (int)left);
 	else
@@ -1847,26 +2036,57 @@ static void un_top_status(const char *label, float a)
 		text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
 }
 
-// arriba: el resultado
+// arriba: el resultado, con el estilo del banner: el icono con su marca en la esquina, un brillo de su color y, si salió
+// bien, unos destellos; el nombre, cómo acabó y unas pastillas (lo que tardó, lo que ocupa, si se borró el .cia)
 static void un_result_top(float a)
 {
-	const float cx = TOP_W / 2, S = 76, ix = cx - S / 2, iy = 40;
-	if (UR.self) // el logo de i3DS
-		draw_mark(ix + S / 2, iy + S / 2, S, a);
-	else
-		un_icon(UR.ins ? &UN.ins_icon : &UN.icon, UR.ins ? IC_DOWNLOAD : IC_GAMEPAD, ix, iy, S, a);
-	// la marca en la esquina
-	float bx = ix + S - 6, by = iy + S - 6;
-	draw_circle(bx, by, 15, col_alpha(T.bg, a));
-	draw_circle(bx, by, 12, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
-	draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, bx, by, 14, col_alpha(0xFFFFFFFF, a));
-	un_title(UR.title, cx, iy + S + 14, a);
-	wrap_center(UR.line, cx, iy + S + 18 + text_lineh(TS_TITLE), TOP_W - 60, TS_SUB, 2, col_alpha(UR.ok ? T.ok : T.danger, a));
-	if (UR.secs) {
-		char t[48];
-		snprintf(t, sizeof t, _("Tardó %d:%02d"), (int)(UR.secs / 60), (int)(UR.secs % 60));
-		text_draw_center(t, cx, SCR_H - 24, TS_SUB, col_alpha(T.text3, a));
+	const float cx = TOP_W / 2, cy = 86, S = 90, ix = cx - S / 2, iy = cy - S / 2;
+	u32 cc = UR.ok ? T.ok : T.danger;
+	float k = g_a11y.reduce_motion ? 1 : ease_out_cubic(clampf(UR.anim, 0, 1));
+	draw_halo_col(cx, cy, 74, col_alpha(cc, (T.dark ? 0.34f : 0.26f) * a * k));
+	if (UR.ok) { // los destellos, que aparecen con el resultado y titilan despacio
+		static const float sp[6][3] = {{-72, -34, 7}, {76, -22, 5}, {62, 36, 8}, {-60, 40, 4}, {100, 10, 3}, {-90, 4, 3}};
+		for (int i = 0; i < 6; i++) {
+			float tw = g_a11y.reduce_motion ? 1 : 0.65f + 0.35f * sinf(g_time * 2.2f + i * 1.7f);
+			draw_sparkle_mono(cx + sp[i][0], cy + sp[i][1], sp[i][2] * k * tw, 0, col_alpha(T.dark ? T.ok : T.fill_ok, 0.85f * a));
+		}
 	}
+	if (UR.self) // el logo de i3DS
+		draw_mark(cx, cy, S, a);
+	else
+		ui_tile(UR.ins ? &UN.ins_icon : &UN.icon, IC_GAMEPAD, ix, iy, S, a);
+	// la marca en la esquina
+	float bx = ix + S - 8, by = iy + S - 8;
+	draw_circle(bx, by, 17, col_alpha(T.bg, a));
+	draw_rrect_vgrad(bx - 14, by - 14, 28, 28, 14, col_alpha(UR.ok ? col_hex(0x34C759) : col_hex(0xFF6961), a),
+	                 col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
+	draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, bx, by, 15, col_alpha(0xFFFFFFFF, a));
+	float ty = iy + S + 12;
+	float ts = 0.7f;
+	while (text_width(UR.title, ts) > TOP_W - 60 && ts > 0.5f)
+		ts -= 0.01f;
+	text_draw_center_clip(UR.title, cx, ty + (text_lineh(0.7f) - text_lineh(ts)) / 2, TOP_W - 60, ts, col_alpha(T.text, a));
+	ty += text_lineh(0.7f) + 2;
+	int nl = wrap_center_n(UR.line, cx, ty, TOP_W - 60, TS_SUB, 2, col_alpha(cc, a));
+	ty += nl * text_lineh(TS_SUB) + 10;
+	// las pastillas, centradas
+	char c1[48] = "", c2[24] = "";
+	if (UR.secs)
+		snprintf(c1, sizeof c1, _("Tardó %d:%02d"), (int)(UR.secs / 60), (int)(UR.secs % 60));
+	if (UR.size && UR.ok)
+		util_fmt_size(c2, sizeof c2, UR.size);
+	const char *c3 = UR.cia_del ? _(".cia borrado") : "";
+	const char *cs[3] = {c1, c2, c3};
+	const IconId ci[3] = {IC_CLOCK, IC_ARCHIVE, IC_TRASH};
+	float w[3], tw = 0;
+	int nc = 0;
+	for (int i = 0; i < 3; i++)
+		if (cs[i][0])
+			w[i] = ui_chip(0, 0, cs[i], ci[i], true, 0, 0, false, a), tw += w[i] + (nc++ ? 6 : 0);
+	float x = cx - tw / 2, y = fminf(ty, SCR_H - 30);
+	for (int i = 0; i < 3; i++)
+		if (cs[i][0])
+			x += ui_chip(x, y, cs[i], ci[i], true, T.text2, 0, true, a) + 6;
 }
 
 static void un_top(void)
@@ -1878,7 +2098,6 @@ static void un_top(void)
 		un_result_top(a);
 		return;
 	}
-	const float cx = TOP_W / 2;
 	static float shown; // la parte hecha, suavizada
 	if (UN.ins_mode) { // instalando un CIA: su icono con el anillo, su nombre, los pasos y cuánto lleva
 		const InsReq *ir = NULL;
@@ -1911,61 +2130,43 @@ static void un_top(void)
 		snprintf(t, sizeof t, "%s", ir ? ir->title : si_ok && !ir && si.title[0] ? si.title : xs ? xs->name : "CIA");
 		const char *steps[3];
 		int ns, cur;
-		const char *label;
+		const char *label, *caps;
 		if (!ir && !xs && UN.upd) { // la actualización de Cloud3DS: primero se descarga y luego se instala
 			UpdInfo ui;
 			upd_get(&ui);
 			done = ui.done, tot = ui.total;
 			snprintf(t, sizeof t, "%s", "i3DS");
-			steps[0] = _("Descargar"), steps[1] = _("Instalar"), steps[2] = _("Listo"), ns = 3;
 			cur = ui.st == UPD_DOWNLOADING ? 0 : 1;
+			steps[0] = cur ? _("Descargado") : _("Descargando"), steps[1] = cur ? _("Instalando") : _("Instalar"), steps[2] = _("Listo"), ns = 3;
 			label = _("Actualizando i3DS");
+			caps = cur ? _("INSTALANDO LA VERSIÓN NUEVA") : _("DESCARGANDO LA VERSIÓN NUEVA");
 		} else if (xs || ins_streaming()) { // se instala según llega
-			steps[0] = _("Descargar e instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
+			steps[0] = _("Descargando e instalando"), steps[1] = _("Listo"), ns = 2, cur = 0;
 			label = _("Descargando e instalando");
-		} else {
-			steps[0] = _("Instalar"), steps[1] = _("Listo"), ns = 2, cur = 0;
+			caps = _("DESCARGANDO E INSTALANDO");
+		} else if (ir && ir->fetched) { // se acaba de descargar
+			steps[0] = _("Descargado"), steps[1] = _("Instalando"), steps[2] = _("Listo"), ns = 3, cur = 1;
 			label = _("Instalando");
+			caps = _("INSTALANDO EN LA CONSOLA");
+		} else {
+			steps[0] = _("Instalando"), steps[1] = _("Listo"), ns = 2, cur = 0;
+			label = _("Instalando");
+			caps = _("INSTALANDO EN LA CONSOLA");
 		}
 		un_top_status(label, a);
-		// de abajo arriba, con la altura real del texto (con «Texto más grande» también cabe todo, sin pisarse): la
-		// velocidad y lo que falta; lo hecho y el tanto por ciento; la barra; y encima, el icono (más pequeño si no cabe),
-		// el nombre y los pasos
-		const float lh = text_lineh(TS_SUB), lt = text_lineh(TS_TITLE);
-		const float ry = SCR_H - 8 - lh, ly = ry - 2 - lh, by = ly - 10;
-		const float iy = 14 + lh, room = by - 10 - iy - (8 + lt + 4 + lh);
-		const float S = clampf(room, 44, 76), ix = cx - S / 2;
-		un_icon(icon ? &UN.ins_icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
+		// con el estilo del banner: el icono dentro de su anillo metálico, el tanto por ciento grande, la barra y los pasos
 		float f = tot ? clampf((float)((double)done / tot), 0, 1) : 0;
 		un_ease(&shown, f);
-		// encima del icono, oscurecido: el anillo que se llena (como al descargar una app en el iPhone)
-		draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(0xFF000000, 0.5f * a));
-		float rcx = cx, rcy = iy + S / 2, rr = S * 0.26f;
-		draw_ring(rcx, rcy, rr, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
-		if (tot)
-			draw_arc(rcx, rcy, rr, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, shown), col_alpha(0xFFFFFFFF, a));
-		else // aún no se sabe cuánto ocupa
-			un_spinner(rcx, rcy, rr * 0.7f, 0xFFFFFFFF, a);
-		un_title(t, cx, iy + S + 8, a);
-		un_steps(steps, ns, cur, cx, iy + S + 8 + lt + 4, a);
-		float bw = 300, bx = cx - bw / 2;
-		draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
-		if (tot)
-			draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(T.accent, a));
-		char d1[24], d2[24], pc[16];
+		char d1[24], d2[24];
 		util_fmt_size(d1, sizeof d1, done), util_fmt_size(d2, sizeof d2, tot);
-		if (tot) {
+		if (tot)
 			snprintf(l, sizeof l, _("%s de %s"), d1, d2);
-			snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
-		} else
-			snprintf(l, sizeof l, "%s", _("Preparando…")), pc[0] = 0;
-		float pw = pc[0] ? text_width(pc, TS_SUB) : 0;
-		text_draw_clip(l, bx, ly, bw - pw - 10, TS_SUB, col_alpha(T.text, a));
-		if (pc[0])
-			text_draw_right(pc, bx + bw, ly, TS_SUB, col_alpha(T.text, a));
+		else
+			l[0] = 0;
 		un_rate(done, tot, r, sizeof r);
-		if (r[0])
-			text_draw_center_clip(r, cx, ry, bw, TS_SUB, col_alpha(T.text3, a));
+		const char *l2 = xs || ins_streaming() ? r : NULL; // (si no, la velocidad y lo que falta van abajo)
+		Hero h = {caps, t, l, l2, icon ? &UN.ins_icon : NULL, IC_GAMEPAD, !ir && !xs && UN.upd, tot ? shown : -1, false, steps, ns, cur};
+		ui_hero(&h, a);
 		return;
 	}
 	// desinstalando o borrando: por partes (AM no dice cuánto lleva), cada una con su tamaño
@@ -2030,7 +2231,9 @@ static void un_top(void)
 static void un_button(const char *glyph, const char *label, u32 fg, u32 bg, bool focus, float a)
 {
 	bool p = touch_in(UN_BX, UN_BY, UN_BW, UN_BH);
-	draw_button_body(UN_BX, UN_BY, UN_BW, UN_BH, 12, bg, p, a);
+	draw_button_body(UN_BX, UN_BY, UN_BW, UN_BH, 13, bg, p, a);
+	if (!(((bg >> 24) & 0xFF) > 200))
+		draw_rrect_outline(UN_BX, UN_BY, UN_BW, UN_BH, 13, 1, col_alpha(fg, 0.28f * a));
 	if (focus)
 		draw_rrect_outline(UN_BX - 3, UN_BY - 3, UN_BW + 6, UN_BH + 6, 15, 2, col_alpha(T.accent, a));
 	char t[96];
@@ -2046,10 +2249,13 @@ static bool un_open_ok(void)
 
 // los dos botones del resultado (Aceptar | Abrir), lado a lado
 #define UN_B2W ((UN_BW - 10) / 2)
+#define UN_OKW 108.0f // (al instalar: Aceptar, estrecho; Abrir ahora, ancho)
 static void un_button_at(float x, float w, const char *glyph, const char *label, u32 fg, u32 bg, bool focus, float a)
 {
 	bool p = touch_in(x, UN_BY, w, UN_BH);
-	draw_button_body(x, UN_BY, w, UN_BH, 12, bg, p, a);
+	draw_button_body(x, UN_BY, w, UN_BH, 13, bg, p, a);
+	if (!(((bg >> 24) & 0xFF) > 200)) // (el de quitar o cancelar: su filo, del color del texto)
+		draw_rrect_outline(x, UN_BY, w, UN_BH, 13, 1, col_alpha(fg, 0.28f * a));
 	if (focus)
 		draw_rrect_outline(x - 3, UN_BY - 3, w + 6, UN_BH + 6, 15, 2, col_alpha(T.accent, a));
 	char t[96];
@@ -2077,8 +2283,8 @@ static void un_card(void)
 		}
 		UR.anim = g_a11y.reduce_motion ? 1 : approach(UR.anim, 1, 7);
 		float k = g_a11y.reduce_motion ? 1 : ease_out_back(UR.anim);
-		draw_circle(cx, 72, 30 * k, col_alpha(UR.ok ? T.fill_ok : T.fill_danger, a));
-		draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, cx, 72, 30 * k, col_alpha(0xFFFFFFFF, a));
+		draw_glow_disc(cx, 66, 30 * k, UR.ok ? col_hex(0x34C759) : col_hex(0xFF6961), UR.ok ? T.fill_ok : T.fill_danger, a);
+		draw_icon(UR.ok ? IC_CHECK : IC_CLOSE, cx, 66, 30 * k, col_alpha(0xFFFFFFFF, a));
 		if (UR.self) { // Cloud3DS se reinicia sola con la versión nueva (o se cierra, abierta como .3dsx)
 			text_draw_center(_("i3DS actualizada"), cx, 114, TS_TITLE, col_alpha(T.text, a));
 			char m[160];
@@ -2095,31 +2301,71 @@ static void un_card(void)
 			un_button(GLYPH_A, envIsHomebrew() ? _("Cerrar ahora") : _("Reiniciar ahora"), T.on_fill, T.fill, U.buttons, a);
 			return;
 		}
-		const char *h = UR.ins ? (UR.ok ? _("Instalado") : _("No se instaló")) : (UR.ok ? _("Desinstalado") : _("No se pudo desinstalar"));
-		text_draw_center(h, cx, 114, TS_TITLE, col_alpha(T.text, a));
+		const char *h = UR.ins ? (UR.ok ? (UR.can_open ? _("Listo para jugar") : _("Instalado")) : _("No se instaló"))
+		                       : (UR.ok ? _("Desinstalado") : _("No se pudo desinstalar"));
+		text_draw_center(h, cx, 122, 0.66f, col_alpha(T.text, a));
 		if (UR.ok && UR.ins)
-			wrap_center(_("Ya está en el menú HOME."), cx, 114 + text_lineh(TS_TITLE) + 4, BOT_W - 40, TS_BODY, 2, col_alpha(T.text2, a));
+			wrap_center(_("Ya está en el menú HOME."), cx, 124 + text_lineh(0.66f), BOT_W - 40, TS_BODY, 2, col_alpha(T.text2, a));
 		if (un_open_ok()) { // como en 3dsDL: abrirlo ya, sin pasar por el menú HOME
-			un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Aceptar"), T.text, T.surface2, false, a);
-			un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_A, _("Abrir"), T.on_fill, T.fill, U.buttons, a);
+			un_button_at(UN_BX, UN_OKW, GLYPH_B, _("Aceptar"), T.text, T.surface2, false, a);
+			un_button_at(UN_BX + UN_OKW + 8, UN_BW - UN_OKW - 8, GLYPH_A, _("Abrir ahora"), T.on_fill, T.fill, U.buttons, a);
 		} else
 			un_button(GLYPH_A, _("Aceptar"), T.on_fill, T.fill, U.buttons, a);
 		return;
 	}
-	// el aviso, sin pisar el botón de abajo (con «Texto más grande», menos líneas y el icono más arriba)
+	// el aviso, sin pisar lo de abajo (con «Texto más grande», menos líneas y el icono más arriba): instalando, debajo
+	// van lo hecho, la velocidad y lo que queda; descargando e instalando a la vez, el botón de cancelar
 	bool cancel = UN.ins_mode && ins_streaming(); // descargando e instalando a la vez: se puede cancelar sin riesgo
-	float bottom = (cancel ? UN_BY : SCR_H) - 10, lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
-	float icy = clampf(bottom - 3 * lb - lt - 4 - 36 - 26, 34, 58);
-	draw_circle(cx, icy, 26, col_alpha(T.warn, 0.18f * a));
-	draw_icon(IC_POWER, cx, icy, 26, col_alpha(T.warn, a));
-	float ty = icy + 36;
+	bool stats = UN.ins_mode && !cancel;
+	const float sy = SCR_H - 68; // la tarjeta de las cifras
+	float bottom = (cancel ? UN_BY : stats ? sy : SCR_H) - 10, lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
+	float icy = clampf(bottom - 2 * lb - lt - 4 - 36 - 26, 30, 62);
+	draw_glow_disc(cx, icy, 26, col_lerp(T.warn, 0xFFFFFFFF, 0.15f), T.warn, a);
+	draw_icon(IC_POWER, cx, icy, 24, col_alpha(T.dark ? col_hex(0x1C1C1E) : 0xFFFFFFFF, a));
+	float ty = icy + 38;
 	text_draw_center(_("No apagues la consola"), cx, ty, TS_TITLE, col_alpha(T.text, a));
 	int ml = (int)((bottom - (ty + lt + 4)) / lb);
-	wrap_center(UN.ins_mode ? _("Tampoco quites la tarjeta SD ni pulses HOME. i3DS seguirá solo al terminar.")
+	wrap_center(UN.ins_mode ? _("Ni quites la SD ni pulses HOME.")
 	                        : _("Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. i3DS seguirá solo al terminar."),
 	            cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
 	if (cancel)
-		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.16f), false, a);
+		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.13f), false, a);
+	if (stats) { // HECHO · VELOCIDAD · QUEDA
+		const InsReq *ir = NULL;
+		for (int i = 0; i < U.ins_n && !ir; i++)
+			if (U.ins[i].st == INS_RUNNING)
+				ir = &U.ins[i];
+		u64 done = ir ? ir->done : 0, tot = ir ? ir->size : 0;
+		if (!ir && UN.upd) {
+			UpdInfo ui;
+			upd_get(&ui);
+			done = ui.done, tot = ui.total;
+		}
+		float sp = 0;
+		u64 left = 0;
+		bool known = un_speed(done, tot, &sp, &left);
+		char v[3][32];
+		util_fmt_size(v[0], sizeof v[0], done);
+		if (known) {
+			util_fmt_speed(v[1], sizeof v[1], (u64)sp);
+			if (left < 60)
+				snprintf(v[2], sizeof v[2], _("%d s"), (int)left);
+			else
+				snprintf(v[2], sizeof v[2], _("%d min"), (int)((left + 59) / 60));
+		} else
+			util_strlcpy(v[1], "—", sizeof v[1]), util_strlcpy(v[2], "—", sizeof v[2]);
+		const char *k3[3] = {_("HECHO"), _("VELOCIDAD"), _("QUEDA")};
+		const float x = 14, w = BOT_W - 28, cw = w / 3;
+		draw_shadow(x, sy + 3, w, 54, 14, col_alpha(T.shadow, a));
+		draw_surface(x, sy, w, 54, 14, a);
+		for (int i = 0; i < 3; i++) {
+			float mx = x + i * cw + cw / 2;
+			text_draw_center_clip(k3[i], mx, sy + 9, cw - 8, TS_CAPS, col_alpha(T.text3, a));
+			text_draw_center_clip(v[i], mx, sy + 12 + text_lineh(TS_CAPS), cw - 8, 0.52f, col_alpha(T.text, a));
+			if (i)
+				draw_rect(x + i * cw, sy + 12, 1, 30, col_alpha(T.divider, a));
+		}
+	}
 }
 
 // por qué no se instaló, en palabras (como 3dsDL: cada error de AM con lo que significa y qué hacer)
@@ -2157,6 +2403,8 @@ static void un_result_install(void)
 		util_strlcpy(UR.title, best->title, sizeof UR.title);
 		char v[16];
 		ins_ver_text(best->ver, v, sizeof v);
+		UR.size = best->size;
+		UR.cia_del = UR.ok && best->deleted;
 		if (UR.ok) {
 			snprintf(UR.line, sizeof UR.line, _("Instalado · versión %s"), v);
 			u32 hi = (u32)(best->tid >> 32);
@@ -2232,7 +2480,7 @@ static bool un_result_input(void)
 		memset(&g_touch, 0, sizeof g_touch);
 		return true;
 	}
-	if (un_open_ok() && ((g_kdown & KEY_A) || (g_touch.up && !g_touch.drag && touch_in(UN_BX + UN_B2W + 10, UN_BY, UN_B2W, UN_BH)))) {
+	if (un_open_ok() && ((g_kdown & KEY_A) || (g_touch.up && !g_touch.drag && touch_in(UN_BX + UN_OKW + 8, UN_BY, UN_BW - UN_OKW - 8, UN_BH)))) {
 		util_log("abrir %016llX tras instalarlo", (unsigned long long)UR.tid);
 		aptSetChainloader(UR.tid, MEDIATYPE_SD); // al cerrar Cloud3DS, el sistema salta al juego
 		U.quit = true;
@@ -2457,7 +2705,7 @@ static void dw_top(void)
 	float a = ease_out_cubic(DW.anim);
 	draw_rect(0, 0, TOP_W, SCR_H, DW.anim > 0.99f ? T.bg : col_alpha(T.bg, a));
 	const DlItem *d = &DW.d;
-	const float cx = TOP_W / 2, lh = text_lineh(TS_SUB), lt = text_lineh(TS_TITLE);
+	const float cx = TOP_W / 2;
 	static InsReq si;
 	int gen = 0;
 	if ((d->after & DLA_STREAM) && ins_stream_info(&si, &gen) && gen != DW.gen) { // si es un CIA, su nombre y su icono
@@ -2467,75 +2715,67 @@ static void dw_top(void)
 		if (si.has_icon)
 			DW.has_icon = tex_from_rgb565(&DW.icon, si.icon, 48, 48);
 	}
-	if (DW.res) { // cómo acabó: el icono con su marca, el nombre y dónde quedó (o por qué no)
+	if (DW.res) { // cómo acabó: el icono con su marca, un brillo de su color, el nombre y dónde quedó (o por qué no)
 		bool ok = d->st == DL_DONE;
+		u32 cc = ok ? T.ok : T.danger;
 		text_draw(_("Descarga"), 14, 8, TS_SUB, col_alpha(T.text2, a));
-		const float S = 76, ix = cx - S / 2, iy = 40;
-		un_icon(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
-		float bx = ix + S - 6, by = iy + S - 6;
-		draw_circle(bx, by, 15, col_alpha(T.bg, a));
-		draw_circle(bx, by, 12, col_alpha(ok ? T.fill_ok : T.fill_danger, a));
-		draw_icon(ok ? IC_CHECK : IC_CLOSE, bx, by, 14, col_alpha(0xFFFFFFFF, a));
-		un_title(dw_name(), cx, iy + S + 14, a);
+		const float cy = 86, S = 90, ix = cx - S / 2, iy = cy - S / 2;
+		draw_halo_col(cx, cy, 74, col_alpha(cc, (T.dark ? 0.30f : 0.22f) * a));
+		ui_tile(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
+		float bx = ix + S - 8, by = iy + S - 8;
+		draw_circle(bx, by, 17, col_alpha(T.bg, a));
+		draw_rrect_vgrad(bx - 14, by - 14, 28, 28, 14, col_alpha(ok ? col_hex(0x34C759) : col_hex(0xFF6961), a), col_alpha(ok ? T.fill_ok : T.fill_danger, a));
+		draw_icon(ok ? IC_CHECK : IC_CLOSE, bx, by, 15, col_alpha(0xFFFFFFFF, a));
+		float ty = iy + S + 12;
+		text_draw_center_clip(dw_name(), cx, ty, TOP_W - 60, 0.7f, col_alpha(T.text, a));
+		ty += text_lineh(0.7f) + 2;
 		char l[160], sz[24];
 		util_fmt_size(sz, sizeof sz, d->total);
 		if (ok)
 			snprintf(l, sizeof l, _("Descargado · %s"), sz);
 		else
 			util_strlcpy(l, dl_err_text(d->err), sizeof l);
-		wrap_center(l, cx, iy + S + 18 + lt, TOP_W - 60, TS_SUB, 2, col_alpha(ok ? T.ok : T.danger, a));
+		int nl = wrap_center_n(l, cx, ty, TOP_W - 60, TS_SUB, 2, col_alpha(cc, a));
 		if (ok && DW.secs) {
 			char t[48];
 			snprintf(t, sizeof t, _("Tardó %d:%02d"), (int)(DW.secs / 60), (int)(DW.secs % 60));
-			text_draw_center(t, cx, SCR_H - 24, TS_SUB, col_alpha(T.text3, a));
+			float w = ui_chip(0, 0, t, IC_CLOCK, true, 0, 0, false, a);
+			ui_chip(cx - w / 2, fminf(ty + nl * text_lineh(TS_SUB) + 10, SCR_H - 30), t, IC_CLOCK, true, T.text2, 0, true, a);
 		}
 		return;
 	}
-	// arriba, cómo va; luego el icono con su anillo, el nombre, de dónde viene, la barra y la velocidad
+	// arriba, cómo va (y el tiempo); con el estilo del banner: el icono dentro de su anillo metálico, el tanto por ciento
+	// grande, la barra, cuánto lleva, de dónde viene y a qué velocidad; abajo, los pasos
 	const char *label = d->st == DL_PAUSED ? _("En pausa") : d->st == DL_QUEUED ? _("En cola") : dw_retrying(d) ? _("Sin conexión: se reintentará") : _("Descargando");
 	text_draw(label, 14, 8, TS_SUB, col_alpha(T.text2, a));
 	char el[24];
 	u64 s = (util_ms() - DW.t0) / 1000;
 	snprintf(el, sizeof el, "%llu:%02llu", (unsigned long long)(s / 60), (unsigned long long)(s % 60));
 	text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
-	const float ry = SCR_H - 8 - lh, ly = ry - 2 - lh, by = ly - 10;
-	const float y0 = 14 + lh, room = by - 10 - y0 - (8 + lt + 4 + lh);
-	const float S = clampf(room, 44, 76), ix = cx - S / 2, iy = y0 + fmaxf(0, room - S) / 2; // (centrado en lo que sobra)
-	un_icon(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
 	static float shown;
 	float f = d->total ? clampf((float)((double)d->done / d->total), 0, 1) : 0;
 	un_ease(&shown, f);
-	draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(0xFF000000, 0.5f * a));
-	float rcy = iy + S / 2, rr = S * 0.26f;
-	draw_ring(cx, rcy, rr, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
-	if (d->total)
-		draw_arc(cx, rcy, rr, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, shown), col_alpha(0xFFFFFFFF, a));
-	else if (d->st == DL_RUN)
-		un_spinner(cx, rcy, rr * 0.7f, 0xFFFFFFFF, a);
-	un_title(dw_name(), cx, iy + S + 8, a);
-	char from[96];
-	snprintf(from, sizeof from, _("de %s"), d->host);
-	text_draw_center_clip(from, cx, iy + S + 8 + lt + 4, TOP_W - 60, TS_SUB, col_alpha(T.text2, a));
-	float bw = 300, bx = cx - bw / 2;
-	draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
-	if (d->total)
-		draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(d->st == DL_RUN ? T.accent : T.text3, a));
-	char l[120], r[64], d1[24], d2[24], pc[16] = "";
+	char l[120], r[64], r2[140], d1[24], d2[24];
 	util_fmt_size(d1, sizeof d1, d->done), util_fmt_size(d2, sizeof d2, d->total);
-	if (d->total) {
+	if (d->total)
 		snprintf(l, sizeof l, _("%s de %s"), d1, d2);
-		snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
-	} else
-		util_strlcpy(l, d->done ? d1 : _("Preparando…"), sizeof l);
-	float pw = pc[0] ? text_width(pc, TS_SUB) : 0;
-	text_draw_clip(l, bx, ly, bw - pw - 10, TS_SUB, col_alpha(T.text, a));
-	if (pc[0])
-		text_draw_right(pc, bx + bw, ly, TS_SUB, col_alpha(T.text, a));
+	else
+		util_strlcpy(l, d->done ? d1 : "", sizeof l);
 	r[0] = 0;
 	if (d->st == DL_RUN)
 		un_rate(d->done, d->total, r, sizeof r);
 	if (r[0])
-		text_draw_center_clip(r, cx, ry, bw, TS_SUB, col_alpha(T.text3, a));
+		snprintf(r2, sizeof r2, "%s · %s", d->host, r);
+	else
+		snprintf(r2, sizeof r2, _("de %s"), d->host);
+	// los pasos: si es un CIA para instalar, Descargando · Instalar · Listo; si no, Descargando · Listo
+	size_t nl = strlen(d->name);
+	bool cia = (d->after & DLA_INSTALL) && (DW.title[0] || (nl > 4 && !strcasecmp(d->name + nl - 4, ".cia")) || (nl > 5 && !strcasecmp(d->name + nl - 5, ".zcia")));
+	const char *st3[3] = {_("Descargando"), _("Instalar"), _("Listo")}, *st2[2] = {_("Descargando"), _("Listo")};
+	const char *caps = d->st == DL_PAUSED ? _("DESCARGA EN PAUSA") : d->st == DL_QUEUED ? _("EN COLA") : dw_retrying(d) ? _("ESPERANDO LA CONEXIÓN") : _("DESCARGANDO");
+	Hero h = {caps, dw_name(), l, r2, DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, false,
+	          d->total ? shown : (d->st == DL_RUN ? -1 : 0), d->st != DL_RUN, cia ? st3 : st2, cia ? 3 : 2, 0};
+	ui_hero(&h, a);
 }
 
 // abajo: dónde se guarda, y Minimizar o Cancelar; al acabar, el resultado
@@ -2549,15 +2789,15 @@ static void dw_card(void)
 	const DlItem *d = &DW.d;
 	if (DW.res) {
 		bool ok = d->st == DL_DONE;
-		draw_circle(cx, 60, 26, col_alpha(ok ? T.fill_ok : T.fill_danger, a));
-		draw_icon(ok ? IC_CHECK : IC_CLOSE, cx, 60, 26, col_alpha(0xFFFFFFFF, a));
-		text_draw_center(ok ? _("Descargado") : _("No se descargó"), cx, 98, TS_TITLE, col_alpha(T.text, a));
+		draw_glow_disc(cx, 62, 28, ok ? col_hex(0x34C759) : col_hex(0xFF6961), ok ? T.fill_ok : T.fill_danger, a);
+		draw_icon(ok ? IC_CHECK : IC_CLOSE, cx, 62, 28, col_alpha(0xFFFFFFFF, a));
+		text_draw_center(ok ? _("Descargado") : _("No se descargó"), cx, 108, 0.62f, col_alpha(T.text, a));
 		char m[300];
 		if (ok)
 			snprintf(m, sizeof m, _("Guardado en %s"), d->path[0] ? d->path : d->dir);
 		else
 			util_strlcpy(m, dl_err_text(d->err), sizeof m);
-		wrap_center(m, cx, 98 + lt + 4, BOT_W - 40, TS_BODY, 3, col_alpha(T.text2, a));
+		wrap_center(m, cx, 110 + text_lineh(0.62f), BOT_W - 40, TS_BODY, 3, col_alpha(T.text2, a));
 		if (ok)
 			un_button(GLYPH_A, _("Aceptar"), T.on_fill, T.fill, U.buttons, a);
 		else {
@@ -2567,17 +2807,17 @@ static void dw_card(void)
 		return;
 	}
 	float bottom = UN_BY - 10;
-	float icy = clampf(bottom - 3 * lb - lt - 4 - 36 - 26, 30, 54);
-	draw_circle(cx, icy, 26, col_alpha(T.accent, 0.14f * a));
-	draw_icon(IC_DOWNLOAD, cx, icy, 26, col_alpha(T.accent, a));
-	float ty = icy + 36;
+	float icy = clampf(bottom - 3 * lb - lt - 4 - 38 - 26, 30, 56);
+	draw_glow_disc(cx, icy, 26, col_lerp(T.fill, 0xFFFFFFFF, 0.12f), T.fill, a);
+	draw_icon(IC_DOWNLOAD, cx, icy, 26, col_alpha(T.on_fill, a));
+	float ty = icy + 38;
 	text_draw_center(_("Puedes seguir usando i3DS"), cx, ty, TS_TITLE, col_alpha(T.text, a));
 	char m[300];
 	snprintf(m, sizeof m, _("Minimízala y seguirá descargándose en Descargas. Se guarda en %s."), d->dir);
 	int ml = (int)((bottom - (ty + lt + 4)) / lb);
 	wrap_center(m, cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
 	un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Minimizar"), T.text, T.surface2, false, a);
-	un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_X, _("Cancelar"), T.danger, col_alpha(T.danger, 0.16f), false, a);
+	un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_X, _("Cancelar"), T.danger, col_alpha(T.danger, 0.13f), false, a);
 }
 
 static bool dw_input(void)
@@ -2660,6 +2900,12 @@ static void draw_top(void)
 	}
 	if (hm_is_open()) { // el inicio por aplicaciones
 		hm_top();
+		if (U.ins_pend && U.ins_anim > 0.01f) { // un CIA esperando (p. ej. recién descargado): sus datos, bajo la cabecera
+			float ia = ease_out_cubic(U.ins_anim);
+			draw_rect(0, HDR_H, TOP_W, SCR_H - HDR_H, col_alpha(T.bg, ia));
+			g_body_y = CARD_Y;
+			install_top(ia);
+		}
 		if (DW.anim > 0.01f)
 			dw_top();
 		if (UN.anim > 0.01f)

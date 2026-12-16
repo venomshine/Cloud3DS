@@ -392,6 +392,15 @@ void ins_decide(int id, int what)
 	}
 }
 
+void ins_mark_fetched(int id)
+{
+	LightLock_Lock(&I.lock);
+	for (int i = 0; i < MAX_INS; i++)
+		if (I.q[i].id == id)
+			I.q[i].fetched = true;
+	LightLock_Unlock(&I.lock);
+}
+
 int ins_pending(void)
 {
 	int n = 0;
