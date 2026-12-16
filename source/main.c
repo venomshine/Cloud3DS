@@ -17940,13 +17940,13 @@ static void settings_top(float a)
 	else
 		cl_tile(SV.top_ic, SV.top_danger ? T.danger : T.text, ix, iy, S, a);
 	if (SV.top_badge) { // en la esquina: cómo va (buscando, al día, un error o una versión nueva)
-		float cx = ix + S - 6, cy = iy + S - 6, r = 13;
+		float cx = ix + S - 10, cy = iy + S - 10, r = 14;
 		int b = SV.top_badge;
-		u32 bg = b == 1 ? T.accent : b == 2 ? T.fill_ok : T.fill_danger;
-		draw_circle(cx, cy, r + 2.5f, col_alpha(T.bg, a));
+		u32 bg = b == 1 ? T.surface : b == 2 ? T.fill_ok : T.fill_danger;
+		draw_circle(cx, cy, r + 2, col_alpha(T.bg, a));
 		draw_circle(cx, cy, r, col_alpha(bg, a));
 		if (b == 1)
-			draw_arc(cx, cy, 7, 2, g_time * 6, g_time * 6 + 4.2f, col_alpha(0xFFFFFFFF, a));
+			draw_arc(cx, cy, 7, 2, g_time * 6, g_time * 6 + 4.2f, col_alpha(T.text2, a));
 		else if (b == 2)
 			draw_icon(IC_CHECK, cx, cy, 13, col_alpha(0xFFFFFFFF, a));
 		else
@@ -18588,7 +18588,7 @@ static void set_update(bool live)
 		snprintf(sb, sizeof sb, _("Versión instalada: v%s"), APP_VERSION);
 		r[R_MAIN] = (SRow){.ic = IC_REFRESH, .t = _("Buscar actualizaciones"), .s = sb};
 	}
-	r[R_MAIN].cap = "", r[R_MAIN].kind = SG_NONE, r[R_MAIN].dim = busy;
+	r[R_MAIN].cap = "", r[R_MAIN].kind = SG_NAV, r[R_MAIN].dim = busy;
 	r[R_FILE] = (SRow){.kind = SG_NAV, .ic = IC_FOLDER, .t = _("Instalar desde un archivo"), .dim = busy,
 	                   .s = hb ? _("Un archivo .3dsx de i3DS copiado en la SD") : _("Un archivo CIA de i3DS copiado en la SD")};
 	r[R_AUTO] = (SRow){.cap = "", .kind = SG_TOG, .ic = IC_CLOCK, .t = _("Buscar al abrir la app"), .s = _("Consulta GitHub en segundo plano"), .on = V.upd_auto};
