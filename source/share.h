@@ -24,7 +24,7 @@
 
 enum { SK_3DSX, SK_CIA, SK_TITLE }; /* SK_TITLE: una app instalada (se envía su CIA, armado al aceptarla) */
 /* lo pedido a otra consola: PREP, la otra arma el instalador; luego se baja y, al llegar, lo que pase con su instalación */
-enum { SHR_NONE, SHR_WAIT, SHR_DOWNLOADING, SHR_DONE, SHR_REFUSED, SHR_FAIL, SHR_PREP, SHR_ASK, SHR_INSTALLING, SHR_INSTFAIL, SHR_KEPT, SHR_CANCELED };
+enum { SHR_NONE, SHR_WAIT, SHR_DOWNLOADING, SHR_DONE, SHR_REFUSED, SHR_FAIL, SHR_PREP, SHR_ASK, SHR_INSTALLING, SHR_INSTFAIL, SHR_KEPT, SHR_CANCELED, SHR_NOTFOUND };
 
 typedef struct {
 	char id[17], name[48];
@@ -46,6 +46,8 @@ typedef struct {
 	bool hidden;      /* (propias) no se comparte */
 	int  st;          /* (de otra consola) SHR_*: lo pedido */
 	u32  did;         /* (de otra consola) su descarga, para seguirla hasta instalarse */
+	u64  tid;         /* (apps instaladas) la app y su versión: al recibirla se comprueba que de verdad quedó instalada */
+	u16  ver;
 } ShareItem;
 
 /* algo que esta consola tiene que contestar */

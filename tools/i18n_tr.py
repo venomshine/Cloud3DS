@@ -4266,4 +4266,10 @@ TR = {
     'Todavía no': ('Not yet', 'まだありません'),
     'Tus archivos de OneDrive en la consola, con subida automática de tus capturas.': ('Your OneDrive files on the console, with automatic screenshot uploads.', 'OneDrive のファイルを本体で。スクリーンショットは自動でアップロード。'),
     'Última copia': ('Last backup', '最終バックアップ'),
+    'El instalador armado no pasó la verificación (%s).': ('The installer that was built failed verification (%s).', '作成したインストーラーが検証に失敗しました（%s）。'),
+    'cabecera': ('header', 'ヘッダー'),
+    'programa': ('program', 'プログラム'),
+    'datos': ('data', 'データ'),
+    'contenido': ('content', 'コンテンツ'),
+    'La instalación terminó, pero la app no aparece en la consola con la versión enviada.': ('The installation finished, but the app doesn\'t show up on the console with the version that was sent.', 'インストールは完了しましたが、送られたバージョンのアプリが本体に見つかりません。'),
 }

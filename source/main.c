@@ -16036,6 +16036,7 @@ static void sh_kind_text(const ShareItem *it, char *out, size_t n)
 	case SHR_INSTFAIL: st = _("Recibida, pero no se pudo instalar. El archivo está en /Downloads."); break;
 	case SHR_KEPT: st = _("Recibida y guardada en /Downloads sin instalar."); break;
 	case SHR_CANCELED: st = _("Recepción cancelada."); break;
+	case SHR_NOTFOUND: st = _("La instalación terminó, pero la app no aparece en la consola con la versión enviada."); break;
 	case SHR_REFUSED: st = _("La otra consola rechazó la solicitud."); break;
 	case SHR_FAIL: st = _("No se pudo completar la solicitud."); break;
 	}

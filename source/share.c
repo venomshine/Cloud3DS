@@ -32,7 +32,8 @@
 #define SH_HIDE 64
 
 enum { J_NONE, J_DISCOVER, J_PAIR, J_CATALOG, J_REQ, J_MINE };
-#define SH_BUILD_DIR "/3ds/i3DS/compartir" /* el instalador armado de una app instalada (el último) */
+#define SH_BUILD_DIR "/3ds/i3DS/compartir" /* los instaladores armados de apps instaladas, hasta que se terminan de bajar */
+#define SH_BUILD_KEEP (2 * 60 * 60 * 1000ull) /* (o hasta 2 horas, si la otra consola no lo llega a bajar) */
 
 typedef struct {
 	int rid, kind; // SP_PAIR o SP_SEND
@@ -268,6 +269,7 @@ static void refresh_mine(bool force)
 		util_strlcpy(it->name, t[i].name, sizeof it->name);
 		util_strlcpy(it->author, t[i].author, sizeof it->author);
 		it->kind = SK_TITLE, it->size = t[i].size;
+		it->tid = t[i].tid, it->ver = t[i].version;
 		it->has_icon = t[i].has_icon;
 		memcpy(it->icon, t[i].icon, sizeof it->icon);
 		it->hidden = hidden_path(it->path);
@@ -548,6 +550,9 @@ static void do_catalog(int peer)
 			it->kind = cJSON_IsNumber(k) ? k->valueint : SK_3DSX;
 			it->size = cJSON_IsNumber(sz) ? (u64)sz->valuedouble : 0;
 			it->has_icon = cJSON_IsTrue(ic);
+			const cJSON *tt = cJSON_GetObjectItemCaseSensitive(e, "t"), *tv = cJSON_GetObjectItemCaseSensitive(e, "v");
+			if (it->kind == SK_TITLE && cJSON_IsString(tt) && cJSON_IsNumber(tv)) // (las versiones de antes no lo mandan)
+				it->tid = strtoull(tt->valuestring, NULL, 16), it->ver = (u16)tv->valueint;
 			n++;
 		}
 		cJSON_Delete(j);
@@ -665,14 +670,30 @@ static void do_req(int peer, int item)
 }
 
 // lo pedido que se está bajando: se sigue su descarga y, al llegar, su instalación (para decir cómo acabó)
+static bool installed_ok(u64 tid, u16 ver)
+{
+	if (R_FAILED(amInit()))
+		return true; // (sin poder mirarlo, no se da por fallida)
+	AM_TitleEntry e;
+	memset(&e, 0, sizeof e);
+	Result r = AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e);
+	amExit();
+	bool ok = R_SUCCEEDED(r) && e.titleID == tid && e.version == ver;
+	util_log("compartir: comprobada %016llX v%u tras instalarla: %08lX, v%u -> %s", (unsigned long long)tid, ver, (unsigned long)r, e.version,
+	         ok ? "bien" : "no");
+	return ok;
+}
+
 static void track_received(void)
 {
 	u32 ids[SHARE_ITEMS];
 	int st[SHARE_ITEMS], n = 0;
+	u64 tids[SHARE_ITEMS];
+	u16 vers[SHARE_ITEMS];
 	lock();
 	for (int k = 0; k < S.ncat && n < SHARE_ITEMS; k++)
 		if (S.cat[k].did && (S.cat[k].st == SHR_DOWNLOADING || S.cat[k].st == SHR_ASK || S.cat[k].st == SHR_INSTALLING))
-			ids[n] = S.cat[k].did, st[n++] = S.cat[k].st;
+			ids[n] = S.cat[k].did, tids[n] = S.cat[k].tid, vers[n] = S.cat[k].ver, st[n++] = S.cat[k].st;
 	unlock();
 	if (!n)
 		return;
@@ -703,6 +724,9 @@ static void track_received(void)
 					break;
 				}
 		}
+		// instalada, según el instalador: se comprueba en la consola que la app esté y con la versión que se envió
+		if (ns == SHR_DONE && tids[i] && !installed_ok(tids[i], vers[i]))
+			ns = SHR_NOTFOUND;
 		if (ns != st[i]) {
 			lock();
 			for (int k = 0; k < S.ncat; k++)
@@ -724,10 +748,13 @@ static void push(int type, int peer, int item)
 	LightEvent_Signal(&S.ev);
 }
 
+static void build_dir_clean(bool live);
+
 static void thread_main(void *arg)
 {
 	(void)arg;
 	u64 last_disc = 0;
+	build_dir_clean(false); // (los que quedaran de la vez anterior)
 	while (!S.quit) {
 		open_sock();
 		if (S.sock >= 0) {
@@ -785,14 +812,45 @@ static struct {
 
 static Req *find_req(int rid);
 
+typedef struct {
+	char name[SH_REQS][64];
+	int n;
+} Keep;
+
 static bool rm_cb(const FsxEntry *e, void *u)
 {
-	(void)u;
+	const Keep *k = u;
+	if (e->dir)
+		return true;
+	for (int i = 0; k && i < k->n; i++)
+		if (!strcmp(e->name, k->name[i]))
+			return true;
 	char p[300];
 	snprintf(p, sizeof p, "sdmc:" SH_BUILD_DIR "/%s", e->name);
-	if (!e->dir)
-		remove(p);
+	remove(p);
 	return true;
+}
+
+/* borra los instaladores armados que ya no hacen falta. Antes solo se guardaba el último, y si dos consolas pedían
+ * apps a la vez, armar el segundo borraba el primero mientras la otra aún lo bajaba. Ahora se guarda cada uno mientras
+ * su petición siga viva (aceptada, de menos de 2 horas); con live false, al arrancar, se borran todos */
+static void build_dir_clean(bool live)
+{
+	static Keep k;
+	k.n = 0;
+	if (live) {
+		lock();
+		u64 now = util_ms();
+		for (int i = 0; i < S.nrq; i++) {
+			const Req *r = &S.rq[i];
+			const char *pre = SH_BUILD_DIR "/";
+			if (r->kind == SP_SEND && r->st == 1 && now - r->t < SH_BUILD_KEEP && !strncmp(r->path, pre, strlen(pre)) && k.n < SH_REQS)
+				util_strlcpy(k.name[k.n++], r->path + strlen(pre), sizeof k.name[0]);
+		}
+		unlock();
+	}
+	fsx_mkdirs(SH_BUILD_DIR);
+	fsx_list(SH_BUILD_DIR, false, rm_cb, &k);
 }
 
 static void build_thread(void *arg)
@@ -821,11 +879,10 @@ static void build_thread(void *arg)
 				break;
 			if (!tid)
 				continue;
-			// solo se guarda el último: lo anterior se borra antes de armar otro
-			fsx_mkdirs(SH_BUILD_DIR);
-			fsx_list(SH_BUILD_DIR, false, rm_cb, NULL);
+			// lo que ya no hace falta se borra; lo que otra consola aún puede estar bajando, no
+			build_dir_clean(true);
 			char path[128], err[160];
-			snprintf(path, sizeof path, SH_BUILD_DIR "/%016llX.cia", (unsigned long long)tid);
+			snprintf(path, sizeof path, SH_BUILD_DIR "/%016llX_%d.cia", (unsigned long long)tid, rid); // (uno por petición)
 			int r = cb_build(tid, path, &B.done, &B.total, &B.cancel, err, sizeof err);
 			lock();
 			Req *q = find_req(rid);
@@ -1212,6 +1269,12 @@ char *share_srv_catalog(int peer)
 		cJSON_AddNumberToObject(e, "k", it->kind);
 		cJSON_AddNumberToObject(e, "s", (double)it->size);
 		cJSON_AddBoolToObject(e, "ic", it->has_icon);
+		if (it->tid) { // (la app y su versión, para que la otra consola compruebe la instalación)
+			char tx[17];
+			snprintf(tx, sizeof tx, "%016llX", (unsigned long long)it->tid);
+			cJSON_AddStringToObject(e, "t", tx);
+			cJSON_AddNumberToObject(e, "v", it->ver);
+		}
 		cJSON_AddItemToArray(a, e);
 	}
 	unlock();
