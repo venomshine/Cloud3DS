@@ -4230,4 +4230,5 @@ TR = {
     'Al extraer': ('Extracted', '展開後'),
     'Hay espacio': ('Enough space', '空きあり'),
     'Falta %s': ('%s short', 'あと %s 必要'),
+    'Sin guardar': ('Unsaved', '未保存'),
 }

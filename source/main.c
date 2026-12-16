@@ -6069,6 +6069,8 @@ static bool count_cb(const FsxEntry *e, void *u)
 }
 
 static bool f_is_img(const FEnt *e);
+static void f_type_text(const FEnt *e, char *out, size_t n);
+static float f_hpill(float rx, const char *t, IconId ic, bool has_ic, u32 fg, u32 bg, bool *hit);
 static bool f_is_txt(const FEnt *e);
 
 // lee lo que hace falta para la pantalla de arriba: icono y datos del CIA o .3dsx, foto en pequeño…
@@ -6457,15 +6459,21 @@ static int vt_rows(int i, float w)
 	return text_wrap_lines(b, w, TS_SUB, VT_MAXROWS, 0, 0, 0, false);
 }
 
+// el texto arriba: bajo la cabecera, en una tarjeta con los números de línea a la izquierda
+#define VT_CX 12.0f
+#define VT_CY 26.0f
+#define VT_CW (TOP_W - 24.0f)
+#define VT_CH (SCR_H - VT_CY - 8.0f)
 static int vt_visible(void)
 {
-	return (int)((SCR_H - 8) / text_lineh(TS_SUB));
+	return (int)((VT_CH - 16) / text_lineh(TS_SUB));
 }
 
 static void vt_draw(void)
 {
 	draw_screen_bg(TOP_W);
-	float lh = text_lineh(TS_SUB), gw = vt_gutter(), x = gw + 4, w = TOP_W - x - 12;
+	draw_header();
+	float lh = text_lineh(TS_SUB), gw = vt_gutter() + 8, x = VT_CX + gw + 10, w = VT_CX + VT_CW - 14 - x;
 	int vis = vt_visible();
 	if (VW.cur >= VW.doc.n)
 		VW.cur = VW.doc.n - 1;
@@ -6482,27 +6490,47 @@ static void vt_draw(void)
 			break;
 		VW.top++;
 	}
-	draw_rect(0, 0, gw, SCR_H, T.surface);
+	// la tarjeta entra con un pequeño desliz al abrir
+	float k = g_a11y.reduce_motion ? 1 : ease_out_cubic(fminf(1, VW.t / 0.35f)), cy = VT_CY + (1 - k) * 10;
+	draw_shadow(VT_CX, cy + 3, VT_CW, VT_CH, 14, col_alpha(T.shadow, k));
+	draw_surface(VT_CX, cy, VT_CW, VT_CH, 14, k);
+	draw_rect(VT_CX + gw, cy + 8, 1, VT_CH - 16, col_alpha(T.divider, k));
+	gfx_clip(VT_CX, cy + 4, VT_CW, VT_CH - 8);
 	static char b[2400];
-	float y = 4;
-	for (int i = VW.top; i < VW.doc.n && y < SCR_H; i++) {
+	static float hy = -1, hh; // el resaltado de la línea elegida se desliza
+	float y = cy + 8;
+	for (int i = VW.top; i < VW.doc.n && y < cy + VT_CH - 4; i++) {
+		vt_line(i, b, sizeof b);
+		int r = VW.lang ? vt_code(i, b, 0, 0, w, false) : text_wrap_lines(b, w, TS_SUB, VT_MAXROWS, 0, 0, 0, false);
+		if (i == VW.cur) {
+			float ty = y - 1, th = r * lh + 2;
+			hy = hy < 0 || g_a11y.reduce_motion || fabsf(hy - ty) > 120 ? ty : approach(hy, ty, 22);
+			hh = th;
+		}
+		y += r * lh;
+	}
+	if (VW.cur >= VW.top && hy >= 0) {
+		draw_rrect(VT_CX + 4, hy, VT_CW - 8, hh, 6, col_alpha(T.text, (T.dark ? 0.10f : 0.055f) * k));
+		draw_rrect(VT_CX + 4, hy, 3, hh, 1.5f, col_alpha(T.accent, k));
+	}
+	y = cy + 8;
+	for (int i = VW.top; i < VW.doc.n && y < cy + VT_CH - 4; i++) {
 		vt_line(i, b, sizeof b);
 		int r = VW.lang ? vt_code(i, b, 0, 0, w, false) : text_wrap_lines(b, w, TS_SUB, VT_MAXROWS, 0, 0, 0, false);
 		bool here = i == VW.cur;
-		if (here)
-			draw_rect(0, y - 1, TOP_W, r * lh + 2, col_alpha(T.accent, 0.16f));
 		char num[12];
 		snprintf(num, sizeof num, "%d", i + 1);
-		text_draw_right(num, gw - 8, y, TS_SUB, here ? T.accent : T.text3);
+		text_draw_right(num, VT_CX + gw - 8, y, TS_SUB, col_alpha(here ? T.text : T.text3, k));
 		if (VW.lang)
 			vt_code(i, b, x, y, w, true);
 		else
-			text_wrap_lines(b, w, TS_SUB, VT_MAXROWS, x, y, T.text, true);
+			text_wrap_lines(b, w, TS_SUB, VT_MAXROWS, x, y, col_alpha(T.text, k), true);
 		y += r * lh;
 	}
-	if (VW.doc.n > vis) { // barra de desplazamiento fina
-		float vh = fmaxf(14, SCR_H * vis / (float)VW.doc.n);
-		draw_rrect(TOP_W - 5, (SCR_H - vh) * VW.top / (float)(VW.doc.n - 1), 3, vh, 1.5f, col_alpha(T.text3, 0.6f));
+	gfx_clip_off();
+	if (VW.doc.n > vis) { // barra de desplazamiento fina, dentro de la tarjeta
+		float th = VT_CH - 20, vh = fmaxf(14, th * vis / (float)VW.doc.n);
+		draw_rrect(VT_CX + VT_CW - 7, cy + 10 + (th - vh) * VW.top / (float)(VW.doc.n - 1), 3, vh, 1.5f, col_alpha(T.text3, 0.6f * k));
 	}
 }
 
@@ -6511,40 +6539,29 @@ static void vw_top(void)
 	VW.t += g_dt;
 	if (VW.kind == VW_IMG) {
 		draw_rect(0, 0, TOP_W, SCR_H, 0xFF000000);
-		if (VW.res == IMG_OK)
-			draw_texture(&VW.tex, (TOP_W - VW.w) / 2.0f, (SCR_H - VW.h) / 2.0f, VW.w, VW.h, 1);
-		else
+		if (VW.res == IMG_OK) { // al abrirla (o pasar a otra) aparece y se asienta desde un poco más grande
+			float k = g_a11y.reduce_motion ? 1 : ease_out_cubic(fminf(1, VW.t / 0.3f)), s = 1.04f - 0.04f * k;
+			float w = VW.w * s, h = VW.h * s;
+			draw_texture(&VW.tex, (TOP_W - w) / 2.0f, (SCR_H - h) / 2.0f, w, h, k);
+		} else
 			text_draw_center(VW.res == IMG_TOO_BIG ? _("La imagen es demasiado grande para mostrarla en la consola") : _("No se pudo abrir la imagen"),
 			                 TOP_W / 2, SCR_H / 2 - 8, TS_BODY, 0xFFAAAAAA);
 		// pie con el nombre, que se desvanece a los 3 s
 		float a = clampf((3.5f - VW.t) / 0.5f, 0, 1);
-		if (a > 0.01f) {
-			draw_rect(0, SCR_H - 26, TOP_W, 26, col_alpha(0xFF000000, 0.55f * a));
+		if (a > 0.01f) { // en una pastilla oscura que sube un poco al aparecer
 			char cap[200];
 			if (VW.res == IMG_OK)
-				snprintf(cap, sizeof cap, "%s · %d × %d", vw_name(), VW.ow, VW.oh);
+				snprintf(cap, sizeof cap, "%s  ·  %d × %d", vw_name(), VW.ow, VW.oh);
 			else
 				util_strlcpy(cap, vw_name(), sizeof cap);
-			text_draw_center_clip(cap, TOP_W / 2, SCR_H - 21, TOP_W - 20, TS_SUB, col_alpha(0xFFFFFFFF, a));
+			float in = g_a11y.reduce_motion ? 1 : ease_out_cubic(fminf(1, VW.t / 0.35f));
+			float w = fminf(text_width(cap, TS_SUB) + 28, TOP_W - 24), y = SCR_H - 34 + (1 - in) * 8;
+			draw_rrect(TOP_W / 2 - w / 2, y, w, 24, 12, col_alpha(0xFF000000, 0.6f * a * in));
+			text_draw_center_clip(cap, TOP_W / 2, y + 12 - text_lineh(TS_SUB) / 2, w - 20, TS_SUB, col_alpha(0xFFFFFFFF, a * in));
 		}
 		return;
 	}
 	vt_draw();
-}
-
-// botón grande con icono y texto; true si se tocó
-// botón grande: arriba el icono (y al lado el botón de la consola que hace lo mismo), debajo el texto
-static bool vw_button(float x, float y, float w, float h, IconId ic, const char *glyph, const char *label, bool on)
-{
-	bool p = on && touch_in(x, y, w, h);
-	draw_rrect(x, y, w, h, 12, p ? T.surface2 : T.surface);
-	u32 c = on ? T.text2 : col_alpha(T.text3, 0.5f);
-	float gw = glyph ? text_width(glyph, TS_SUB) + 3 : 0;
-	draw_icon(ic, x + w / 2 - gw / 2, y + h / 2 - 7, 15, c);
-	if (glyph)
-		text_draw(glyph, x + w / 2 - gw / 2 + 10, y + h / 2 - 7 - text_lineh(TS_SUB) / 2, TS_SUB, T.text3);
-	text_draw_center_clip(label, x + w / 2, y + h / 2 + 4, w - 6, TS_SUB, on ? T.text3 : col_alpha(T.text3, 0.5f));
-	return on && tap(x, y, w, h);
 }
 
 static void vw_save(bool force);
@@ -6571,72 +6588,87 @@ static void vw_bottom_text(void)
 {
 	bool ed = vw_editable();
 	int n = VW.doc.n;
-	// estado: línea, sin guardar o por qué es de solo lectura
-	char sub[128];
-	u32 sc = T.text3;
-	if (VW.prot)
-		util_strlcpy(sub, _("Solo lectura: carpeta protegida"), sizeof sub), sc = T.warn;
-	else if (VW.doc.ro == TXT_RO_BIN)
-		util_strlcpy(sub, _("Solo lectura: no es un archivo de texto"), sizeof sub), sc = T.warn;
-	else if (VW.doc.ro == TXT_RO_ENC)
-		util_strlcpy(sub, _("Solo lectura: el texto no está en UTF-8"), sizeof sub), sc = T.warn;
-	else if (VW.doc.ro == TXT_RO_BIG)
-		util_strlcpy(sub, VW.doc.cut ? _("Solo lectura: archivo demasiado grande (se muestra el principio)") : _("Solo lectura: archivo demasiado grande"), sizeof sub), sc = T.warn;
-	else if (live_here(NULL, 0)) { // alguien escribe desde el PC en este mismo documento
-		char who[48];
-		live_here(who, sizeof who);
-		snprintf(sub, sizeof sub, _("Edición en directo: %s"), who), sc = T.accent;
-	} else if (VW.doc.dirty)
-		snprintf(sub, sizeof sub, _("Línea %d de %d"), VW.cur + 1, n), sc = T.warn; // sin guardar: también se enciende «Guardar»
-	else
-		snprintf(sub, sizeof sub, _("Línea %d de %d"), VW.cur + 1, n);
-	// arriba a la derecha, pequeños: guardar (START), el menú del archivo (⋮) y cerrar (B)
-	float my = 30, xx = BOT_W - 22, mx = xx - 32, svw = 58, svx = mx - 18 - svw;
-	text_draw_clip(sub, 60, 32, svx - 66, TS_SUB, sc);
-	bool save = false;
+	float k = g_a11y.reduce_motion ? 1 : ease_out_cubic(fminf(1, VW.t / 0.35f));
+	// cabecera: ‹ y el nombre (cierra); a la derecha «Guardar» (START) y el menú del archivo (⋮)
+	FEnt ce = {0};
+	if (VW.cloud)
+		util_strlcpy(ce.name, VW.citem.name, sizeof ce.name);
+	const char *nm = VW.cloud ? ce.name : F.e[VW.idx].name;
+	float rx = BOT_W - 8;
+	bool menu, save = false;
+	rx = f_hpill(rx, NULL, IC_DOTS, false, T.text, 0, NULL);
+	menu = tap(rx - 3, 0, 32, VIEW_Y);
 	if (ed) {
-		bool dirty = VW.doc.dirty, sp = dirty && touch_in(svx, my - 13, svw, 26);
-		draw_rrect(svx, my - 13, svw, 26, 13, dirty ? (sp ? col_lerp(T.fill, T.text, 0.15f) : T.fill) : T.surface);
-		text_draw_center_clip(_("Guardar"), svx + svw / 2, my - text_lineh(TS_SUB) / 2, svw - 8, TS_SUB, dirty ? T.on_fill : col_alpha(T.text3, 0.7f));
-		save = dirty && tap(svx, my - 13, svw, 26);
+		bool dirty = VW.doc.dirty;
+		float sx = f_hpill(rx - 6, _("Guardar"), IC_CHECK, true, dirty ? T.on_fill : col_alpha(T.text3, 0.8f), dirty ? T.fill : 0, NULL);
+		save = dirty && tap(sx - 3, 0, rx - 6 - sx + 6, VIEW_Y);
+		rx = sx;
 	}
-	bool mp = touch_in(mx - 15, my - 15, 30, 30), xp = touch_in(xx - 15, my - 15, 30, 30);
-	draw_circle(mx, my, 13, mp ? T.surface2 : T.surface);
-	draw_icon(IC_DOTS, mx, my, 15, T.text2);
-	draw_circle(xx, my, 13, xp ? T.surface2 : T.surface);
-	draw_icon(IC_CLOSE, xx, my, 12, T.text2);
-	bool menu = tap(mx - 15, my - 15, 30, 30), close = tap(xx - 15, my - 15, 30, 30);
-	// las líneas de alrededor: tocar una la elige; tocar la elegida la edita; arrastrar desplaza
-	const float LY = 56, RH = 20;
-	const int LR = ed ? 5 : 7;
-	int first = VW.cur - 2;
+	bool bp = touch_in(0, 0, rx - 8, VIEW_Y);
+	float tw = fminf(text_width(nm, TS_TITLE), rx - 50);
+	if (bp)
+		draw_rrect(6, 4, tw + 36, 24, 12, T.surface);
+	draw_icon(IC_CHEV_LEFT, 20, 16, 14, T.accent);
+	text_draw_clip(nm, 32, 7, rx - 44, TS_TITLE, T.text);
+	bool close = tap(0, 0, rx - 8, VIEW_Y);
+	// estado: la línea (y «Sin guardar»), o por qué es de solo lectura, en una pastilla
+	g_fa = k;
+	const char *ro = VW.prot ? _("Solo lectura: carpeta protegida")
+	               : VW.doc.ro == TXT_RO_BIN ? _("Solo lectura: no es un archivo de texto")
+	               : VW.doc.ro == TXT_RO_ENC ? _("Solo lectura: el texto no está en UTF-8")
+	               : VW.doc.ro == TXT_RO_BIG ? (VW.doc.cut ? _("Solo lectura: archivo demasiado grande (se muestra el principio)") : _("Solo lectura: archivo demasiado grande"))
+	               : NULL;
+	char who[48], t[128];
+	if (ro)
+		ui_chip(12, 34, ro, IC_LOCK, true, T.warn, col_lerp(T.bg, T.warn, 0.14f), true, k);
+	else if (live_here(who, sizeof who)) { // alguien escribe desde el PC en este mismo documento
+		snprintf(t, sizeof t, _("Edición en directo: %s"), who);
+		ui_chip(12, 34, t, IC_GLOBE, true, T.accent, col_lerp(T.bg, T.accent, 0.14f), true, k);
+	} else {
+		snprintf(t, sizeof t, _("Línea %d de %d"), VW.cur + 1, n);
+		f_upper(t);
+		f_caps(t, 24, 38, BOT_W - 48);
+		static float pop; // «Sin guardar» aparece con un pequeño fundido
+		pop = !VW.doc.dirty ? 0 : g_a11y.reduce_motion ? 1 : approach(pop, 1, 10);
+		if (VW.doc.dirty) {
+			ui_chip(32 + text_width(t, TS_CAPS), 32, _("Sin guardar"), IC_PEN, false, T.warn, col_lerp(T.bg, T.warn, 0.14f), true, k * pop);
+		}
+	}
+	// las líneas de alrededor, en una tarjeta: tocar una la elige; tocar la elegida la edita; arrastrar desplaza
+	const float LY = 58, RH = 20;
+	const int LR = ed ? 4 : 6;
+	int first = VW.cur - 1;
 	if (first > n - LR)
 		first = n - LR;
 	if (first < 0)
 		first = 0;
-	draw_rrect(10, LY - 3, BOT_W - 20, LR * RH + 6, 10, T.surface);
+	float cy = LY + (1 - k) * 8;
+	draw_shadow(12, cy + 3, BOT_W - 24, LR * RH + 8, 12, FA(T.shadow));
+	draw_surface(12, cy, BOT_W - 24, LR * RH + 8, 12, k);
 	float gw = text_width("0000", TS_SUB);
-	gfx_clip(10, LY - 3, BOT_W - 20, LR * RH + 6);
+	gfx_clip(12, cy, BOT_W - 24, LR * RH + 8);
 	static char b[2400];
+	static float hl = -1; // el resaltado se desliza de una línea a otra
 	int edit = -1;
-	for (int k = 0; k < LR && first + k < n; k++) {
-		int i = first + k;
-		float y = LY + k * RH;
-		if (i == VW.cur)
-			draw_rrect(12, y, BOT_W - 24, RH, 8, col_alpha(T.accent, 0.2f));
+	float target = cy + 4 + (VW.cur - first) * RH;
+	hl = hl < 0 || g_a11y.reduce_motion || fabsf(hl - target) > 3 * RH ? target : approach(hl, target, 22);
+	f_hl(15, hl, BOT_W - 30, RH, 7, U.buttons);
+	for (int j = 0; j < LR && first + j < n; j++) {
+		int i = first + j;
+		float y = cy + 4 + j * RH;
 		char num[12];
 		snprintf(num, sizeof num, "%d", i + 1);
-		text_draw_right(num, 16 + gw, y + 2, TS_SUB, i == VW.cur ? T.accent : T.text3);
+		text_draw_right(num, 20 + gw, y + 2, TS_SUB, FA(i == VW.cur ? T.text : T.text3));
 		vt_line(i, b, 400);
-		text_draw_clip(b, 24 + gw, y + 2, BOT_W - 48 - gw, TS_SUB, T.text);
-		if (tap(10, y, BOT_W - 20, RH)) {
+		text_draw_clip(b, 30 + gw, y + 2, BOT_W - 54 - gw, TS_SUB, FA(T.text));
+		if (tap(12, y, BOT_W - 24, RH)) {
 			if (i == VW.cur && ed)
 				edit = i;
 			VW.cur = i;
 		}
 	}
 	gfx_clip_off();
-	if (g_touch.held && g_touch.drag && g_touch.sy >= LY && g_touch.sy < LY + LR * RH) {
+	if (g_touch.held && g_touch.drag && g_touch.sy >= LY && g_touch.sy < LY + LR * RH + 8) {
 		VW.drag += g_touch.y - g_touch.py;
 		while (VW.drag >= RH && VW.cur > 0)
 			VW.drag -= RH, VW.cur--;
@@ -6645,9 +6677,9 @@ static void vw_bottom_text(void)
 	} else {
 		VW.drag = 0;
 	}
-	// botones: dos filas de cinco; al lado de cada icono, el botón de la consola que hace lo mismo
+	// botones en tarjetas: dos filas de cinco; en la esquina, el botón de la consola que hace lo mismo
 	enum { B_LINE, B_BLOCK, B_ADD, B_DEL, B_DUP, B_UNDO, B_REDO, B_UP, B_DOWN, B_FIND, B_PGUP, B_PGDN };
-	const float BH = 34, BY = LY + LR * RH + 6, bw = (BOT_W - 20 - 4 * 5) / 5.0f;
+	const float BY = LY + LR * RH + 16, BH = ed ? 36 : 44;
 	int hit = -1;
 	struct {
 		int id;
@@ -6658,7 +6690,7 @@ static void vw_bottom_text(void)
 	int nb = 0;
 	if (ed) {
 		B[nb++] = (typeof(B[0])){B_LINE, IC_PEN, GLYPH_A, _("Línea"), true};
-		B[nb++] = (typeof(B[0])){B_BLOCK, IC_NOTE, "SELECT", _("Bloque"), true};
+		B[nb++] = (typeof(B[0])){B_BLOCK, IC_NOTE, "SEL", _("Bloque"), true};
 		B[nb++] = (typeof(B[0])){B_ADD, IC_PLUS, GLYPH_X, _("Añadir"), true};
 		B[nb++] = (typeof(B[0])){B_DEL, IC_TRASH, GLYPH_Y, _("Borrar"), true};
 		B[nb++] = (typeof(B[0])){B_DUP, IC_DUP, NULL, _("Duplicar"), true};
@@ -6668,16 +6700,34 @@ static void vw_bottom_text(void)
 		B[nb++] = (typeof(B[0])){B_DOWN, IC_DOWN, NULL, _("Bajar"), VW.cur < n - 1};
 		B[nb++] = (typeof(B[0])){B_FIND, IC_SEARCH, NULL, _("Buscar"), true};
 	} else {
-		B[nb++] = (typeof(B[0])){B_PGUP, IC_UP, GLYPH_DPAD, _("Página anterior"), true};
-		B[nb++] = (typeof(B[0])){B_PGDN, IC_DOWN, GLYPH_DPAD, _("Página siguiente"), true};
+		B[nb++] = (typeof(B[0])){B_PGUP, IC_UP, NULL, _("Página anterior"), true};
+		B[nb++] = (typeof(B[0])){B_PGDN, IC_DOWN, NULL, _("Página siguiente"), true};
 		B[nb++] = (typeof(B[0])){B_FIND, IC_SEARCH, NULL, _("Buscar"), true};
 	}
-	float rbw = ed ? bw : (BOT_W - 20 - 2 * 5) / 3.0f;
-	for (int k = 0; k < nb; k++) {
-		int r = ed ? k / 5 : 0, c = ed ? k % 5 : k;
-		if (vw_button(10 + c * (rbw + 5), BY + r * (BH + 4), rbw, BH, B[k].ic, B[k].g, B[k].t, B[k].on))
-			hit = B[k].id;
+	int cols = ed ? 5 : 3;
+	float bw = (BOT_W - 24 - (cols - 1) * 6) / (float)cols;
+	for (int j = 0; j < nb; j++) {
+		int r = j / cols, c = j % cols;
+		float e2 = f_stagger(fminf(1, VW.t / 0.6f), j), bx = 12 + c * (bw + 6), by = BY + r * 40 + (1 - e2) * 8;
+		g_fa = e2;
+		bool on = B[j].on, p = on && touch_in(bx, BY + r * 40, bw, BH), dg = B[j].id == B_DEL;
+		float oa = on ? 1 : 0.45f;
+		draw_shadow(bx, by + 2, bw, BH, 11, FA(col_alpha(T.shadow, 0.6f)));
+		draw_surface(bx, by + (p ? 1 : 0), bw, BH, 11, g_fa);
+		if (p)
+			draw_rrect(bx, by + 1, bw, BH, 11, FA(col_alpha(T.text, 0.06f)));
+		u32 c1 = col_alpha(dg ? T.danger : T.text, oa), c2 = col_alpha(dg ? T.danger : T.text2, oa);
+		draw_icon(B[j].ic, bx + bw / 2, by + 12 + (p ? 1 : 0), 13, FA(c1));
+		if (B[j].g && U.buttons) { // la insignia del botón de la consola
+			float gw2 = fmaxf(14, text_width(B[j].g, 0.24f) + 6);
+			draw_rrect(bx + bw - gw2 - 3, by + 3, gw2, 11, 5.5f, FA(T.surface2));
+			text_draw_center(B[j].g, bx + bw - 3 - gw2 / 2, by + 8.5f - text_lineh(0.24f) / 2, 0.24f, FA(T.text2));
+		}
+		text_draw_center_clip(B[j].t, bx + bw / 2, by + (ed ? 23 : 27) + (p ? 1 : 0), bw - 4, 0.32f, FA(c2));
+		if (on && tap(bx, BY + r * 40, bw, BH))
+			hit = B[j].id;
 	}
+	g_fa = 1;
 	// botones de la consola
 	int page = vt_visible() - 1;
 	if (g_krepeat & KEY_UP)
@@ -6732,6 +6782,10 @@ static void vw_bottom_text(void)
 static void vw_bottom(void)
 {
 	draw_screen_bg(BOT_W);
+	if (VW.kind == VW_TXT) {
+		vw_bottom_text();
+		return;
+	}
 	FEnt ce = {0}; // (de la nube: su nombre y tamaño)
 	if (VW.cloud)
 		util_strlcpy(ce.name, VW.citem.name, sizeof ce.name), ce.size = VW.citem.size;
@@ -6739,41 +6793,52 @@ static void vw_bottom(void)
 	IconId ic;
 	u32 col;
 	f_kind(e, &ic, &col);
-	draw_rrect(14, 14, 36, 36, 10, col_alpha(col, 0.18f));
-	draw_icon(ic, 32, 32, 18, col);
-	text_draw_clip(e->name, 60, 14, VW.kind == VW_TXT ? BOT_W - 210 : BOT_W - 74, TS_BODY, T.text);
-	if (VW.kind == VW_TXT) {
-		vw_bottom_text();
-		return;
+	float k = g_a11y.reduce_motion ? 1 : ease_out_cubic(fminf(1, VW.t / 0.35f));
+	g_fa = k;
+	// arriba: la foto en pequeño, qué es, el nombre y sus medidas
+	const float PS = 56, px = 16, py = 40;
+	if (VW.res == IMG_OK) {
+		float s = fmaxf(PS / VW.w, PS / VW.h), tw = VW.w * s, th = VW.h * s;
+		draw_shadow(px, py + 2, PS, PS, 12, FA(T.shadow));
+		gfx_clip(px, py, PS, PS);
+		draw_texture_round(&VW.tex, px + PS / 2 - tw / 2, py + PS / 2 - th / 2, tw, th, 12, k);
+		gfx_clip_off();
+	} else {
+		draw_tile_body(px, py, PS, k);
+		draw_icon(ic, px + PS / 2, py + PS / 2, PS * 0.42f, FA(col));
 	}
-	char sub[64], sz[24];
+	char cap[96], sub[64], sz[24];
+	f_type_text(e, cap, sizeof cap);
+	f_upper(cap);
+	f_caps(cap, 86, 44, BOT_W - 100);
+	text_draw_clip(e->name, 86, 57, BOT_W - 100, 0.56f, FA(T.text));
 	util_fmt_size(sz, sizeof sz, e->size);
 	if (VW.res == IMG_OK)
 		snprintf(sub, sizeof sub, "%d × %d · %s", VW.ow, VW.oh, sz);
 	else
 		util_strlcpy(sub, sz, sizeof sub);
-	text_draw_clip(sub, 60, 32, BOT_W - 74, TS_SUB, T.text3);
-	// botones grandes: anterior, opciones y siguiente; debajo, cerrar
-	const float BY = 72, BH = 52;
+	text_draw_clip(sub, 86, 79, BOT_W - 100, TS_SUB, FA(T.text2));
+	// botones grandes en tarjetas: anterior, opciones y siguiente; debajo, cerrar
+	const float BY = 114, BH = 62, bw = (BOT_W - 28 - 16) / 3.0f;
 	struct { const char *t; IconId ic; } B[3] = {
 		{_("Anterior"), IC_CHEV_LEFT}, {_("Opciones"), IC_MENU}, {_("Siguiente"), IC_CHEV_RIGHT}};
-	float bw = (BOT_W - 40) / 3.0f;
 	int hit = -1;
-	for (int k = 0; k < 3; k++) {
-		float bx = 14 + k * (bw + 6);
+	for (int j = 0; j < 3; j++) {
+		float e2 = f_stagger(fminf(1, VW.t / 0.5f), j), bx = 14 + j * (bw + 8), by = BY + (1 - e2) * 10;
+		g_fa = e2;
 		bool p = touch_in(bx, BY, bw, BH);
-		draw_rrect(bx, BY, bw, BH, 14, p ? T.surface2 : T.surface);
-		draw_icon(B[k].ic, bx + bw / 2, BY + 18, 16, T.text2);
-		text_draw_center_clip(B[k].t, bx + bw / 2, BY + 31, bw - 8, TS_SUB, T.text3);
+		draw_shadow(bx, by + 3, bw, BH, 16, FA(T.shadow));
+		draw_surface(bx, by + (p ? 1 : 0), bw, BH, 16, g_fa);
+		if (p)
+			draw_rrect(bx, by + 1, bw, BH, 16, FA(col_alpha(T.text, 0.06f)));
+		draw_icon(B[j].ic, bx + bw / 2, by + 22 + (p ? 1 : 0), 18, FA(T.text));
+		text_draw_center_clip(B[j].t, bx + bw / 2, by + 38 + (p ? 1 : 0), bw - 8, TS_SUB, FA(T.text2));
 		if (tap(bx, BY, bw, BH))
-			hit = k;
+			hit = j;
 	}
-	float cy = BY + BH + 14;
-	bool cp = touch_in(14, cy, BOT_W - 28, 40);
-	draw_rrect(14, cy, BOT_W - 28, 40, 20, cp ? T.surface2 : T.surface);
-	char cl[64];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
-	text_draw_center(cl, BOT_W / 2, cy + (40 - text_lineh(0.48f)) / 2, 0.48f, T.text);
+	g_fa = k;
+	bool close = f_btn(14, 190, BOT_W - 28, 32, GLYPH_B, _("Cerrar"), 1, false);
+	g_fa = 1;
 	if (hit == 0 || (g_krepeat & KEY_LEFT))
 		vw_step(-1);
 	if (hit == 2 || (g_krepeat & KEY_RIGHT))
@@ -6784,7 +6849,7 @@ static void vw_bottom(void)
 	if (hit == 1 || (g_kdown & KEY_Y)) {
 		g_kdown &= ~KEY_Y;
 		vw_menu();
-	} else if (tap(14, cy, BOT_W - 28, 40) || (g_kdown & KEY_B)) {
+	} else if (close || (g_kdown & KEY_B)) {
 		vw_close();
 	}
 }
