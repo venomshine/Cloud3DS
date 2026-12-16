@@ -4220,4 +4220,9 @@ TR = {
     'Izq. → der.': ('Left → right', '左 → 右'),
     'Manga ←': ('Manga ←', 'マンガ ←'),
     'CONTROLES': ('CONTROLS', '操作'),
+    '1 carpeta': ('1 folder', 'フォルダ 1個'),
+    '%d carpetas': ('%d folders', 'フォルダ %d個'),
+    '1 archivo': ('1 file', 'ファイル 1個'),
+    '%d archivos': ('%d files', 'ファイル %d個'),
+    'Se conservan %d días': ('Kept for %d days', '%d日間保持'),
 }
