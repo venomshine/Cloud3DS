@@ -8,6 +8,7 @@
 #include "music.h"
 #include "img.h"
 #include "sc.h"
+#include "cloud.h"
 
 #include <neaacdec.h>
 #include "util.h"
@@ -413,6 +414,50 @@ static bool dec_open_sc(Dec *d, const char *id, MusicState *st)
 	return r == 1;
 }
 
+static bool dec_open(Dec *d, const char *path, MusicState *st);
+
+/* una canción de una carpeta de la nube («od:<id>/<nombre>»): se pide su enlace y se abre en memoria mientras llega,
+ * como la primera. Mientras, «Cargando»; si no llega, se pasa a la siguiente */
+static bool dec_open_od(Dec *d, const char *ref, MusicState *st)
+{
+	char id[200];
+	const char *sl = strchr(ref, '/');
+	if (!sl || (size_t)(sl - ref) >= sizeof id)
+		return false;
+	memcpy(id, ref, sl - ref);
+	id[sl - ref] = 0;
+	int tk = cloud_resolve(id, sl + 1);
+	if (tk < 0) {
+		snprintf(d->err, sizeof d->err, "od_fail");
+		return false;
+	}
+	set_loading(true);
+	char np[300] = "";
+	int r;
+	u64 until = util_ms() + 30000;
+	while (!(r = cloud_resolve_poll(tk, np, sizeof np))) {
+		int c = M.cmd;
+		if (M.quit || (c != C_NONE && c != C_TOGGLE)) {
+			M.cmd = C_NONE;
+			d->cancel = c;
+			break;
+		}
+		if (util_ms() > until) {
+			r = -1;
+			break;
+		}
+		svcSleepThread(20 * 1000000ll);
+	}
+	set_loading(false);
+	if (r != 1) {
+		int c = d->cancel;
+		snprintf(d->err, sizeof d->err, "od_fail");
+		d->cancel = c;
+		return false;
+	}
+	return dec_open(d, np, st);
+}
+
 /* AAC: la etiqueta ID3v2 del principio (la que pone la descarga de SoundCloud): título, artista, duración y carátula.
  * Devuelve dónde empieza el audio */
 static long aac_id3(FILE *f, MusicState *st)
@@ -482,6 +527,8 @@ static bool dec_open(Dec *d, const char *path, MusicState *st)
 	memset(d, 0, sizeof *d);
 	if (!strncmp(path, "sc:", 3))
 		return dec_open_sc(d, path + 3, st);
+	if (!strncmp(path, "od:", 3))
+		return dec_open_od(d, path + 3, st);
 	char sp[720];
 	util_sdpath(sp, sizeof sp, path);
 	const char *x = strrchr(path, '.');

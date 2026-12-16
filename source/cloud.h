@@ -92,6 +92,10 @@ bool cloud_open(const CloudItem *it, const char *sd_dir); /* bajarlo a sd_dir pa
 void cloud_open_cancel(void);
 /* abrir sin bajarlo a la SD (en memoria, «nube:/…»): con wait_full, cuando haya llegado entero (fotos); si no, ya */
 bool cloud_open_stream(const CloudItem *it, bool wait_full);
+/* para la música de una carpeta de la nube, desde su hilo: pide la ruta «nube:» de una canción (un número, o -1) y
+ * mira si llegó (1, con out; 0 esperando; -1 falló) */
+int cloud_resolve(const char *id, const char *name);
+int cloud_resolve_poll(int ticket, char *out, size_t n);
 /* la Nube a la vista: su carpeta se vuelve a mirar cada pocos segundos */
 void cloud_watch(bool on);
 const char *cloud_app_folder_id(void);              /* la carpeta i3DS (antes Cloud3DS) ("" si aún no se sabe) */

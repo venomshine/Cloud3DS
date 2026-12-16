@@ -44,7 +44,7 @@
 #define CHUNK_TRIES 4         /* un trozo que falla (la Wi-Fi de la 3DS se corta a ratos) se repite antes de rendirse */
 #define DEPTH     16
 
-enum { J_NONE, J_CONNECT, J_LIST, J_DOWNLOAD, J_UPLOAD, J_DELETE, J_ME, J_CAPS, J_MKDIR, J_RENAME, J_MOVE, J_COPY, J_DLTO, J_OPEN, J_STREAM, J_SAVES };
+enum { J_NONE, J_CONNECT, J_LIST, J_DOWNLOAD, J_UPLOAD, J_DELETE, J_ME, J_CAPS, J_MKDIR, J_RENAME, J_MOVE, J_COPY, J_DLTO, J_OPEN, J_STREAM, J_SAVES, J_RESOLVE };
 /* lo que sube va en su propio hilo (como iCloud: se sigue navegando mientras tanto) */
 #define J_IS_UP(t) ((t) == J_UPLOAD || (t) == J_CAPS || (t) == J_SAVES)
 /* las copias de partidas que hacen Checkpoint y JKSM, a /i3DS/Partidas (la SD: de dónde; la nube: dentro de Partidas) */
@@ -101,6 +101,9 @@ static struct {
 	char caps_id[64];   /* y su carpeta Capturas */
 	bool folder_ok, caps_ok; /* comprobado en esta sesión que siguen ahí */
 	volatile bool open_cancel;
+	volatile int res_st;  /* la música de una carpeta de la nube: 0 nada, 1 esperando, 2 lista, 3 falló */
+	u32 res_seq;          /* a qué petición corresponde */
+	char res_path[300];
 	cJSON *shots;       /* capturas ya subidas */
 	u64 next_caps;      /* ms: próxima mirada a las capturas */
 	char saves_id[64];  /* la carpeta Partidas */
@@ -1498,6 +1501,26 @@ static void do_stream(const char *id, const char *name, bool wait)
 	unlock();
 }
 
+/* la siguiente canción de una carpeta de la nube: su enlace y, en memoria, su ruta «nube:» (sin tarjeta de «Abriendo») */
+static void do_resolve(const char *id, const char *name, u32 seq)
+{
+	char path[300];
+	snprintf(path, sizeof path, "/me/drive/items/%s", id);
+	long code = 0;
+	cJSON *j = graph_json(path, &code);
+	const cJSON *u = item_dl_url(j, id), *sz = cJSON_GetObjectItemCaseSensitive(j, "size");
+	char np[300] = "";
+	bool ok = cJSON_IsString(u) && cJSON_IsNumber(sz) && nf_open_url(u->valuestring, (u64)sz->valuedouble, name, np, sizeof np);
+	cJSON_Delete(j);
+	util_log("nube: siguiente canción %s -> %s", name, ok ? np : "mal");
+	lock();
+	if (C.res_seq == seq) {
+		util_strlcpy(C.res_path, ok ? np : "", sizeof C.res_path);
+		C.res_st = ok ? 2 : 3;
+	}
+	unlock();
+}
+
 static bool push_full(int type, const char *a, const char *b, const char *c, bool dir)
 {
 	bool up = J_IS_UP(type);
@@ -1634,6 +1657,7 @@ static void thread_main(void *arg)
 		case J_DLTO: do_download_to(j.a, j.b, j.c, j.dir); break;
 		case J_OPEN: do_open(j.a, j.b, j.c); break;
 		case J_STREAM: do_stream(j.a, j.b, j.dir); break;
+		case J_RESOLVE: do_resolve(j.a, j.b, (u32)strtoul(j.c, NULL, 10)); break;
 		}
 		lock();
 		C.info.busy = C.nq > 0;
@@ -1977,6 +2001,32 @@ bool cloud_open_stream(const CloudItem *it, bool wait_full)
 	}
 	unlock();
 	return !busy && push_full(J_STREAM, it->id, it->name, NULL, wait_full);
+}
+
+int cloud_resolve(const char *id, const char *name)
+{
+	lock();
+	u32 seq = ++C.res_seq;
+	C.res_st = 1;
+	C.res_path[0] = 0;
+	unlock();
+	char c[16];
+	snprintf(c, sizeof c, "%lu", (unsigned long)seq);
+	if (!push_full(J_RESOLVE, id, name, c, false)) {
+		C.res_st = 3;
+		return -1;
+	}
+	return (int)seq;
+}
+
+int cloud_resolve_poll(int ticket, char *out, size_t n)
+{
+	lock();
+	int r = C.res_seq != (u32)ticket ? -1 : C.res_st == 2 ? 1 : C.res_st == 3 ? -1 : 0;
+	if (r == 1)
+		util_strlcpy(out, C.res_path, n);
+	unlock();
+	return r;
 }
 
 bool cloud_open(const CloudItem *it, const char *sd_dir)

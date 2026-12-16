@@ -84,7 +84,6 @@ u32 __stacksize__ = 256 * 1024;
 static float g_body_y = CARD_Y + MINI_H + 8; // lo de en medio, entre la tira y la tarjeta de la SD (sin la tira, desde arriba)
 #define BODY_Y   g_body_y
 #define BODY_B   (SCR_H - 8 - SDB_H - 6)
-static float g_info_ymax = 1e9f; // info_row: las filas que no caben (las menos importantes van al final) no se dibujan
 
 // hoja del botón central (ver qa_draw)
 static struct {
@@ -153,6 +152,13 @@ static struct {
 	bool mo, mo_just; // opciones de lo seleccionado
 	float mo_anim;
 	int mo_sel;
+	char top_id[64];  // arriba: lo que se enseña (al cambiar, entra con un desliz)
+	float top_k;
+	float enter, push; // la entrada de la lista (escalonada) y por qué lado llega (1 al entrar, -1 al salir)
+	int depth;
+	char folder[64];  // la carpeta de la que es la entrada
+	float hl_y, hl_for; // el resaltado que se desliza hasta la elegida
+	bool was_loading;
 } CLU;
 
 // portapapeles de la nube: lo copiado o cortado en OneDrive. Se pega en otra carpeta de la nube (copiar o
@@ -408,73 +414,6 @@ static bool sd_space(u64 *fr, u64 *tot)
 	}
 	*fr = f, *tot = t;
 	return ok;
-}
-
-// la tarjeta de la SD, al pie de la pantalla de arriba: lo libre y una barra con lo usado.
-// Si algo se está guardando en la SD, una marca más clara muestra lo que ocupará al terminar
-static int visible_xfers(const Xfer **out, int max);
-static void sd_bar(float a)
-{
-	static u64 fr, tot;
-	static float t = -100;
-	if (g_time - t > 3) {
-		t = g_time;
-		if (!sd_space(&fr, &tot))
-			fr = tot = 0;
-	}
-	float x = CARD_X, y = SCR_H - 8 - SDB_H, w = CARD_W;
-	bool low = tot && fr < 512ull * 1024 * 1024, warn = tot && fr < tot / 10;
-	u32 c = low ? T.danger : warn ? T.warn : T.accent;
-	draw_shadow(x, y + 3, w, SDB_H, 14, col_alpha(T.shadow, a));
-	draw_surface(x, y, w, SDB_H, 14, a);
-	if (low)
-		draw_rrect_outline(x, y, w, SDB_H, 14, 1, col_alpha(T.danger, 0.45f * a));
-	// una tarjeta SD: esquina cortada y sus contactos
-	float ix = x + 14, iy = y + (SDB_H - 18) / 2;
-	draw_rrect(ix, iy, 14, 18, 2.5f, col_alpha(c, a));
-	draw_tri(ix + 8, iy - 0.5f, ix + 14.5f, iy - 0.5f, ix + 14.5f, iy + 6, T.surface);
-	for (int k = 0; k < 3; k++)
-		draw_rect(ix + 3 + k * 3, iy + 3, 1.6f, 4, T.surface);
-	float lx = ix + 26, rx = x + w - 14, bw = rx - lx;
-	float ty = y + 9;
-	if (!tot) {
-		text_draw(_("Tarjeta SD"), lx, ty, TS_SUB, col_alpha(T.text, a));
-		text_draw_right(_("No se puede leer el espacio disponible"), rx, ty, TS_SUB, col_alpha(T.text3, a));
-		return;
-	}
-	char fs[24], ts[24], r1[48], r2[48];
-	util_fmt_size(fs, sizeof fs, fr);
-	util_fmt_size(ts, sizeof ts, tot);
-	snprintf(r1, sizeof r1, _("%s libres"), fs);
-	snprintf(r2, sizeof r2, _("de %s"), ts);
-	float w2 = text_width(r2, TS_SUB);
-	text_draw_right(r2, rx, ty, TS_SUB, col_alpha(T.text3, a));
-	text_draw_right(r1, rx - w2 - 5, ty, TS_SUB, col_alpha(low ? T.danger : T.text, a));
-	text_draw(low ? _("Espacio disponible bajo") : _("Tarjeta SD"), lx, ty, TS_SUB, col_alpha(low ? T.danger : T.text, a));
-	// la barra: lo usado
-	float by = y + SDB_H - 15, bh = 6;
-	float used = (float)((double)(tot - fr) / tot);
-	// lo que aún falta por guardar de lo que está en curso
-	float extra = 0;
-	const Xfer *xs[4];
-	int nx = visible_xfers(xs, 4);
-	for (int i = 0; i < nx; i++)
-		if (xs[i]->st == XS_RUNNING && xs[i]->kind != XF_DOWNLOAD && xs[i]->kind != XF_INSTALL && xs[i]->total > xs[i]->done)
-			extra += (float)((double)(xs[i]->total - xs[i]->done) / tot);
-	draw_rrect(lx, by, bw, bh, bh / 2, col_alpha(T.surface2, a));
-	if (extra > 0)
-		draw_rrect(lx, by, fmaxf(bh, bw * clampf(used + extra, 0, 1)), bh, bh / 2, col_alpha(c, 0.35f * a));
-	float fw = fmaxf(bh, bw * clampf(used, 0, 1));
-	if (low || warn)
-		draw_rrect(lx, by, fw, bh, bh / 2, col_alpha(c, a));
-	else {
-		gfx_clip(lx, by, fw, bh);
-		draw_circle(lx + bh / 2, by + bh / 2, bh / 2, col_alpha(T.accent, a));
-		draw_grad_h(lx + bh / 2, by, bw - bh, bh, col_alpha(T.accent, a), col_alpha(T.accent2, a));
-		draw_circle(lx + bw - bh / 2, by + bh / 2, bh / 2, col_alpha(T.accent2, a));
-		gfx_clip_off();
-		draw_circle(lx + fw - bh / 2, by + bh / 2, bh / 2, col_alpha(col_lerp(T.accent, T.accent2, clampf((fw - bh / 2) / bw, 0, 1)), a));
-	}
 }
 
 static void brand_bar(float x, float y, float w, float h, float frac)
@@ -1557,6 +1496,12 @@ static bool mu_on(void)
 	return MU.s.st == MU_PLAY || MU.s.st == MU_PAUSE;
 }
 
+// ¿suena de OneDrive? (la primera de una carpeta o las siguientes, que se piden al llegarles el turno)
+static bool mu_cloud(void)
+{
+	return nf_is(MU.s.name) || !strncmp(MU.s.name, "od:", 3);
+}
+
 // ---- moverse por la canción con el Circle Pad (de lado): mientras se mueve, una marca recorre la canción (más
 // deprisa cuanto más se inclina); al soltarlo, se salta ahí. Hasta que el reproductor llega, se enseña la marca
 static struct {
@@ -1626,10 +1571,10 @@ static void music_top(float a)
 	char head[160];
 	bool scs = !strncmp(MU.s.name, "sc:", 3);
 	if (MU.s.loading)
-		snprintf(head, sizeof head, _("Cargando · %s"), "SoundCloud");
+		snprintf(head, sizeof head, _("Cargando · %s"), mu_cloud() ? "OneDrive" : "SoundCloud");
 	else
 		snprintf(head, sizeof head, MU.s.st == MU_PAUSE ? _("En pausa · %s") : _("Reproduciendo · %s"),
-		         scs ? "SoundCloud" : nf_is(MU.s.name) ? "OneDrive" : d && d[1] ? d + 1 : "SD");
+		         scs ? "SoundCloud" : mu_cloud() ? "OneDrive" : d && d[1] ? d + 1 : "SD");
 	text_draw_clip(head, rx, y, rw, TS_SUB, col_alpha(MU.s.st == MU_PAUSE ? T.text3 : T.accent, a));
 	y += 15;
 	bool liked_now = !strncmp(MU.s.name, "sc:", 3) && scl_liked(MU.s.name + 3);
@@ -3786,12 +3731,12 @@ static void dl_recent_top(void)
 static void explain_top(float a, IconId ic, u32 col, const char *title, const char *desc, const char *foot, u32 fc);
 static int sheet_list(bool *open, bool *just, float *anim, int *sel, const char *title, const IconId *ic, const char *const *lab,
                       const u32 *col, int n);
-static float info_row(float x, float y, float w, const char *k, const char *v, u32 vc, float a);
 static int segmented(float x, float y, float w, float h, const char *const *opts, int n, int cur, bool focus);
 
 static void cl_open(void)
 {
 	CLU.open = true;
+	CLU.enter = 0, CLU.push = 1, CLU.hl_for = -1, CLU.top_id[0] = 0; // (entra desde la derecha)
 	if (!CLU.it)
 		CLU.it = malloc(sizeof(CloudItem) * 400);
 	cloud_get(&CLU.info);
@@ -3836,591 +3781,10 @@ static const char *cl_err_text(const char *e)
 	return _("Microsoft no respondió como se esperaba. Inténtalo de nuevo.");
 }
 
-static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
-{
-	const char *dot = strrchr(c->name, '.');
-	const char *ext = dot ? dot + 1 : "";
-	if (c->dir) {
-		const char *aid = cloud_app_folder_id(); // (la de la app, por su id: aunque se le cambie el nombre)
-		bool app = aid[0] ? !strcmp(c->id, aid) : (!strcmp(c->name, "i3DS") || !strcmp(c->name, "Cloud3DS")); // (la de OneDrive: con el nombre nuevo o, hasta que se cambie, el de antes)
-		*ic = app ? IC_CLOUD : IC_FOLDER, *col = app ? T.accent : T.warn;
-	} else if (is_cia_ext(ext) || !strcasecmp(ext, "3dsx"))
-		*ic = IC_GEM, *col = T.ok;
-	else if (!strcasecmp(ext, "png") || !strcasecmp(ext, "jpg") || !strcasecmp(ext, "jpeg") || !strcasecmp(ext, "bmp") || !strcasecmp(ext, "gif"))
-		*ic = IC_IMAGE, *col = T.accent2;
-	else if (!strcasecmp(ext, "zip") || !strcasecmp(ext, "7z") || !strcasecmp(ext, "rar"))
-		*ic = IC_ARCHIVE, *col = T.warn;
-	else if (!strcasecmp(ext, "mp3") || !strcasecmp(ext, "ogg") || !strcasecmp(ext, "wav"))
-		*ic = IC_SPEAKER, *col = T.accent;
-	else
-		*ic = IC_FILE, *col = T.text2;
-}
-
-
-// arriba, con «Copia en la nube» abierta: el estado (como iCloud) y lo que hay pendiente
-static void cl_backups_top(void)
-{
-	const CloudInfo *ci = &CLU.info;
-	float y0 = BODY_Y, h = SCR_H - 8 - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
-	draw_surface(CARD_X, y0, CARD_W, h, 16, 1);
-	const float X = CARD_X + 16, W = CARD_W - 32;
-	bool err = ci->sync_fail || !strcmp(ci->err, "backup"), on = ci->caps || ci->saves;
-	u32 sc = err ? T.danger : ci->syncing ? T.accent : on ? T.ok : T.text3;
-	float y = y0 + 14;
-	draw_circle(X + 20, y + 20, 20, col_alpha(sc, 0.16f));
-	float pa = ci->syncing && !G.a11y_motion ? 0.65f + 0.35f * sinf(g_time * 4) : 1;
-	draw_icon(ci->syncing ? IC_UPLOAD : IC_CLOUD, X + 20, y + 20, 20, col_alpha(sc, pa));
-	float tx = X + 52, tw = X + W - tx;
-	const char *t1 = err ? _("La última subida no terminó") : ci->syncing ? _("Subiendo a OneDrive") : on ? _("Todo está al día") : _("Copia automática desactivada");
-	text_draw_clip(t1, tx, y + 3, tw, TS_TITLE, T.text);
-	char sub[220];
-	if (err)
-		util_strlcpy(sub, _("Se volverá a intentar. Comprueba el Wi-Fi y el espacio de OneDrive."), sizeof sub);
-	else if (ci->syncing && ci->sync_name[0])
-		util_strlcpy(sub, ci->sync_name, sizeof sub);
-	else if (ci->caps && ci->saves)
-		util_strlcpy(sub, _("Las capturas nuevas y las copias de tus partidas se suben solas a la carpeta i3DS de OneDrive."), sizeof sub);
-	else if (ci->caps)
-		util_strlcpy(sub, _("Cada captura nueva que hagas desde el menú de Rosalina se sube a /i3DS/Capturas."), sizeof sub);
-	else if (ci->saves)
-		util_strlcpy(sub, _("Las copias de partidas de Checkpoint y JKSM se suben solas a /i3DS/Partidas."), sizeof sub);
-	else
-		util_strlcpy(sub, _("Actívala abajo para guardar tus capturas y tus partidas en OneDrive."), sizeof sub);
-	int nl = text_wrap_lines(sub, tw, TS_SUB, 3, tx, y + 3 + text_lineh(TS_TITLE) + 2, T.text3, true);
-	y += fmaxf(44, 3 + text_lineh(TS_TITLE) + 2 + nl * text_lineh(TS_SUB)) + 10;
-	draw_rect(X, y, W, 1, T.divider);
-	y += 10;
-	bool any = false;
-	for (int r = 0; r < 3; r++) {
-		char l[80];
-		const char *l2;
-		IconId ic;
-		if (r == 0 && ci->caps_queue > 0) {
-			snprintf(l, sizeof l, ci->caps_queue == 1 ? _("1 captura nueva") : _("%d capturas nuevas"), ci->caps_queue);
-			l2 = _("Subiendo a /i3DS/Capturas/"), ic = IC_CAMERA;
-		} else if (r == 1 && ci->saves_queue > 0) {
-			snprintf(l, sizeof l, ci->saves_queue == 1 ? _("1 archivo de partidas") : _("%d archivos de partidas"), ci->saves_queue);
-			l2 = _("Copiando a /i3DS/Partidas/"), ic = IC_GAMEPAD;
-		} else if (r == 2 && ci->sync_left > 0) {
-			snprintf(l, sizeof l, ci->sync_left == 1 ? _("1 subida en cola") : _("%d subidas en cola"), ci->sync_left);
-			l2 = _("Puedes seguir usando la app mientras tanto"), ic = IC_UPLOAD;
-		} else
-			continue;
-		any = true;
-		draw_rrect(X, y, 34, 34, 9, col_alpha(T.accent, 0.18f));
-		draw_icon(ic, X + 17, y + 17, 18, T.accent);
-		text_draw_clip(l, X + 46, y + 2, W - 46, TS_SUB, T.text);
-		text_draw_clip(l2, X + 46, y + 4 + text_lineh(TS_SUB), W - 46, TS_SUB, T.text3);
-		y += 42;
-	}
-	if (ci->saves && !ci->saves_found && !ci->saves_queue)
-		text_wrap_lines(_("No hay copias de Checkpoint ni de JKSM en la SD. Cuando hagas una con esas apps, se subirá sola."), W, TS_SUB, 3, X, y, T.text2, true);
-	else if (!any)
-		text_wrap_lines(_("No hay elementos pendientes."), W, TS_SUB, 2, X, y, T.text2, true);
-	toast_draw_top();
-}
-
-static void cl_top(void)
-{
-	draw_header();
-	cl_refresh();
-	g_body_y = CARD_Y; // (como las demás aplicaciones: sin la tira del servidor, la pantalla de arriba entera)
-	const CloudInfo *ci = &CLU.info;
-	if (CLU.bk && ci->st == CLS_ON) {
-		cl_backups_top();
-		return;
-	}
-	if (ci->st == CLS_CODE) { // el QR y el código, a lo grande (debajo de la tira)
-		float y0 = BODY_Y, h = SCR_H - 8 - y0;
-		draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
-		draw_surface(CARD_X, y0, CARD_W, h, 16, 1);
-		const float QS = h - 32;
-		draw_qr(ci->verify, CARD_X + 16, y0 + 16, QS, 1);
-		float rx = CARD_X + 16 + QS + 18, rw = CARD_X + CARD_W - 16 - rx, y = y0 + 16;
-		text_draw_clip(_("Conecta tu OneDrive"), rx, y, rw, TS_TITLE, T.text);
-		y += text_lineh(TS_TITLE) + 4;
-		y += text_wrap_lines(_("Escanea el QR con el móvil y entra con tu cuenta de Microsoft. Cuando te lo pida, escribe este código:"), rw, TS_SUB, 4, rx, y, T.text2, true) *
-		         text_lineh(TS_SUB) + 8;
-		float cw = text_width(ci->user_code, 0.72f) + 20;
-		draw_rrect(rx, y, fminf(cw, rw), text_lineh(0.72f) + 10, 10, T.bg);
-		text_draw(ci->user_code, rx + 10, y + 5, 0.72f, T.accent);
-		y += text_lineh(0.72f) + 16;
-		const char *v = strstr(ci->verify, "://");
-		char pc[160];
-		snprintf(pc, sizeof pc, _("O en el PC: %s"), v ? v + 3 : ci->verify);
-		u64 now = util_ms();
-		int mins = ci->code_until > now ? (int)((ci->code_until - now) / 60000) + 1 : 0;
-		char w[96];
-		snprintf(w, sizeof w, _("Pendiente de confirmación en el móvil · caduca en %d min"), mins);
-		int nl = text_wrap_lines(w, rw - 16, TS_SUB, 2, 0, 0, 0, false);
-		float wy = y0 + h - 10 - nl * text_lineh(TS_SUB);
-		// «O en el PC», en lo que quede entre el código y la espera (sin pisarla)
-		int pl = (int)((wy - 6 - y) / text_lineh(TS_SUB));
-		if (pl > 0)
-			text_wrap_lines(pc, rw, TS_SUB, pl < 2 ? pl : 2, rx, y, T.text3, true);
-		draw_arc(rx + 6, wy + text_lineh(TS_SUB) / 2, 5, 1.6f, g_time * 6, g_time * 6 + 4.2f, T.accent);
-		text_wrap_lines(w, rw - 16, TS_SUB, 2, rx + 16, wy, T.text3, true);
-		toast_draw_top();
-		return;
-	}
-	if (ci->st == CLS_ON) {
-		// abajo, la cuenta y su espacio (donde en el resto va la tarjeta de la SD)
-		float h = SDB_H, y = SCR_H - 8 - h;
-		draw_shadow(CARD_X, y + 3, CARD_W, h, 14, T.shadow);
-		draw_surface(CARD_X, y, CARD_W, h, 14, 1);
-		draw_circle(CARD_X + 26, y + h / 2, 13, T.fill);
-		char ini[8] = "?";
-		const char *src = ci->name[0] ? ci->name : ci->email;
-		if (src[0])
-			snprintf(ini, sizeof ini, "%.*s", utf8_len((u8)src[0]), src);
-		text_draw_center(ini, CARD_X + 26, y + h / 2 - text_lineh(TS_BODY) / 2, TS_BODY, T.on_fill);
-		float lx = CARD_X + 48, rx = CARD_X + CARD_W - 14;
-		char acc[200], fr[24], tot[24], r1[48];
-		snprintf(acc, sizeof acc, "OneDrive · %s", ci->email[0] ? ci->email : ci->name);
-		util_fmt_size(fr, sizeof fr, ci->total > ci->used ? ci->total - ci->used : 0);
-		util_fmt_size(tot, sizeof tot, ci->total);
-		snprintf(r1, sizeof r1, _("%s libres"), fr);
-		float w2 = text_width(tot, TS_SUB) + 4;
-		if (ci->total) {
-			text_draw_right(tot, rx, y + 9, TS_SUB, T.text3);
-			text_draw_right(r1, rx - w2 - 4, y + 9, TS_SUB, T.text);
-		}
-		text_draw_clip(acc, lx, y + 9, rx - lx - (ci->total ? text_width(r1, TS_SUB) + w2 + 14 : 0), TS_SUB, T.text);
-		float bw = rx - lx, by = y + h - 15;
-		draw_rrect(lx, by, bw, 6, 3, T.surface2);
-		if (ci->total)
-			draw_rrect(lx, by, fmaxf(6, bw * clampf((float)((double)ci->used / ci->total), 0, 1)), 6, 3, T.accent);
-		// lo marcado, en medio
-		float y0 = BODY_Y, hh = BODY_B - y0;
-		draw_shadow(CARD_X, y0 + 3, CARD_W, hh, 16, T.shadow);
-		draw_surface(CARD_X, y0, CARD_W, hh, 16, 1);
-		const float X = CARD_X + 14, W = CARD_W - 28;
-		const CloudItem *c = CLU.n && CLU.l.sel < CLU.n ? &CLU.it[CLU.l.sel] : NULL;
-		if (!c) {
-			draw_icon(IC_CLOUD, TOP_W / 2, y0 + hh / 2 - 12, 26, T.text3);
-			text_draw_center(CLU.loading ? _("Cargando…") : ci->err[0] ? cl_err_text(ci->err) : _("Carpeta vacía"), TOP_W / 2, y0 + hh / 2 + 10,
-			                 TS_SUB, ci->err[0] ? T.danger : T.text3);
-		} else {
-			IconId ic;
-			u32 col;
-			cl_item_icon(c, &ic, &col);
-			const float PS = hh - 20;
-			draw_rrect(X - 4, y0 + 10, PS, PS, 12, T.surface2);
-			draw_icon(ic, X - 4 + PS / 2, y0 + 10 + PS / 2, 34, col);
-			float rx2 = X - 4 + PS + 14, rw = X + W - rx2, yy = y0 + 11;
-			text_draw_clip(c->name, rx2, yy, rw, TS_TITLE, T.text);
-			yy += text_lineh(TS_TITLE) + 5;
-			char v[96];
-			if (c->dir) {
-				snprintf(v, sizeof v, c->children == 1 ? _("1 elemento") : _("%d elementos"), c->children);
-				yy = info_row(rx2, yy, rw, _("Contenido"), v, T.text2, 1);
-			} else {
-				util_fmt_size(v, sizeof v, c->size);
-				yy = info_row(rx2, yy, rw, _("Tamaño"), v, T.text2, 1);
-			}
-			if (c->mtime[0]) {
-				snprintf(v, sizeof v, "%.10s %.5s", c->mtime, c->mtime + 11);
-				yy = info_row(rx2, yy, rw, _("Modificado"), v, T.text2, 1);
-			}
-			char hint[96];
-			if (c->dir)
-				snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_A, _("Abrir"), GLYPH_Y, _("Opciones"));
-			else
-				snprintf(hint, sizeof hint, "%s %s", GLYPH_A, _("Opciones"));
-			text_draw_right(hint, X + W, y0 + hh - 10 - text_lineh(TS_SUB), TS_SUB, T.text2);
-		}
-		toast_draw_top();
-		return;
-	}
-	// sin conectar (o sin configurar)
-	if (ci->st == CLS_NOCFG)
-		explain_top(1, IC_CLOUD, T.text3, _("Nube"), _("Esta versión de prueba aún no tiene configurada la conexión con Microsoft."), NULL, 0);
-	else
-		explain_top(1, IC_CLOUD, T.accent, _("Conecta tu OneDrive"),
-		            _("Tus archivos de OneDrive en la consola, con subida automática de tus capturas. Se conecta con un QR y un código, sin contraseñas."),
-		            ci->err[0] ? cl_err_text(ci->err) : _("Solo es necesario una vez: el permiso se guarda y se renueva automáticamente."), ci->err[0] ? T.danger : T.text3);
-	sd_bar(1);
-	toast_draw_top();
-}
-
 static const char *cl_parent(void) // la carpeta que se ve, para subir, crear o pegar ("root": la raíz)
 {
 	const char *id = cloud_folder_id();
 	return id[0] ? id : "root";
-}
-
-static void cl_options(void)
-{
-	// opciones de un elemento
-	const CloudItem *c = CLU.om_item >= 0 && CLU.om_item < CLU.n ? &CLU.it[CLU.om_item] : NULL;
-	if (!c && CLU.om)
-		CLU.om = false;
-	IconId ic[8];
-	const char *lab[8];
-	u32 col[8];
-	int act[8], n = 0;
-	if (c && c->dir)
-		ic[n] = IC_FOLDER, lab[n] = _("Abrir"), col[n] = T.text, act[n++] = 0;
-	ic[n] = IC_DOWNLOAD, lab[n] = _("Descargar a la SD"), col[n] = T.ok, act[n++] = 1;
-	ic[n] = IC_DUP, lab[n] = _("Copiar"), col[n] = T.text, act[n++] = 3;
-	ic[n] = IC_FOLDER, lab[n] = _("Cortar"), col[n] = T.text, act[n++] = 4;
-	ic[n] = IC_PEN, lab[n] = _("Cambiar el nombre"), col[n] = T.text, act[n++] = 5;
-	ic[n] = IC_CHECK, lab[n] = _("Seleccionar varios"), col[n] = T.text, act[n++] = 6;
-	ic[n] = IC_TRASH, lab[n] = _("Eliminar"), col[n] = T.danger, act[n++] = 2;
-	int r = sheet_list(&CLU.om, &CLU.om_just, &CLU.om_anim, &CLU.om_sel, c ? c->name : "", ic, lab, col, n);
-	if (r >= 0 && c) {
-		if (act[r] == 0)
-			cloud_list(c->id, c->name);
-		else if (act[r] == 1) {
-			if (c->dir)
-				cloud_download_to(c, DL_DIR);
-			else
-				cloud_download(c); // (un .cia, a /cias, y se instala mientras baja)
-			toast_icon(c->dir ? _("Descargando la carpeta en Descargas (/Downloads)") : _("Descargando en Descargas (/Downloads)"), IC_DOWNLOAD, T.ok);
-		} else if (act[r] == 3 || act[r] == 4) {
-			fp_clear(); // un solo portapapeles: lo de Archivos se sustituye
-			CC.mode = act[r] == 3 ? CC_COPY : CC_CUT;
-			CC.n = 1;
-			CC.it[0] = *c;
-			toast_icon(act[r] == 3 ? _("Copiado. Pulsa X en otra carpeta de la Nube o en Archivos para pegarlo.") : _("Cortado. Pulsa X en otra carpeta de la Nube para pegarlo."),
-			           IC_DUP, T.accent2);
-		} else if (act[r] == 5)
-			CLU.want_ren = CLU.om_item + 1;
-		else if (act[r] == 6) {
-			memset(CLU.mark, 0, sizeof CLU.mark);
-			CLU.mark[CLU.om_item] = true;
-			CLU.ms = true;
-			util_strlcpy(CLU.ms_folder, cloud_folder_id(), sizeof CLU.ms_folder);
-		}
-		else {
-			char msg[260];
-			snprintf(msg, sizeof msg, _("«%s» irá a la papelera de tu OneDrive. Podrás recuperarlo desde la web de OneDrive."), c->name);
-			U.dlg_arg = CLU.om_item;
-			dialog_open(DLG_CLDEL, _("¿Eliminar de OneDrive?"), msg, _("Eliminar"), true);
-		}
-	}
-	// opciones de lo seleccionado
-	{
-		int mn = 0;
-		for (int i = 0; i < CLU.n; i++)
-			mn += CLU.ms && CLU.mark[i];
-		static const IconId mic[4] = {IC_DOWNLOAD, IC_DUP, IC_FOLDER, IC_TRASH};
-		const char *mlab[4] = {_("Descargar a la SD"), _("Copiar"), _("Cortar"), _("Eliminar")};
-		const u32 mcol[4] = {T.ok, T.text, T.text, T.danger};
-		char mt[48];
-		snprintf(mt, sizeof mt, mn == 1 ? _("1 seleccionado") : _("%d seleccionados"), mn);
-		int mr = sheet_list(&CLU.mo, &CLU.mo_just, &CLU.mo_anim, &CLU.mo_sel, mt, mic, mlab, mcol, 4);
-		if (mr >= 0 && mn) {
-			if (mr == 0) {
-				for (int i = 0; i < CLU.n; i++)
-					if (CLU.mark[i])
-						cloud_download_to(&CLU.it[i], DL_DIR);
-				toast_icon(_("Descargando en Descargas (/Downloads)"), IC_DOWNLOAD, T.ok);
-				CLU.ms = false;
-			} else if (mr == 1 || mr == 2) {
-				fp_clear();
-				CC.mode = mr == 1 ? CC_COPY : CC_CUT;
-				CC.n = 0;
-				for (int i = 0; i < CLU.n && CC.n < (int)(sizeof CC.it / sizeof CC.it[0]); i++)
-					if (CLU.mark[i])
-						CC.it[CC.n++] = CLU.it[i];
-				toast_icon(mr == 1 ? _("Copiado. Pulsa X en otra carpeta de la Nube o en Archivos para pegarlo.") : _("Cortado. Pulsa X en otra carpeta de la Nube para pegarlo."), IC_DUP,
-				           T.accent2);
-				CLU.ms = false;
-			} else {
-				char msg[200];
-				snprintf(msg, sizeof msg, mn == 1 ? _("1 elemento irá a la papelera de tu OneDrive. Podrás recuperarlo desde la web de OneDrive.")
-				                                  : _("%d elementos irán a la papelera de tu OneDrive. Podrás recuperarlos desde la web de OneDrive."),
-				         mn);
-				dialog_open(DLG_CLDELN, _("¿Eliminar de OneDrive?"), msg, _("Eliminar"), true);
-			}
-		}
-	}
-	// opciones de la cuenta
-	static const IconId hic[3] = {IC_SHIELD, IC_REFRESH, IC_LOGOUT};
-	const char *hlab[3] = {_("Copia en la nube"), _("Actualizar"), _("Desconectar OneDrive")};
-	const u32 hcol[3] = {T.ok, T.text, T.danger};
-	int hr = sheet_list(&CLU.hm, &CLU.hm_just, &CLU.hm_anim, &CLU.hm_sel, CLU.info.email[0] ? CLU.info.email : "OneDrive", hic, hlab, hcol, 3);
-	if (hr == 0)
-		CLU.bk = true, CLU.bk_sel = 0;
-	else if (hr == 1)
-		cloud_list(cloud_folder_id(), cloud_folder_name());
-	else if (hr == 2)
-		dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"), true);
-}
-
-// abajo: la copia en la nube (capturas y partidas solas, subir ahora) y desconectar
-static bool cl_backups_bottom(void)
-{
-	const CloudInfo *ci = &CLU.info;
-	tab_header(_("Copia en la nube"), true);
-	bool back = tap(0, 0, 200, VIEW_Y) || (g_kdown & KEY_B);
-	const int N = 4;
-	if (g_krepeat & KEY_DOWN)
-		CLU.bk_sel = CLU.bk_sel < N - 1 ? CLU.bk_sel + 1 : CLU.bk_sel;
-	if (g_krepeat & KEY_UP)
-		CLU.bk_sel = CLU.bk_sel > 0 ? CLU.bk_sel - 1 : 0;
-	const float RH = 38;
-	static const IconId ic[4] = {IC_CAMERA, IC_GAMEPAD, IC_UPLOAD, IC_LOGOUT};
-	const u32 col[4] = {T.accent, T.ok, T.warn, T.danger};
-	for (int i = 0; i < N; i++) {
-		float y = VIEW_Y + 2 + i * RH;
-		bool p = touch_in(6, y, BOT_W - 12, RH), tg = i < 2;
-		if (CLU.bk_sel == i || p)
-			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, p && CLU.bk_sel != i ? T.surface2 : T.surface);
-		draw_circle(27, y + RH / 2, 13, col_alpha(col[i], 0.18f));
-		draw_icon(ic[i], 27, y + RH / 2, 14, col[i]);
-		float tx = 50, tw = BOT_W - 64;
-		const char *t = i == 0 ? _("Subir las capturas nuevas") : i == 1 ? _("Copiar las partidas") : i == 2 ? _("Subir ahora") : _("Desconectar OneDrive");
-		char sb[200];
-		if (i == 0)
-			snprintf(sb, sizeof sb, "%s", ci->caps ? _("Al instante, en /i3DS/Capturas") : _("Desactivado"));
-		else if (i == 1)
-			snprintf(sb, sizeof sb, "%s", ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"));
-		else if (i == 2)
-			snprintf(sb, sizeof sb, "%s", _("Sube lo que haya pendiente"));
-		else
-			snprintf(sb, sizeof sb, _("%s · Tus archivos permanecen en la nube"), ci->email[0] ? ci->email : ci->name);
-		text_draw_clip(t, tx, y + 3, tw - (tg ? 44 : 0), TS_BODY, i == 3 ? col_lerp(T.danger, T.text, 0.35f) : T.text);
-		g_clip_ell = true;
-		text_draw_clip(sb, tx, y + 20, tw - (tg ? 44 : 0), TS_SUB, T.text3);
-		g_clip_ell = false;
-		if (tg)
-			toggle(BOT_W - 52, y + (RH - 20) / 2, (i == 0 ? ci->caps : ci->saves) ? 1 : 0);
-		bool go = tap(6, y, BOT_W - 12, RH);
-		if (go)
-			CLU.bk_sel = i;
-		go = go || (CLU.bk_sel == i && (g_kdown & KEY_A));
-		if (!go)
-			continue;
-		if (i == 0) {
-			cloud_set_caps(!ci->caps);
-			CLU.info.caps = !ci->caps;
-		} else if (i == 1) {
-			bool on = !ci->saves;
-			cloud_set_saves(on);
-			CLU.info.saves = on;
-			if (on)
-				toast_icon(_("Copia de partidas activada"), IC_GAMEPAD, T.ok);
-		} else if (i == 2) {
-			cloud_backup_now();
-			toast_icon(_("Subiendo lo pendiente a OneDrive"), IC_UPLOAD, T.ok);
-		} else
-			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
-			            true);
-	}
-	if (back)
-		CLU.bk = false;
-	return back;
-}
-
-static void cl_bottom(void)
-{
-	cl_refresh();
-	const CloudInfo *ci = &CLU.info;
-	bool sheet = CLU.om || CLU.hm || CLU.mo || g_dialog.open;
-	u32 kd = g_kdown, kr = g_krepeat;
-	Touch tc = g_touch;
-	if (sheet) {
-		g_kdown = g_krepeat = 0;
-		memset(&g_touch, 0, sizeof g_touch);
-	}
-	bool close = false;
-	if (ci->st != CLS_ON)
-		CLU.bk = false;
-	if (ci->st == CLS_ON && CLU.bk)
-		cl_backups_bottom();
-	else if (ci->st == CLS_ON) {
-		const char *fname = cloud_folder_name();
-		bool sub = cloud_depth() > 1;
-		if (CLU.ms && strcmp(CLU.ms_folder, cloud_folder_id()))
-			CLU.ms = false; // (otra carpeta: la selección era de la anterior)
-		int mn = 0;
-		for (int i = 0; i < CLU.n && CLU.ms; i++)
-			mn += CLU.mark[i];
-		char mt[48];
-		snprintf(mt, sizeof mt, mn == 1 ? _("1 seleccionado") : _("%d seleccionados"), mn);
-		tab_header_w(CLU.ms ? mt : sub ? fname : "OneDrive", true, 170);
-		// a la derecha: carpeta nueva y opciones de la cuenta
-		float hx = BOT_W - 24, hy = 16, px = hx - 32;
-		if (CLU.ms) { // seleccionando: las opciones de lo elegido (también con Y); B deja de seleccionar
-			draw_circle(hx, hy, 12, touch_in(hx - 14, hy - 14, 28, 28) ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
-			draw_icon(IC_DOTS, hx, hy, 14, T.on_fill);
-			if ((hdr_hit(hx - 13, hy - 13, 26, 26) || (g_kdown & KEY_Y)) && mn)
-				CLU.mo = CLU.mo_just = true, CLU.mo_sel = 0;
-			else if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
-				CLU.ms = false;
-			g_kdown &= ~(KEY_B | KEY_Y | KEY_X);
-		}
-		bool clip = !CLU.ms && (CC.mode || fp_count());
-		if (!CLU.ms) {
-			draw_circle(hx, hy, 12, touch_in(hx - 14, hy - 14, 28, 28) ? T.surface2 : T.surface);
-			draw_icon(IC_DOTS, hx, hy, 14, T.text2);
-			draw_circle(px, hy, 12, touch_in(px - 14, hy - 14, 28, 28) ? col_lerp(T.accent, T.text, 0.15f) : T.accent);
-			draw_icon(IC_PLUS, px, hy, 13, T.on_fill);
-			bool h_new = hdr_hit(px - 13, hy - 13, 26, 26), h_acc = hdr_hit(hx - 13, hy - 13, 26, 26);
-			if (h_acc)
-				CLU.hm = CLU.hm_just = true, CLU.hm_sel = 0;
-			else if (h_new || (!clip && (g_kdown & KEY_X)))
-				CLU.want_mkdir = true;
-			else if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B)) {
-				if (sub)
-					cloud_up();
-				else
-					close = true;
-			}
-		}
-		const float RH = 40;
-		g_list_bar = clip ? 42 : 0;
-		list_update(&CLU.l, CLU.n, RH);
-		g_list_bar = 0;
-		gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-		if (!CLU.n) {
-			if (CLU.loading) {
-				draw_arc(BOT_W / 2, VIEW_Y + 70, 10, 2.5f, g_time * 6, g_time * 6 + 4.2f, T.accent);
-				text_draw_center(_("Cargando…"), BOT_W / 2, VIEW_Y + 92, TS_SUB, T.text3);
-			} else
-				empty_state(IC_CLOUD, ci->err[0] ? _("No se pudo cargar") : _("Carpeta vacía"),
-				            ci->err[0] ? cl_err_text(ci->err) : _("Copia un elemento en Archivos y pégalo aquí con X, o crea una carpeta con «+»."));
-		}
-		for (int i = 0; i < CLU.n; i++) {
-			float y = VIEW_Y + i * RH - CLU.l.off;
-			if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
-				continue;
-			const CloudItem *c = &CLU.it[i];
-			bool was = CLU.l.sel == i;
-			bool t = row(&CLU.l, i, y, RH);
-			if (!U.buttons && CLU.l.sel == i)
-				draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, T.surface);
-			IconId ic;
-			u32 col;
-			cl_item_icon(c, &ic, &col);
-			draw_rrect(14, y + (RH - 26) / 2, 26, 26, 8, col_alpha(col, 0.16f));
-			draw_icon(ic, 27, y + RH / 2, 14, col);
-			g_clip_ell = CLU.l.sel != i;
-			text_draw_clip(c->name, 50, y + 5, BOT_W - 90, TS_BODY, T.text);
-			char sb[96];
-			if (c->dir)
-				snprintf(sb, sizeof sb, c->children == 1 ? _("Carpeta · 1 elemento") : _("Carpeta · %d elementos"), c->children);
-			else {
-				char sz[24];
-				util_fmt_size(sz, sizeof sz, c->size);
-				snprintf(sb, sizeof sb, "%s · %.10s", sz, c->mtime);
-			}
-			text_draw_clip(sb, 50, y + 22, BOT_W - 90, TS_SUB, T.text3);
-			g_clip_ell = false;
-			if (CLU.ms) { // seleccionando: su casilla; tocar o A la marca o la desmarca
-				bool on = CLU.mark[i];
-				draw_circle(BOT_W - 26, y + RH / 2, 10, on ? T.accent : T.surface2);
-				if (on)
-					draw_icon(IC_CHECK, BOT_W - 26, y + RH / 2, 12, T.on_fill);
-				if (t || activate(&CLU.l, i))
-					CLU.mark[i] = !on;
-				continue;
-			}
-			if (CLU.l.sel == i) { // ⋮ en la marcada
-				draw_circle(BOT_W - 26, y + RH / 2, 11, col_alpha(T.accent, 0.3f));
-				draw_icon(IC_DOTS, BOT_W - 26, y + RH / 2, 14, T.accent);
-			}
-			bool open = (t && was) || activate(&CLU.l, i);
-			if (t && was && g_touch.px > BOT_W - 44) // el ⋮
-				CLU.om = CLU.om_just = true, CLU.om_sel = 0, CLU.om_item = i;
-			else if (open)
-				cl_open_item(i);
-		}
-		gfx_clip_off();
-		if ((g_kdown & KEY_Y) && CLU.n && !CLU.om && !CLU.ms)
-			CLU.om = CLU.om_just = true, CLU.om_sel = 0, CLU.om_item = CLU.l.sel;
-		// lo copiado (en la nube o en Archivos): «Pegar aquí», como en Archivos
-		if (clip) {
-			int cn = CC.mode ? CC.n : fp_count();
-			float y = SCR_H - 40, w = BOT_W - 20;
-			draw_shadow(10, y + 2, w, 30, 15, T.shadow);
-			draw_rrect(10, y, w, 30, 15, T.fill);
-			char t[96];
-			const char *what = CC.mode == CC_CUT ? _("Mover aquí") : CC.mode ? _("Pegar aquí") : _("Subir aquí");
-			if (cn > 1)
-				snprintf(t, sizeof t, "%s %s (%d)", GLYPH_X, what, cn);
-			else
-				snprintf(t, sizeof t, "%s %s", GLYPH_X, what);
-			text_draw_center(t, BOT_W / 2 - 30, y + (30 - text_lineh(0.46f)) / 2, 0.46f, T.on_fill);
-			draw_rect(BOT_W - 70, y + 6, 1, 18, col_alpha(T.on_fill, 0.4f));
-			text_draw_center(_("Vaciar"), BOT_W - 42, y + (30 - text_lineh(TS_SUB)) / 2, TS_SUB, T.on_fill);
-			if (tap(BOT_W - 70, y, 60, 30)) {
-				CC.mode = CC.n = 0;
-				fp_clear();
-			} else if ((g_kdown & KEY_X) || tap(10, y, w - 60, 30)) {
-				const char *par = cl_parent();
-				if (CC.mode) {
-					for (int k = 0; k < CC.n; k++)
-						CC.mode == CC_CUT ? cloud_move(&CC.it[k], par) : cloud_copy(&CC.it[k], par);
-					toast_icon(CC.mode == CC_CUT ? _("Moviendo a esta carpeta") : _("Copiando en esta carpeta. OneDrive puede tardar unos segundos."), IC_DUP, T.accent);
-					if (CC.mode == CC_CUT) // lo cortado ya no está donde estaba; lo copiado se puede volver a pegar
-						CC.mode = CC.n = 0;
-				} else {
-					int k = fp_upload(par);
-					char m[96];
-					snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Conectar > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
-					toast_icon(m, IC_UPLOAD, T.ok);
-				}
-			}
-		}
-	} else if (ci->st == CLS_CODE) {
-		tab_header(_("Nube"), true);
-		float x = 10, w = BOT_W - 20, y = VIEW_Y + 4;
-		draw_rrect(x, y, w, 96, 14, T.surface);
-		const char *st[3] = {_("Escanea el QR de arriba con el móvil"), _("Inicia sesión con tu cuenta de Microsoft (Outlook, Hotmail, Xbox…)"), NULL};
-		char s3[96];
-		snprintf(s3, sizeof s3, _("Escribe el código %s y pulsa «Permitir»"), ci->user_code);
-		st[2] = s3;
-		for (int i = 0; i < 3; i++) {
-			float sy = y + 10 + i * 28;
-			draw_circle(x + 20, sy + 8, 8, col_lerp(T.surface2, T.accent, 0.25f));
-			char n[4];
-			snprintf(n, sizeof n, "%d", i + 1);
-			text_draw_center(n, x + 20, sy + 8 - text_lineh(TS_SUB) / 2, TS_SUB, T.accent);
-			text_wrap_lines(st[i], w - 46, TS_SUB, 2, x + 36, sy, T.text, true);
-		}
-
-		char cl[48];
-		snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cancelar"));
-		float by = y + 104;
-		draw_rrect(x, by, w, 30, 15, touch_in(x, by, w, 30) ? T.divider : T.surface2);
-		text_draw_center(cl, BOT_W / 2, by + 15 - text_lineh(TS_BODY) / 2, TS_BODY, T.text);
-		if (tap(x, by, w, 30) || tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
-			cloud_cancel();
-	} else {
-		tab_header(_("Nube"), true);
-		bool cfg = ci->st != CLS_NOCFG;
-		// de arriba abajo sin pisarse: la nube, el título, el texto (dos líneas) y el botón, que acaba
-		// por encima del botón redondo de la barra (sobresale QR_PAD)
-		float cy = VIEW_Y + 30;
-		draw_halo_col(BOT_W / 2, cy, 44, col_alpha(T.accent, 0.25f));
-		draw_icon(IC_CLOUD, BOT_W / 2, cy, 36, T.accent);
-		text_draw_center(cfg ? _("Conecta tu OneDrive") : _("Nube sin configurar"), BOT_W / 2, cy + 26, TS_TITLE, T.text);
-		wrap_center(cfg ? _("Conéctala con tu cuenta de Microsoft desde el móvil, mediante un código QR y un código de verificación.") : _("Falta el ID de la app de Microsoft en esta versión de prueba."),
-		            BOT_W / 2, cy + 48, 270, TS_SUB, 2, T.text3);
-		float bx = 40, bw = BOT_W - 80, by = SCR_H - TABBAR_H - QR_PAD - 6 - 32;
-		if (cfg) {
-			bool busy = ci->busy;
-			draw_rrect(bx, by, bw, 32, 16, busy ? T.surface2 : touch_in(bx, by, bw, 32) ? col_lerp(T.fill, T.text, 0.15f) : T.fill);
-			char b[64];
-			snprintf(b, sizeof b, "%s %s", GLYPH_A, busy ? _("Solicitando el código…") : _("Conectar"));
-			text_draw_center(b, BOT_W / 2, by + 16 - text_lineh(TS_BODY) / 2, TS_BODY, busy ? T.text3 : T.on_fill);
-			if (!busy && (tap(bx, by, bw, 32) || (g_kdown & KEY_A)))
-				cloud_connect();
-		}
-		if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
-			close = true;
-	}
-	if (sheet)
-		g_kdown = kd, g_krepeat = kr, g_touch = tc;
-	cl_options();
-	if (close)
-		CLU.open = false;
-	g_kdown = 0;
-	g_touch.up = false;
 }
 
 static void qrs_open(void);
@@ -6941,7 +6305,7 @@ static bool f_open_item(int vi)
 // ---- abrir lo de la nube como en Archivos: fotos y textos en el visor, música en el reproductor, páginas en el
 // navegador, ZIP en su hoja y CIA instalándose. Se baja primero (a CLOUD_CACHE; un ZIP, a /Descargas, para
 // extraerlo ahí) y se abre al terminar; mientras, una tarjeta con el progreso que se puede cancelar
-enum { CO_NONE, CO_VIEW, CO_MUSIC, CO_HTML, CO_ZIP, CO_DOC };
+enum { CO_NONE, CO_VIEW, CO_MUSIC, CO_HTML, CO_ZIP, CO_DOC, CO_TEXT, CO_READ };
 static struct {
 	int kind;          // qué se hace al terminar de bajarlo
 	CloudItem it;
@@ -6949,6 +6313,48 @@ static struct {
 	u32 seen;          // open_rev ya atendido
 	int mu_wait;       // música: vueltas que se espera a que empiece a sonar para enseñar el reproductor
 } CO;
+
+// bajarlo (o abrirlo en memoria) y, al llegar, abrirlo de esa forma (CO_*)
+static void cl_open_as(const CloudItem *c, int k)
+{
+	FEnt fe = {0};
+	util_strlcpy(fe.name, c->name, sizeof fe.name);
+	CO.kind = k;
+	CO.it = *c;
+	util_strlcpy(CO.parent, cl_parent(), sizeof CO.parent);
+	// sin bajarlo a la SD (en memoria): los documentos se abren en cuanto llega lo primero; las fotos, en cuanto
+	// llegan enteras. Los textos (se editan y se guardan), las páginas y los ZIP, a la caché, como antes
+	bool mem = k == CO_DOC || (k == CO_VIEW && f_is_img(&fe));
+	if (!(mem ? cloud_open_stream(c, k == CO_VIEW) : cloud_open(c, k == CO_ZIP ? DL_DIR : CLOUD_CACHE))) {
+		CO.kind = CO_NONE;
+		toast_icon(_("Espera a que termine de abrirse el archivo anterior"), IC_CLOCK, T.text2);
+	}
+}
+
+// la música, como en la SD: la carpeta entera es la lista, en el orden en que se ve. La primera empieza a sonar
+// mientras llega y cada una de las siguientes se pide a OneDrive cuando le toca
+static void cl_play_folder(int i)
+{
+	char (*names)[256] = malloc((size_t)(CLU.n ? CLU.n : 1) * sizeof *names);
+	if (!names)
+		return;
+	int n = 0, start = 0;
+	for (int j = 0; j < CLU.n; j++)
+		if (!CLU.it[j].dir && music_is_audio(CLU.it[j].name)) {
+			if (j == i)
+				start = n;
+			snprintf(names[n++], sizeof names[0], "od:%s/%s", CLU.it[j].id, CLU.it[j].name);
+		}
+	bool ok = n && music_play("", names, n, start);
+	free(names);
+	if (ok)
+		CO.mu_wait = 300; // (el reproductor sale en cuanto empiece)
+	else {
+		MusicState ms;
+		music_get(&ms);
+		toast_icon(!strcmp(ms.err, "no_dsp") ? _("Sin sonido: falta el firmware DSP (dspfirm.cdc)") : _("No se pudo reproducir"), IC_CLOSE, T.danger);
+	}
+}
 
 static void cl_open_item(int i)
 {
@@ -6960,33 +6366,27 @@ static void cl_open_item(int i)
 		return;
 	}
 	const char *ext = f_ext(c->name);
-	if (!strcasecmp(ext, "cia")) { // se instala mientras baja, como al pedirlo desde Descargas
+	if (is_cia_ext(ext)) { // se instala mientras baja, como al pedirlo desde Descargas
 		cloud_download(c);
 		toast_icon(_("Instalando desde OneDrive. Puedes seguir el progreso en Descargas."), IC_DOWNLOAD, T.ok);
+		return;
+	}
+	if (music_is_audio(c->name)) {
+		cl_play_folder(i);
 		return;
 	}
 	FEnt fe = {0};
 	util_strlcpy(fe.name, c->name, sizeof fe.name);
 	int rk = rd_kind(c->name);
-	int k = f_is_img(&fe) || f_is_txt(&fe) || !strcasecmp(ext, "html") || !strcasecmp(ext, "htm") ? CO_VIEW // (las páginas, como texto)
-	        : !strcasecmp(ext, "zip")                                ? CO_ZIP
-	        : music_is_audio(c->name)                                ? CO_MUSIC
-	        : rk == RK_PDF || rk == RK_CBZ || rk == RK_EPUB || rk == RK_DOCX ? CO_DOC
-	                                                                 : CO_NONE;
+	int k = rk >= 0 && rk != RK_TXT                                                                        ? CO_DOC // (PDF, CBZ, EPUB y DOCX: en el Lector)
+	        : f_is_img(&fe) || f_is_txt(&fe) || !strcasecmp(ext, "html") || !strcasecmp(ext, "htm") ? CO_VIEW // (las páginas, como texto)
+	        : !strcasecmp(ext, "zip")                                                                ? CO_ZIP
+	                                                                                                 : CO_NONE;
 	if (k == CO_NONE) { // como en Archivos: lo que no se abre, sus opciones
 		CLU.om = CLU.om_just = true, CLU.om_sel = 0, CLU.om_item = i;
 		return;
 	}
-	CO.kind = k;
-	CO.it = *c;
-	util_strlcpy(CO.parent, cl_parent(), sizeof CO.parent);
-	// sin bajarlo a la SD (en memoria): la música suena y los documentos se abren en cuanto llega lo primero; las
-	// fotos, en cuanto llegan enteras. Los textos (se editan y se guardan), las páginas y los ZIP, como antes
-	bool mem = k == CO_MUSIC || k == CO_DOC || (k == CO_VIEW && f_is_img(&fe));
-	if (!(mem ? cloud_open_stream(c, k == CO_VIEW) : cloud_open(c, k == CO_ZIP ? DL_DIR : CLOUD_CACHE))) {
-		CO.kind = CO_NONE;
-		toast_icon(_("Espera a que termine de abrirse el archivo anterior"), IC_CLOCK, T.text2);
-	}
+	cl_open_as(c, k);
 }
 
 // cuando termina de bajarse, se abre
@@ -7006,7 +6406,7 @@ static void cl_open_poll(void)
 		return;
 	}
 	const char *p = CLU.info.open_path;
-	if (k == CO_VIEW) {
+	if (k == CO_VIEW || k == CO_TEXT) { // (como texto: lo que no sea una foto)
 		VW.cloud = true;
 		VW.citem = CO.it;
 		util_strlcpy(VW.cparent, CO.parent, sizeof VW.cparent);
@@ -7016,7 +6416,7 @@ static void cl_open_poll(void)
 		br_open_file(p);
 	else if (k == CO_ZIP)
 		zs_open(p);
-	else if (k == CO_DOC) // (en el Lector; al cerrarlo, de vuelta a la Nube)
+	else if (k == CO_DOC || k == CO_READ) // (en el Lector; al cerrarlo, de vuelta a la Nube)
 		rv_open(p, U.app);
 	else if (nf_is(p)) { // la música, mientras llega
 		static char one[1][256];
@@ -7040,35 +6440,50 @@ static void cl_open_poll(void)
 	}
 }
 
-// la tarjeta de «Abriendo…»: lo que lleva y B para cancelar
+// la tarjeta de «Abriendo…», como las de Archivos: aparece con un pequeño rebote, el icono de lo que es, el nombre,
+// lo que lleva en una barra metálica y «Cancelar» (también con B)
+static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col);
 static void cl_open_overlay(void)
 {
-	if (!CLU.info.opening)
+	static float an;
+	an = approach(an, CLU.info.opening ? 1 : 0, 12);
+	if (an < 0.01f)
 		return;
-	draw_rect(0, 0, BOT_W, SCR_H, T.dim);
-	float x = 16, w = BOT_W - 32, h = 112, y = (SCR_H - h) / 2;
-	draw_shadow(x, y + 3, w, h, 18, T.shadow);
-	draw_surface(x, y, w, h, 18, 1);
-	char t[220];
-	snprintf(t, sizeof t, _("Abriendo «%s»"), CLU.info.open_name);
-	text_draw_center_clip(t, BOT_W / 2, y + 14, w - 24, TS_BODY, T.text);
-	u64 got = CLU.info.open_got, tot = CLU.info.open_size;
-	float f = tot ? clampf((float)((double)got / tot), 0, 1) : 0;
-	draw_rrect(x + 16, y + 44, w - 32, 6, 3, T.surface2);
-	draw_grad_h(x + 16, y + 44, fmaxf(6, (w - 32) * f), 6, T.accent, T.accent2);
-	char a[24], b[24], l[64];
-	util_fmt_size(a, sizeof a, got), util_fmt_size(b, sizeof b, tot);
-	snprintf(l, sizeof l, "%s / %s", a, b);
-	text_draw_center(l, BOT_W / 2, y + 56, TS_SUB, T.text3);
-	char cl[48];
-	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cancelar"));
-	float cw = text_width(cl, TS_SUB) + 28, cx = BOT_W / 2 - cw / 2, cy = y + h - 34;
-	draw_rrect(cx, cy, cw, 24, 12, touch_in(cx, cy, cw, 24) ? T.divider : T.surface2);
-	text_draw_center(cl, BOT_W / 2, cy + 12 - text_lineh(TS_SUB) / 2, TS_SUB, T.text);
-	if ((g_kdown & KEY_B) || tap(cx, cy, cw, 24)) {
-		cloud_open_cancel();
-		CO.kind = CO_NONE;
+	float a = ease_out_cubic(an), k = g_a11y.reduce_motion ? a : ease_out_back(an);
+	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
+	const float w = 276, h = 172, x = (BOT_W - w) / 2, y0 = (SCR_H - h) / 2;
+	float sc = 0.9f + 0.1f * k, cw = w * sc, ch = h * sc, cx = BOT_W / 2 - cw / 2, y = y0 + (h - ch) / 2;
+	g_fa = a;
+	draw_shadow(cx, y + 3, cw, ch, 20, FA(T.shadow));
+	draw_surface(cx, y, cw, ch, 20, a);
+	if (sc > 0.97f) {
+		y = y0;
+		IconId ic;
+		u32 col;
+		cl_item_icon(&CO.it, &ic, &col);
+		f_kicon(ic, col, BOT_W / 2 - 20, y + 16, 40, 10);
+		char cap[64];
+		util_strlcpy(cap, _("Abriendo desde OneDrive"), sizeof cap);
+		f_upper(cap);
+		text_draw_center_clip(cap, BOT_W / 2, y + 64, w - 40, TS_CAPS, FA(T.text3));
+		text_draw_center_clip(CLU.info.open_name, BOT_W / 2, y + 77, w - 40, 0.56f, FA(T.text));
+		u64 got = CLU.info.open_got, tot = CLU.info.open_size;
+		float f = tot ? clampf((float)((double)got / tot), 0, 1) : 0;
+		static float shown;
+		shown = g_a11y.reduce_motion ? f : approach(shown, f, 10);
+		draw_metal_bar(x + 24, y + 106, w - 48, 6, shown, a);
+		char ga[24], gb[24], l[64], pc[16];
+		util_fmt_size(ga, sizeof ga, got), util_fmt_size(gb, sizeof gb, tot);
+		snprintf(l, sizeof l, _("%s de %s"), ga, gb);
+		snprintf(pc, sizeof pc, "%d %%", (int)(f * 100 + 0.5f));
+		text_draw(l, x + 24, y + 116, TS_SUB, FA(T.text3));
+		text_draw_right(pc, x + w - 24, y + 116, TS_SUB, FA(T.text3));
+		if (CLU.info.opening && (f_btn(x + 24, y + h - 44, w - 48, 30, GLYPH_B, _("Cancelar"), 1, U.buttons) || (g_kdown & KEY_B))) {
+			cloud_open_cancel();
+			CO.kind = CO_NONE;
+		}
 	}
+	g_fa = 1;
 	g_kdown = 0;
 	g_touch.up = false;
 }
@@ -7979,8 +7394,12 @@ static int f_sheet_list(bool *open, bool *just, float *anim, int *sel, const FEn
 	if (*anim < 0.01f)
 		return -1;
 	g_sheets_now++;
-	const float RH = n >= 6 ? 29 : 34, top = head ? 60 : 44;
-	float y = f_sheet_bg(*anim, top + n * RH + 16);
+	float RH = n >= 6 ? 29 : 34, top = head ? 60 : 44, bot = 16;
+	if (top + n * RH + bot > SCR_H - 8) { // muchas opciones: más juntas, para que quepan todas
+		top -= head ? 8 : 4, bot = 12;
+		RH = fmaxf(22, floorf((SCR_H - 8 - top - bot) / n));
+	}
+	float y = f_sheet_bg(*anim, top + n * RH + bot);
 	bool fresh = *just, live = *open && !fresh;
 	*just = false;
 	g_fa = ease_out_cubic(*anim);
@@ -8033,6 +7452,1097 @@ static const Texture *f_sel_thumb(const char *name)
 	if (!e || strcmp(e->name, name))
 		return NULL;
 	return th_get(F.v[F.sel].idx);
+}
+
+// ---- la Nube, con el estilo de Archivos
+// con el estilo de Archivos: piezas suyas que están más abajo
+static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col); // (más abajo: con los tipos de Archivos)
+static void cl_options(void);
+static const FEnt *f_fake(const char *name, bool dir);
+static void f_type_text(const FEnt *e, char *out, size_t n);
+static bool f_is_img(const FEnt *e);
+static bool f_is_txt(const FEnt *e);
+static void f_top_cols(float y, const char *const *k, const char *const *v, const u32 *c, int n, float a);
+static void f_sd_bar(float a);
+static float f_hpill(float rx, const char *t, IconId ic, bool has_ic, u32 fg, u32 bg, bool *hit);
+static void f_cap_bar(const char *label, int count, bool *go, bool *cancel);
+static float g_pbar;
+
+// la fecha de OneDrive («2026-11-03T18:42:10Z») como en Archivos: «Hoy 14:30», «Ayer», «14 dic»
+static bool cl_when(const char *iso, char *out, size_t n)
+{
+	int Y, M, D, h, m, s = 0;
+	out[0] = 0;
+	if (!iso || sscanf(iso, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &s) < 5 || M < 1 || M > 12)
+		return false;
+	int y = Y - (M <= 2), era = (y >= 0 ? y : y - 399) / 400;
+	unsigned yoe = (unsigned)(y - era * 400), doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+	long days = era * 146097L + (long)(yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468;
+	util_fmt_when(out, n, (u64)(days * 86400LL + h * 3600 + m * 60 + s));
+	return true;
+}
+
+static bool cl_is_app(const CloudItem *c)
+{
+	const char *aid = cloud_app_folder_id(); // (la de la app, por su id: aunque se le cambie el nombre)
+	return c->dir && (aid[0] ? !strcmp(c->id, aid) : (!strcmp(c->name, "i3DS") || !strcmp(c->name, "Cloud3DS")));
+}
+
+// la baldosa grande de arriba, con el icono de su tipo
+static void cl_tile(IconId ic, u32 col, float x, float y, float s, float a)
+{
+	draw_tile_body(x, y, s, a);
+	draw_icon(ic, x + s / 2, y + s / 2, s * 0.42f, col_alpha(col, a));
+}
+
+// la inicial de la cuenta en un círculo
+static void cl_avatar(float cx, float cy, float r, float a)
+{
+	const CloudInfo *ci = &CLU.info;
+	draw_circle(cx, cy, r, col_alpha(T.fill, a));
+	char ini[8] = "?";
+	const char *src = ci->name[0] ? ci->name : ci->email;
+	if (src[0])
+		snprintf(ini, sizeof ini, "%.*s", utf8_len((u8)src[0]), src);
+	float sc = r < 16 ? TS_BODY : 0.62f;
+	text_draw_center(ini, cx, cy - text_lineh(sc) / 2, sc, col_alpha(T.on_fill, a));
+}
+
+// lo libre de la cuenta: «820 GB libres de 1 TB»
+static bool cl_free_text(char *out, size_t n)
+{
+	const CloudInfo *ci = &CLU.info;
+	if (!ci->total)
+		return false;
+	char fr[24], tot[24];
+	util_fmt_size(fr, sizeof fr, ci->total > ci->used ? ci->total - ci->used : 0);
+	util_fmt_size(tot, sizeof tot, ci->total);
+	snprintf(out, n, _("%s libres de %s"), fr, tot);
+	return true;
+}
+
+static float cl_used(void)
+{
+	const CloudInfo *ci = &CLU.info;
+	return ci->total ? clampf((float)((double)ci->used / ci->total), 0, 1) : 0;
+}
+
+// abajo, la tarjeta de la cuenta (donde en Archivos va la de la SD): su inicial, ONEDRIVE · correo, lo libre y la barra
+static void cl_acc_card(float a)
+{
+	const CloudInfo *ci = &CLU.info;
+	const float x = CARD_X, h = 40, y = SCR_H - 8 - h, w = CARD_W;
+	draw_shadow(x, y + 3, w, h, 14, col_alpha(T.shadow, a));
+	draw_surface(x, y, w, h, 14, a);
+	cl_avatar(x + 24, y + h / 2, 11, a);
+	char cap[24] = "OneDrive", fr[64] = "", em[200];
+	f_upper(cap);
+	text_draw(cap, x + 44, y + 7, TS_CAPS, col_alpha(T.text3, a));
+	float rx = x + w - 14, lx = x + 44 + text_width(cap, TS_CAPS) + 6, rw = 0;
+	if (cl_free_text(fr, sizeof fr)) {
+		text_draw_right(fr, rx, y + 5, TS_SUB, col_alpha(T.text2, a));
+		rw = text_width(fr, TS_SUB) + 10;
+	}
+	snprintf(em, sizeof em, "· %s", ci->email[0] ? ci->email : ci->name);
+	g_clip_ell = true;
+	text_draw_clip(em, lx, y + 5, rx - rw - lx, TS_SUB, col_alpha(T.text2, a));
+	g_clip_ell = false;
+	static float shown = -1; // la barra se llena al aparecer
+	float used = cl_used();
+	shown = shown < 0 || g_a11y.reduce_motion ? used : approach(shown, used, 6);
+	draw_metal_bar(x + 44, y + 25, w - 58, 5, shown, a);
+}
+
+// qué pasa al pulsar A en lo elegido (y en la nube, lo que no se baja)
+static const char *cl_on_a(const CloudItem *c)
+{
+	if (c->dir)
+		return _("Se abre aquí");
+	const char *ext = f_ext(c->name);
+	if (is_cia_ext(ext))
+		return _("Se instala mientras baja");
+	if (music_is_audio(c->name))
+		return _("Suena la carpeta entera");
+	const FEnt *fe = f_fake(c->name, false);
+	int rk = rd_kind(c->name);
+	if (f_is_img(fe))
+		return _("Se ve sin bajarla a la SD");
+	if (rk >= 0 && rk != RK_TXT)
+		return _("Se lee sin bajarlo a la SD");
+	if (f_is_txt(fe) || !strcasecmp(ext, "zip") || !strcasecmp(ext, "html") || !strcasecmp(ext, "htm"))
+		return _("Se baja y se abre");
+	return _("Se ven sus opciones");
+}
+
+// arriba, lo elegido: como en Archivos (su baldosa, qué es, el nombre, dónde y sus datos), sin miniatura. Entra con
+// un pequeño desliz cada vez que cambia
+static void cl_item_top(const CloudItem *c, float a)
+{
+	if (strcmp(CLU.top_id, c->id))
+		util_strlcpy(CLU.top_id, c->id, sizeof CLU.top_id), CLU.top_k = 0;
+	CLU.top_k = g_a11y.reduce_motion ? 1 : approach(CLU.top_k, 1, 10);
+	float k = ease_out_cubic(CLU.top_k), ox = (1 - k) * 12;
+	a *= 0.25f + 0.75f * k;
+	IconId ic;
+	u32 col;
+	cl_item_icon(c, &ic, &col);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	cl_tile(ic, col, px, py, PS, a);
+	float tx = px + PS + 20 + ox, tw = TOP_W - 26 - tx, y = py + 4;
+	char v[160];
+	f_type_text(f_fake(c->name, c->dir), v, sizeof v);
+	f_upper(v);
+	text_draw_clip(v, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(c->name, tx, y, tw, 0.72f, col_alpha(T.text, a)); // si no cabe, se desplaza
+	y += text_lineh(0.72f) + 1;
+	text_draw_clip(_("En OneDrive"), tx, y, tw, TS_BODY, col_alpha(T.text2, a));
+	y += text_lineh(TS_BODY) + 8;
+	float cx = tx;
+	char sz[24], when[32];
+	if (!c->dir) {
+		util_fmt_size(sz, sizeof sz, c->size);
+		cx += ui_chip(cx, y, sz, IC_FILE, true, T.text2, 0, true, a) + 6;
+	}
+	if (cl_when(c->mtime, when, sizeof when) && cx + ui_chip(0, 0, when, IC_CLOCK, true, 0, 0, false, a) <= TOP_W - 26)
+		ui_chip(cx, y, when, IC_CLOCK, true, T.text2, 0, true, a);
+	// debajo, en columnas: lo que tiene y qué hace A
+	const char *ck[2], *cv[2];
+	const u32 cc[2] = {T.text, T.text};
+	char k0[48], k1[48], v0[64];
+	int nc = 0;
+	if (c->dir) {
+		snprintf(v0, sizeof v0, c->children == 1 ? _("1 elemento") : _("%d elementos"), c->children);
+		util_strlcpy(k0, _("Contenido"), sizeof k0);
+		f_upper(k0);
+		ck[nc] = k0, cv[nc++] = v0;
+	}
+	util_strlcpy(k1, _("Al pulsar A"), sizeof k1);
+	f_upper(k1);
+	ck[nc] = k1, cv[nc++] = cl_on_a(c);
+	f_top_cols(BODY_Y + 118, ck, cv, cc, nc, a);
+	if (U.buttons) { // con la cruceta, qué hacen los botones
+		char hint[96];
+		snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_A, is_cia_ext(f_ext(c->name)) ? _("Instalar") : _("Abrir"), GLYPH_Y, _("Opciones"));
+		text_draw_right(hint, TOP_W - 26, BODY_Y + 100, TS_SUB, col_alpha(T.text3, a));
+	}
+}
+
+// arriba, eligiendo varios: los primeros, uno encima de otro, cuántos y cuánto ocupan
+static void cl_ms_top(float a)
+{
+	int pick[3], np = 0, mn = 0;
+	u64 tot = 0;
+	for (int i = 0; i < CLU.n; i++)
+		if (CLU.mark[i]) {
+			mn++, tot += CLU.it[i].size;
+			if (np < 3)
+				pick[np++] = i;
+		}
+	static int last_n;
+	static float pop = 1; // cada vez que se elige otro, el montón da un pequeño salto
+	if (mn != last_n)
+		last_n = mn, pop = 0;
+	pop = g_a11y.reduce_motion ? 1 : approach(pop, 1, 9);
+	float ps = 0.92f + 0.08f * ease_out_back(pop);
+	const float S = 84;
+	if (!np)
+		ui_tile(NULL, IC_CHECK, 26, BODY_Y + 18, S, a * 0.6f);
+	for (int j = np - 1; j >= 0; j--) {
+		IconId ic;
+		u32 col;
+		cl_item_icon(&CLU.it[pick[j]], &ic, &col);
+		float s = S * (j ? 1 : ps), x = 26 + j * 18 + (S - s) / 2, y = BODY_Y + 12 + (2 - j) * 6 + (S - s) / 2;
+		cl_tile(ic, col, x, y, s, a);
+	}
+	const float tx = 150, tw = TOP_W - 26 - tx;
+	float y = BODY_Y + 14;
+	char cap[64], t[64], sz[24], sub[96];
+	util_strlcpy(cap, _("Seleccionar varios"), sizeof cap);
+	f_upper(cap);
+	text_draw_clip(cap, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	snprintf(t, sizeof t, mn == 1 ? _("1 seleccionado") : _("%d seleccionados"), mn);
+	text_draw_clip(t, tx, y, tw, 0.72f, col_alpha(T.text, a));
+	y += text_lineh(0.72f) + 1;
+	util_fmt_size(sz, sizeof sz, tot);
+	snprintf(sub, sizeof sub, _("%s en total"), sz);
+	snprintf(sub + strlen(sub), sizeof sub - strlen(sub), " · %s", _("En OneDrive"));
+	text_draw_clip(mn ? sub : _("Toca un elemento o pulsa A para seleccionarlo"), tx, y, tw, TS_BODY, col_alpha(T.text2, a));
+	y += text_lineh(TS_BODY) + 8;
+	float cx = tx; // sus nombres, en pastillas
+	for (int j = 0; j < np; j++) {
+		const CloudItem *c = &CLU.it[pick[j]];
+		IconId ic;
+		u32 col;
+		cl_item_icon(c, &ic, &col);
+		char nm[24];
+		util_strlcpy(nm, c->name, sizeof nm);
+		if (strlen(c->name) >= sizeof nm)
+			strcpy(nm + sizeof nm - 4, "…");
+		float w = ui_chip(0, 0, nm, ic, true, 0, 0, false, a);
+		if (cx + w > TOP_W - 26)
+			break;
+		cx += ui_chip(cx, y, nm, ic, true, T.text2, 0, true, a) + 6;
+	}
+	if (mn > np && np) {
+		char more[16];
+		snprintf(more, sizeof more, "+%d", mn - np);
+		if (cx + ui_chip(0, 0, more, IC_PLUS, false, 0, 0, false, a) <= TOP_W - 26)
+			ui_chip(cx, y, more, IC_PLUS, false, T.text2, 0, true, a);
+	}
+	if (U.buttons) {
+		char hint[128];
+		snprintf(hint, sizeof hint, "%s %s   %s %s   %s %s", GLYPH_A, _("Seleccionar"), GLYPH_Y, _("Acciones"), GLYPH_B, _("Salir"));
+		text_draw_right(hint, TOP_W - 26, y + 30, TS_SUB, col_alpha(T.text3, a));
+	}
+}
+
+// «Hace 12 min» desde la última copia que salió bien
+static void cl_ago(char *out, size_t n, u64 at)
+{
+	if (!at) {
+		util_strlcpy(out, _("Todavía no"), n);
+		return;
+	}
+	u64 now = util_ms(), m = now > at ? (now - at) / 60000 : 0;
+	if (m < 1)
+		util_strlcpy(out, _("Hace un momento"), n);
+	else if (m < 60)
+		snprintf(out, n, _("Hace %d min"), (int)m);
+	else
+		snprintf(out, n, _("Hace %d h"), (int)(m / 60));
+}
+
+// arriba, con «Copia en la nube» abierta: el estado (como iCloud) en la baldosa con su insignia y lo pendiente
+static void cl_backups_top(void)
+{
+	const CloudInfo *ci = &CLU.info;
+	bool err = ci->sync_fail || !strcmp(ci->err, "backup"), on = ci->caps || ci->saves;
+	bool busy = ci->syncing || ci->caps_queue > 0 || ci->saves_queue > 0 || ci->sync_left > 0;
+	static float in = 0; // entra con un pequeño desliz
+	in = g_a11y.reduce_motion ? 1 : approach(in, 1, 9);
+	float k = ease_out_cubic(in), a = 0.25f + 0.75f * k, ox = (1 - k) * 12;
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	cl_tile(ci->syncing ? IC_UPLOAD : IC_CLOUD, T.text, px, py, PS, a);
+	// la insignia de la esquina: ✓ al día, girando mientras sube, ! si algo falló
+	float bx = px + PS - 4, by = py + PS - 4;
+	u32 bc = err ? T.danger : ci->syncing ? T.accent : on ? T.ok : T.text3;
+	draw_circle(bx, by, 14, col_alpha(T.bg, a));
+	draw_circle(bx, by, 12 * (g_a11y.reduce_motion ? 1 : 0.6f + 0.4f * ease_out_back(in)), col_alpha(bc, a));
+	if (ci->syncing && !err)
+		draw_arc(bx, by, 6.5f, 2, g_time * 6, g_time * 6 + 4.2f, col_alpha(0xFFFFFFFF, a));
+	else if (err)
+		text_draw_center("!", bx, by - text_lineh(TS_BODY) / 2, TS_BODY, col_alpha(0xFFFFFFFF, a));
+	else
+		draw_icon(on ? IC_CHECK : IC_CLOSE, bx, by, 12, col_alpha(0xFFFFFFFF, a));
+	float tx = px + PS + 20 + ox, tw = TOP_W - 26 - tx, y = py + 4;
+	char cap[48];
+	util_strlcpy(cap, _("Copia en la nube"), sizeof cap);
+	f_upper(cap);
+	text_draw_clip(cap, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	const char *t1 = err ? _("La última subida no terminó") : ci->syncing ? _("Subiendo a OneDrive") : on ? _("Todo está al día") : _("Copia automática desactivada");
+	text_draw_clip(t1, tx, y, tw, 0.72f, col_alpha(T.text, a));
+	y += text_lineh(0.72f) + 2;
+	char sub[220];
+	if (err)
+		util_strlcpy(sub, _("Se volverá a intentar. Comprueba el Wi-Fi y el espacio de OneDrive."), sizeof sub);
+	else if (ci->syncing && ci->sync_name[0])
+		util_strlcpy(sub, ci->sync_name, sizeof sub);
+	else if (ci->saves && !ci->caps && !ci->saves_found && !ci->saves_queue)
+		util_strlcpy(sub, _("No hay copias de Checkpoint ni de JKSM en la SD. Cuando hagas una con esas apps, se subirá sola."), sizeof sub);
+	else if (ci->caps && ci->saves)
+		util_strlcpy(sub, _("Las capturas nuevas y las copias de tus partidas se suben solas a la carpeta i3DS de OneDrive."), sizeof sub);
+	else if (ci->caps)
+		util_strlcpy(sub, _("Cada captura nueva que hagas desde el menú de Rosalina se sube a /i3DS/Capturas."), sizeof sub);
+	else if (ci->saves)
+		util_strlcpy(sub, _("Las copias de partidas de Checkpoint y JKSM se suben solas a /i3DS/Partidas."), sizeof sub);
+	else
+		util_strlcpy(sub, _("Actívala abajo para guardar tus capturas y tus partidas en OneDrive."), sizeof sub);
+	int nl = text_wrap_lines(sub, tw, TS_SUB, 3, tx, y, col_alpha(T.text2, a), true);
+	y += nl * text_lineh(TS_SUB) + 6;
+	if (on && !busy && !err && y + 20 <= BODY_Y + 112) { // lo que se copia solo, en pastillas verdes
+		float cx = tx;
+		u32 tint = col_lerp(T.bg, T.ok, 0.14f);
+		if (ci->caps)
+			cx += ui_chip(cx, y, _("Capturas"), IC_CAMERA, true, T.ok, tint, true, a) + 6;
+		if (ci->saves)
+			ui_chip(cx, y, _("Partidas"), IC_GAMEPAD, true, T.ok, tint, true, a);
+	}
+	// debajo: lo pendiente (mientras sube) o, si no, cuándo fue la última y dónde va
+	if (busy) {
+		const float x = 26, w = TOP_W - 52, cy = BODY_Y + 116, h = 44;
+		draw_shadow(x, cy + 3, w, h, 14, col_alpha(T.shadow, a));
+		draw_surface(x, cy, w, h, 14, a);
+		int ne = 0;
+		for (int r = 0; r < 3 && ne < 2; r++) {
+			char l[80];
+			const char *l2;
+			IconId ic;
+			if (r == 0 && ci->caps_queue > 0) {
+				snprintf(l, sizeof l, ci->caps_queue == 1 ? _("1 captura nueva") : _("%d capturas nuevas"), ci->caps_queue);
+				l2 = _("A /i3DS/Capturas"), ic = IC_CAMERA;
+			} else if (r == 1 && ci->saves_queue > 0) {
+				snprintf(l, sizeof l, ci->saves_queue == 1 ? _("1 archivo de partidas") : _("%d archivos de partidas"), ci->saves_queue);
+				l2 = _("A /i3DS/Partidas"), ic = IC_GAMEPAD;
+			} else if (r == 2 && ci->sync_left > 0) {
+				snprintf(l, sizeof l, ci->sync_left == 1 ? _("1 subida en cola") : _("%d subidas en cola"), ci->sync_left);
+				l2 = _("Sigue usando la app"), ic = IC_UPLOAD;
+			} else
+				continue;
+			float ex = x + 14 + ne * (w / 2), ew = w / 2 - 20;
+			float ek = f_stagger(in, ne + 1);
+			cl_tile(ic, T.text, ex, cy + 8, 28, a * ek);
+			g_clip_ell = true;
+			text_draw_clip(l, ex + 36, cy + 6, ew - 36, TS_BODY, col_alpha(T.text, a * ek));
+			text_draw_clip(l2, ex + 36, cy + 22, ew - 36, TS_SUB, col_alpha(T.text3, a * ek));
+			g_clip_ell = false;
+			if (ne)
+				draw_rect(x + w / 2, cy + 8, 1, h - 16, col_alpha(T.divider, a));
+			ne++;
+		}
+	} else {
+		char k0[48], k1[48], k2[48], v0[48], v1[48];
+		util_strlcpy(k0, _("Última copia"), sizeof k0), f_upper(k0);
+		util_strlcpy(k1, _("Pendiente"), sizeof k1), f_upper(k1);
+		util_strlcpy(k2, _("Carpeta"), sizeof k2), f_upper(k2);
+		cl_ago(v0, sizeof v0, ci->sync_at);
+		util_strlcpy(v1, _("Nada"), sizeof v1);
+		const char *ck[3] = {k0, k1, k2}, *cv[3] = {v0, v1, "/i3DS"};
+		const u32 cc[3] = {T.text, T.text, T.text};
+		f_top_cols(BODY_Y + 118, ck, cv, cc, 3, a);
+	}
+	cl_acc_card(1);
+	toast_draw_top();
+}
+
+static void cl_top(void)
+{
+	draw_header();
+	cl_refresh();
+	g_body_y = CARD_Y; // (como las demás aplicaciones: sin la tira del servidor, la pantalla de arriba entera)
+	const CloudInfo *ci = &CLU.info;
+	if (CLU.bk && ci->st == CLS_ON) {
+		cl_backups_top();
+		return;
+	}
+	if (ci->st == CLS_CODE) { // a la izquierda el QR, en grande; a la derecha, el código para escribir
+		const float QS = 150, qx = 26, qy = BODY_Y + 6;
+		draw_shadow(qx, qy + 3, QS, QS, 12, T.shadow);
+		draw_qr(ci->verify, qx, qy, QS, 1);
+		const float tx = qx + QS + 20, tw = TOP_W - 26 - tx;
+		float y = BODY_Y + 8;
+		char cap[64];
+		util_strlcpy(cap, _("Conecta tu OneDrive"), sizeof cap);
+		f_upper(cap);
+		text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+		y += 13;
+		text_draw_clip(_("Escanea el código"), tx, y, tw, 0.62f, T.text);
+		y += text_lineh(0.62f) + 2;
+		text_wrap_lines(_("Con la cámara del móvil, y entra con tu cuenta de Microsoft."), tw, TS_SUB, 2, tx, y, T.text2, true);
+		y = BODY_Y + 78;
+		util_strlcpy(cap, _("Escribe este código"), sizeof cap);
+		f_upper(cap);
+		text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+		y += 13;
+		const float bw = fminf(150, tw), bh = 32;
+		draw_rrect_vgrad(tx, y, bw, bh, 10, 0xFFFFFFFF, col_hex(0xEFEFF4));
+		draw_rrect_outline(tx, y, bw, bh, 10, 1, RGBA(0, 0, 0, 26));
+		text_draw_center_clip(ci->user_code, tx + bw / 2, y + (bh - text_lineh(0.72f)) / 2, bw - 12, 0.72f, col_hex(0x1F1F1F));
+		y += bh + 7;
+		util_strlcpy(cap, _("O en el PC"), sizeof cap);
+		f_upper(cap);
+		text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+		y += 12;
+		const char *v = strstr(ci->verify, "://");
+		text_draw_clip(v ? v + 3 : ci->verify, tx, y, tw, TS_BODY, T.text);
+		// abajo: la espera y cuándo caduca
+		float wy = SCR_H - 8 - 18;
+		draw_arc(qx + 5, wy + text_lineh(TS_SUB) / 2, 5, 1.6f, g_time * 6, g_time * 6 + 4.2f, T.accent);
+		u64 now = util_ms();
+		int mins = ci->code_until > now ? (int)((ci->code_until - now) / 60000) + 1 : 0;
+		char w[64];
+		snprintf(w, sizeof w, _("Caduca en %d min"), mins);
+		text_draw_right(w, TOP_W - 26, wy, TS_SUB, T.text3);
+		text_draw_clip(_("Esperando a que lo aceptes en el móvil"), qx + 16, wy, TOP_W - 26 - text_width(w, TS_SUB) - 12 - qx - 16, TS_SUB, T.text3);
+		toast_draw_top();
+		return;
+	}
+	if (ci->st == CLS_ON) {
+		if (CLU.ms)
+			cl_ms_top(1);
+		else {
+			const CloudItem *c = CLU.n && CLU.l.sel < CLU.n ? &CLU.it[CLU.l.sel] : NULL;
+			if (c)
+				cl_item_top(c, 1);
+			else { // nada elegido: la carpeta y cómo está
+				CLU.top_id[0] = 0;
+				const float PS = 100, px = 26, py = BODY_Y + 6, tx = px + PS + 20, tw = TOP_W - 26 - tx;
+				ui_tile(NULL, IC_CLOUD, px, py, PS, 1);
+				if (CLU.loading)
+					draw_arc(px + PS / 2, py + PS / 2, PS / 2 + 4, 2.5f, g_time * 6, g_time * 6 + 4.2f, T.text3);
+				char cap[24] = "OneDrive";
+				f_upper(cap);
+				text_draw(cap, tx, py + 4, TS_CAPS, T.text3);
+				text_draw_clip(cloud_depth() > 1 ? cloud_folder_name() : "OneDrive", tx, py + 17, tw, 0.72f, T.text);
+				text_wrap_lines(CLU.loading ? _("Cargando…") : ci->err[0] ? cl_err_text(ci->err) : _("Carpeta vacía"), tw, TS_BODY, 3, tx,
+				                py + 18 + text_lineh(0.72f), ci->err[0] && !CLU.loading ? T.danger : T.text2, true);
+			}
+		}
+		cl_acc_card(1);
+		toast_draw_top();
+		return;
+	}
+	// sin conectar (o sin configurar): qué es, cómo se conecta y, abajo, la SD
+	bool cfg = ci->st != CLS_NOCFG;
+	const float PS = 100, px = 26, py = BODY_Y + 6, tx = px + PS + 20, tw = TOP_W - 26 - tx;
+	ui_tile(NULL, IC_CLOUD, px, py, PS, 1);
+	char cap[24];
+	util_strlcpy(cap, _("Nube"), sizeof cap);
+	f_upper(cap);
+	float y = py + 4;
+	text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+	y += 13;
+	text_draw_clip(cfg ? _("Conecta tu OneDrive") : _("Nube sin configurar"), tx, y, tw, 0.72f, T.text);
+	y += text_lineh(0.72f) + 2;
+	int nl = text_wrap_lines(cfg ? _("Tus archivos de OneDrive en la consola, con subida automática de tus capturas.")
+	                             : _("Esta versión de prueba aún no tiene configurada la conexión con Microsoft."),
+	                         tw, TS_SUB, 3, tx, y, T.text2, true);
+	y += nl * text_lineh(TS_SUB) + 8;
+	if (cfg) {
+		float cx = tx;
+		cx += ui_chip(cx, y, _("QR y código"), IC_QR, true, T.text2, 0, true, 1) + 6;
+		ui_chip(cx, y, _("Sin contraseñas"), IC_LOCK, true, T.text2, 0, true, 1);
+		// debajo, una tarjeta con el escudo: es una sola vez (o lo que falló)
+		const float x = 26, w = TOP_W - 52, cy = BODY_Y + 118, h = 36;
+		draw_shadow(x, cy + 3, w, h, 14, T.shadow);
+		draw_surface(x, cy, w, h, 14, 1);
+		bool e = ci->err[0];
+		draw_icon(e ? IC_INFO : IC_SHIELD, x + 18, cy + h / 2, 13, e ? T.danger : T.text2);
+		const char *ft = e ? cl_err_text(ci->err) : _("Solo es necesario una vez: el permiso se guarda y se renueva solo.");
+		int fl = text_wrap_lines(ft, w - 46, TS_SUB, 2, 0, 0, 0, false);
+		text_wrap_lines(ft, w - 46, TS_SUB, 2, x + 34, cy + (h - fl * text_lineh(TS_SUB)) / 2, e ? T.danger : T.text2, true);
+	}
+	f_sd_bar(1);
+	toast_draw_top();
+}
+
+// abajo: la copia en la nube (capturas y partidas solas, subir ahora) y desconectar, en tarjetas como en Ajustes
+static bool cl_backups_bottom(void)
+{
+	const CloudInfo *ci = &CLU.info;
+	tab_header(_("Copia en la nube"), true);
+	bool back = tap(0, 0, 200, VIEW_Y) || (g_kdown & KEY_B);
+	const int N = 4;
+	if (g_krepeat & KEY_DOWN)
+		CLU.bk_sel = CLU.bk_sel < N - 1 ? CLU.bk_sel + 1 : CLU.bk_sel;
+	if ((g_krepeat & KEY_UP) && !(CLU.bk_sel == 0 && hdr_enter()))
+		CLU.bk_sel = CLU.bk_sel > 0 ? CLU.bk_sel - 1 : 0;
+	CLU.enter = fminf(1, CLU.enter + g_dt / 0.5f);
+	char cap[64];
+	util_strlcpy(cap, _("Se sube solo a OneDrive"), sizeof cap);
+	f_upper(cap);
+	g_fa = f_stagger(CLU.enter, 0);
+	f_caps(cap, 24, VIEW_Y + 4, BOT_W - 48);
+	const float X = 12, W = BOT_W - 24;
+	// las rectángulos de cada fila: dos con interruptor en una tarjeta y, aparte, «Subir ahora» y «Desconectar»
+	const float RY[4] = {VIEW_Y + 18, VIEW_Y + 62, VIEW_Y + 114, VIEW_Y + 162}, RH[4] = {44, 44, 40, 40};
+	f_card(X, RY[0], W, 88, 14);
+	g_fa = f_stagger(CLU.enter, 2);
+	f_card(X, RY[2], W, 40, 14);
+	g_fa = f_stagger(CLU.enter, 3);
+	f_card(X, RY[3], W, 40, 14);
+	for (int i = 0; i < N; i++) {
+		float k = f_stagger(CLU.enter, i), dx = (1 - k) * 20, y = RY[i], h = RH[i];
+		g_fa = k;
+		bool p = touch_in(X, y, W, h), foc = U.buttons && CLU.bk_sel == i && !g_dialog.open;
+		if (i == 1)
+			draw_rect(X + 44, y, W - 48, 1, FA(T.divider));
+		if (p || foc)
+			f_hl(X + 3, y + 2, W - 6, h - 4, 10, foc);
+		bool tg = i < 2, dng = i == 3;
+		static const IconId ic[4] = {IC_CAMERA, IC_GAMEPAD, IC_UPLOAD, IC_LOGOUT};
+		if (dng)
+			f_kicon(ic[i], T.danger, X + 10 + dx, y + (h - 28) / 2, 28, 8);
+		else {
+			draw_tile_body(X + 10 + dx, y + (h - 28) / 2, 28, g_fa);
+			draw_icon(ic[i], X + 24 + dx, y + h / 2, 14, FA(T.text));
+		}
+		const char *t = i == 0 ? _("Las capturas nuevas") : i == 1 ? _("Las partidas") : i == 2 ? _("Subir ahora") : _("Desconectar OneDrive");
+		char sb[200];
+		if (i == 0)
+			util_strlcpy(sb, ci->caps ? _("Al instante, en /i3DS/Capturas") : _("Desactivado"), sizeof sb);
+		else if (i == 1)
+			util_strlcpy(sb, ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"), sizeof sb);
+		else if (i == 2)
+			util_strlcpy(sb, _("Sube lo que haya pendiente"), sizeof sb);
+		else
+			util_strlcpy(sb, ci->email[0] ? ci->email : ci->name, sizeof sb);
+		float tx = X + 48 + dx, tw = W - 48 - (tg ? 56 : 30);
+		float ty = y + (h - text_lineh(TS_BODY) - text_lineh(TS_SUB)) / 2;
+		text_draw_clip(t, tx, ty, tw, TS_BODY, FA(dng ? T.danger : T.text));
+		g_clip_ell = true;
+		text_draw_clip(sb, tx, ty + text_lineh(TS_BODY), tw, TS_SUB, FA(T.text3));
+		g_clip_ell = false;
+		if (tg) {
+			static float an[2] = {-1, -1}; // el interruptor se desliza al cambiar
+			bool on = i == 0 ? ci->caps : ci->saves;
+			an[i] = an[i] < 0 || g_a11y.reduce_motion ? (on ? 1 : 0) : approach(an[i], on ? 1 : 0, 14);
+			toggle(X + W - 48, y + (h - 20) / 2, an[i]);
+		} else if (!dng)
+			draw_icon(IC_CHEV_RIGHT, X + W - 16, y + h / 2, 10, FA(T.text3));
+		bool go = !g_dialog.open && tap(X, y, W, h);
+		if (go)
+			CLU.bk_sel = i;
+		go = go || (foc && (g_kdown & KEY_A));
+		if (!go)
+			continue;
+		if (i == 0) {
+			cloud_set_caps(!ci->caps);
+			CLU.info.caps = !ci->caps;
+		} else if (i == 1) {
+			bool on = !ci->saves;
+			cloud_set_saves(on);
+			CLU.info.saves = on;
+			if (on)
+				toast_icon(_("Copia de partidas activada"), IC_GAMEPAD, T.ok);
+		} else if (i == 2) {
+			cloud_backup_now();
+			toast_icon(_("Subiendo lo pendiente a OneDrive"), IC_UPLOAD, T.ok);
+		} else {
+			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
+			            true);
+			dialog_icon(IC_LOGOUT);
+		}
+	}
+	g_fa = 1;
+	if (back)
+		CLU.bk = false, CLU.enter = 0, CLU.push = -1;
+	return back;
+}
+
+// cuando no hay nada en la carpeta: su icono en una baldosa (que aparece con un pequeño rebote), qué pasa y más
+static void cl_empty(IconId ic, const char *title, const char *text, float y)
+{
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(clampf(CLU.enter * 1.6f, 0, 1)), a = clampf(CLU.enter * 2.5f, 0, 1);
+	float s = 64 * (0.7f + 0.3f * k);
+	draw_tile_body(BOT_W / 2 - s / 2, y + 32 - s / 2, s, a);
+	draw_icon(ic, BOT_W / 2, y + 32, s * 0.46f, col_alpha(T.text, a));
+	text_draw_center_clip(title, BOT_W / 2, y + 74, BOT_W - 40, 0.56f, col_alpha(T.text, a));
+	if (text && *text)
+		wrap_center(text, BOT_W / 2, y + 100, BOT_W - 50, TS_SUB, 3, col_alpha(T.text2, a));
+}
+
+// la carpeta de OneDrive, como la lista de Archivos: cuántas hay en letras pequeñas y las filas en una tarjeta, que
+// llegan una tras otra; el resaltado se desliza hasta la elegida
+static void cl_list(bool clip, bool *close)
+{
+	const CloudInfo *ci = &CLU.info;
+	const char *fname = cloud_folder_name();
+	bool sub = cloud_depth() > 1;
+	int mn = 0;
+	u64 msz = 0;
+	for (int i = 0; i < CLU.n && CLU.ms; i++)
+		if (CLU.mark[i])
+			mn++, msz += CLU.it[i].size;
+	// la cabecera: atrás, la carpeta y, a la derecha, «+» y las opciones de la cuenta; eligiendo, ✕, cuántos y ⋮
+	if (CLU.ms) {
+		char mt[48];
+		snprintf(mt, sizeof mt, mn == 1 ? _("1 seleccionado") : _("%d seleccionados"), mn);
+		bool xp = touch_in(0, 0, 150, VIEW_Y);
+		draw_rrect(6, 5, 26, 22, 11, col_alpha(T.accent, xp ? 0.35f : 0.18f)); // ✕ para salir, como el botón de atrás
+		draw_icon(IC_CLOSE, 19, 16, 10, T.accent);
+		text_draw_clip(mt, 40, 7, 180, TS_TITLE, T.text);
+		bool h_dots;
+		f_hpill(BOT_W - 8, NULL, IC_DOTS, true, T.on_fill, T.fill, &h_dots);
+		if ((h_dots || (g_kdown & KEY_Y)) && mn)
+			CLU.mo = CLU.mo_just = true, CLU.mo_sel = 0;
+		else if (tap(0, 0, 150, VIEW_Y) || (g_kdown & KEY_B))
+			CLU.ms = false;
+		g_kdown &= ~(KEY_B | KEY_Y | KEY_X);
+	} else {
+		tab_header_w(sub ? fname : "OneDrive", true, 150);
+		bool h_new, h_acc;
+		f_hpill(BOT_W - 8 - 26 - 6, NULL, IC_PLUS, true, T.text, 0, &h_new); // (de izquierda a derecha, para la cruceta)
+		f_hpill(BOT_W - 8, NULL, IC_DOTS, true, T.text, 0, &h_acc);
+		if (h_acc)
+			CLU.hm = CLU.hm_just = true, CLU.hm_sel = 0;
+		else if (h_new || (!clip && (g_kdown & KEY_X)))
+			CLU.want_mkdir = true;
+		else if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B)) {
+			if (sub)
+				cloud_up();
+			else
+				*close = true;
+		}
+	}
+	// la entrada: al cambiar de carpeta (desde el lado por el que se va) y cuando acaba de cargar
+	const char *fid = cloud_folder_id();
+	int depth = cloud_depth();
+	if (strcmp(CLU.folder, fid) || CLU.was_loading != CLU.loading) {
+		if (strcmp(CLU.folder, fid))
+			CLU.push = depth >= CLU.depth ? 1 : -1, CLU.hl_for = -1;
+		util_strlcpy(CLU.folder, fid, sizeof CLU.folder);
+		CLU.depth = depth;
+		CLU.was_loading = CLU.loading;
+		CLU.enter = 0;
+	}
+	CLU.enter = fminf(1, CLU.enter + g_dt / 0.5f);
+	// el desplazamiento: las filas empiezan debajo de las letras pequeñas
+	const float RH = 36, TOP = 20, X = 12, W = BOT_W - 24;
+	static float ys[400];
+	for (int i = 0; i < CLU.n; i++)
+		ys[i] = TOP + i * RH;
+	g_list_bar = clip ? 56 : 0;
+	list_update_v(&CLU.l, CLU.n, ys, RH, TOP + CLU.n * RH + 8, 0);
+	g_list_bar = 0;
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float k0 = f_stagger(CLU.enter, 0), dx0 = CLU.push * (1 - k0) * 28;
+	float y0 = VIEW_Y - CLU.l.off;
+	// cuántas hay
+	char cap[96];
+	if (CLU.ms) {
+		char sz[24];
+		util_fmt_size(sz, sizeof sz, msz);
+		snprintf(cap, sizeof cap, _("%s en total"), sz);
+	} else if (!CLU.n && CLU.loading)
+		util_strlcpy(cap, _("Cargando…"), sizeof cap);
+	else {
+		int nd = 0, nf = 0;
+		for (int i = 0; i < CLU.n; i++)
+			CLU.it[i].dir ? nd++ : nf++;
+		char a[48] = "", b[48] = "";
+		if (nd)
+			snprintf(a, sizeof a, nd == 1 ? _("1 carpeta") : _("%d carpetas"), nd);
+		if (nf)
+			snprintf(b, sizeof b, nf == 1 ? _("1 archivo") : _("%d archivos"), nf);
+		snprintf(cap, sizeof cap, "%s%s%s", a, nd && nf ? " · " : "", b);
+	}
+	f_upper(cap);
+	g_fa = k0;
+	if (cap[0])
+		f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+	g_fa = 1;
+	if (!CLU.n) {
+		if (CLU.loading) { // filas grises mientras llega
+			float sa = 0.55f + 0.45f * (g_a11y.reduce_motion ? 1 : 0.5f + 0.5f * sinf(g_time * 4));
+			g_fa = k0;
+			f_card(X + dx0, y0 + TOP, W, 5 * RH, 14);
+			static const float W1[5] = {150, 110, 170, 130, 90}, W2[5] = {80, 60, 90, 70, 50};
+			for (int i = 0; i < 5; i++) {
+				float ry = y0 + TOP + i * RH, fa = (1 - i * 0.16f) * sa * k0;
+				u32 c = T.text3;
+				if (i)
+					draw_rect(X + 42, ry, W - 46, 1, FA(T.divider));
+				draw_rrect(X + 10 + dx0, ry + 6, 24, 24, 6, col_alpha(c, 0.22f * fa));
+				draw_rrect(X + 42 + dx0, ry + 8, W1[i], 9, 4.5f, col_alpha(c, 0.28f * fa));
+				draw_rrect(X + 42 + dx0, ry + 22, W2[i], 7, 3.5f, col_alpha(c, 0.18f * fa));
+			}
+			g_fa = 1;
+		} else
+			cl_empty(IC_CLOUD, ci->err[0] ? _("No se pudo cargar") : _("Carpeta vacía"),
+			         ci->err[0] ? cl_err_text(ci->err) : _("Copia un elemento en Archivos y pégalo aquí con X, o crea una carpeta con «+»."), VIEW_Y + 10);
+	} else {
+		g_fa = k0;
+		f_card(X + dx0, y0 + TOP, W, CLU.n * RH, 14);
+		// el resaltado de la elegida, que se desliza hasta ella
+		if (!CLU.ms) {
+			float ty = TOP + CLU.l.sel * RH;
+			if (CLU.hl_for < 0 || g_a11y.reduce_motion)
+				CLU.hl_y = ty, CLU.hl_for = 1;
+			CLU.hl_y = approach(CLU.hl_y, ty, 26);
+			f_hl(X + 4 + dx0, y0 + CLU.hl_y + 2, W - 8, RH - 4, 9, U.buttons);
+		}
+		g_fa = 1;
+	}
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open;
+	if (clip && g_touch.sy >= VIEW_Y + VIEW_H - QR_PAD - 50) // la cápsula de abajo tapa las filas de debajo
+		inview = false;
+	int open = -1, menu = -1, msel = -1, vis = 0;
+	for (int i = 0; i < CLU.n; i++) {
+		float y = y0 + TOP + i * RH;
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		const CloudItem *c = &CLU.it[i];
+		float ek = f_stagger(CLU.enter, ++vis), dx = CLU.push * (1 - ek) * 28, x = X + dx;
+		g_fa = ek;
+		bool selected = CLU.l.sel == i && !CLU.ms;
+		if (i)
+			draw_rect(x + 42, y, W - 46, 1, FA(T.divider));
+		if (inview && touch_in(X, y, W, RH) && !selected)
+			f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+		float ix = x + 10;
+		if (CLU.ms) { // eligiendo: su casilla delante del icono
+			f_check(x + 18, y + RH / 2, CLU.mark[i]);
+			ix = x + 32;
+		}
+		IconId ic;
+		u32 col;
+		cl_item_icon(c, &ic, &col);
+		f_kicon(ic, col, ix, y + 6, 24, 6);
+		char sb[96], when[32];
+		cl_when(c->mtime, when, sizeof when);
+		if (c->dir)
+			snprintf(sb, sizeof sb, c->children == 1 ? _("1 elemento") : _("%d elementos"), c->children);
+		else
+			util_fmt_size(sb, sizeof sb, c->size);
+		if (when[0])
+			snprintf(sb + strlen(sb), sizeof sb - strlen(sb), " · %s", when);
+		bool dots = selected, mp = inview && touch_in(x + W - 36, y, 36, RH);
+		float tx = ix + 32, tw = x + W - tx - (dots || c->dir ? 40 : 12);
+		g_clip_ell = !selected; // solo la elegida se desplaza si no cabe
+		text_draw_clip(c->name, tx, y + 3, tw, TS_BODY, FA(T.text));
+		text_draw_clip(sb, tx, y + 19, tw, TS_SUB, FA(T.text3));
+		g_clip_ell = false;
+		if (dots) { // ⋮ en la elegida (lo mismo que Y); en las carpetas, «›»
+			draw_circle(x + W - 23, y + RH / 2, 11, FA(mp ? T.divider : T.surface2));
+			draw_icon(IC_DOTS, x + W - 23, y + RH / 2, 12, FA(T.text));
+		} else if (c->dir && !CLU.ms)
+			draw_icon(IC_CHEV_RIGHT, x + W - 16, y + RH / 2, 10, FA(T.text3));
+		float rw = dots ? W - 36 : W; // donde no hay ⋮, toda la fila abre
+		if (CLU.ms && inview && !g_touch.long_fired && tap(X, y, W, RH))
+			CLU.mark[i] = !CLU.mark[i], CLU.l.sel = i;
+		else if (dots && inview && tap(X + W - 36, y, 36, RH))
+			menu = i;
+		else if (!CLU.ms && inview && long_press(X, y, rw, RH))
+			msel = i; // pulsación larga: a elegir varios, empezando por este
+		else if (!CLU.ms && inview && tap(X, y, rw, RH)) {
+			if (!selected && !c->dir && is_cia_ext(f_ext(c->name)))
+				CLU.l.sel = i; // (un CIA se instala: primero se elige, como en Archivos)
+			else
+				open = i;
+		}
+	}
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && CLU.n && !g_dialog.open && (g_kdown & KEY_A)) {
+		if (CLU.ms)
+			CLU.mark[CLU.l.sel] = !CLU.mark[CLU.l.sel];
+		else
+			open = CLU.l.sel;
+	}
+	if (msel >= 0) {
+		memset(CLU.mark, 0, sizeof CLU.mark);
+		CLU.mark[msel] = true;
+		CLU.ms = true, CLU.l.sel = msel;
+		util_strlcpy(CLU.ms_folder, cloud_folder_id(), sizeof CLU.ms_folder);
+	} else if (menu >= 0)
+		CLU.om = CLU.om_just = true, CLU.om_sel = 0, CLU.om_item = menu;
+	else if (open >= 0) {
+		CLU.l.sel = open;
+		cl_open_item(open);
+	}
+	if ((g_kdown & KEY_Y) && CLU.n && !CLU.om && !CLU.ms)
+		CLU.om = CLU.om_just = true, CLU.om_sel = 0, CLU.om_item = CLU.l.sel;
+	// lo copiado (en la nube o en Archivos): la cápsula de abajo, como en Archivos
+	if (!clip) {
+		g_pbar = 0; // (la próxima vez vuelve a subir)
+		return;
+	}
+	int cn = CC.mode ? CC.n : fp_count();
+	bool go, cancel;
+	f_cap_bar(CC.mode == CC_CUT ? _("Mover aquí") : CC.mode ? _("Pegar aquí") : _("Subir aquí"), cn, &go, &cancel);
+	if (cancel) {
+		CC.mode = CC.n = 0;
+		fp_clear();
+	} else if (go) {
+		const char *par = cl_parent();
+		if (CC.mode) {
+			for (int k = 0; k < CC.n; k++)
+				CC.mode == CC_CUT ? cloud_move(&CC.it[k], par) : cloud_copy(&CC.it[k], par);
+			toast_icon(CC.mode == CC_CUT ? _("Moviendo a esta carpeta") : _("Copiando en esta carpeta. OneDrive puede tardar unos segundos."), IC_DUP, T.accent);
+			if (CC.mode == CC_CUT) // lo cortado ya no está donde estaba; lo copiado se puede volver a pegar
+				CC.mode = CC.n = 0;
+		} else {
+			int k = fp_upload(par);
+			char m[96];
+			snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Conectar > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
+			toast_icon(m, IC_UPLOAD, T.ok);
+		}
+	}
+}
+
+static void cl_bottom(void)
+{
+	cl_refresh();
+	const CloudInfo *ci = &CLU.info;
+	bool sheet = CLU.om || CLU.hm || CLU.mo || g_dialog.open;
+	u32 kd = g_kdown, kr = g_krepeat;
+	Touch tc = g_touch;
+	if (sheet) {
+		g_kdown = g_krepeat = 0;
+		memset(&g_touch, 0, sizeof g_touch);
+	}
+	bool close = false;
+	if (ci->st != CLS_ON)
+		CLU.bk = false;
+	if (ci->st == CLS_ON && CLU.bk)
+		cl_backups_bottom();
+	else if (ci->st == CLS_ON) {
+		if (CLU.ms && strcmp(CLU.ms_folder, cloud_folder_id()))
+			CLU.ms = false; // (otra carpeta: la selección era de la anterior)
+		cl_list(!CLU.ms && (CC.mode || fp_count()), &close);
+	} else if (ci->st == CLS_CODE) { // los pasos, en el móvil
+		tab_header(_("Conectar OneDrive"), true);
+		CLU.enter = fminf(1, CLU.enter + g_dt / 0.5f);
+		char cap[48];
+		util_strlcpy(cap, _("En el móvil"), sizeof cap);
+		f_upper(cap);
+		g_fa = f_stagger(CLU.enter, 0);
+		f_caps(cap, 24, VIEW_Y + 4, BOT_W - 48);
+		const float X = 12, W = BOT_W - 24, Y = VIEW_Y + 20, RH = 46;
+		f_card(X, Y, W, 3 * RH, 14);
+		char s3[96];
+		snprintf(s3, sizeof s3, _("Escribe el código %s y pulsa «Permitir»"), ci->user_code);
+		const char *st[3] = {_("Escanea el QR de arriba con el móvil"), _("Inicia sesión con tu cuenta de Microsoft (Outlook, Hotmail, Xbox…)"), s3};
+		for (int i = 0; i < 3; i++) {
+			float k = f_stagger(CLU.enter, i + 1), dx = (1 - k) * 20, ry = Y + i * RH;
+			g_fa = k;
+			if (i)
+				draw_rect(X + 40, ry, W - 48, 1, FA(T.divider));
+			char n[4];
+			snprintf(n, sizeof n, "%d", i + 1);
+			float cx = X + 22 + dx, cy = ry + RH / 2;
+			if (!i) { // el primero, relleno: es lo que toca ahora
+				draw_circle(cx, cy, 12, FA(T.fill));
+				text_draw_center(n, cx, cy - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.on_fill));
+			} else {
+				draw_ring(cx, cy, 11.4f, 1.3f, FA(T.text3));
+				text_draw_center(n, cx, cy - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.text2));
+			}
+			int nl = text_wrap_lines(st[i], W - 56, TS_BODY, 2, 0, 0, 0, false);
+			text_wrap_lines(st[i], W - 56, TS_BODY, 2, X + 44 + dx, cy - nl * text_lineh(TS_BODY) / 2, FA(T.text), true);
+		}
+		g_fa = f_stagger(CLU.enter, 4);
+		if (f_btn(60, Y + 3 * RH + 8, BOT_W - 120, 32, GLYPH_B, _("Cancelar"), 1, U.buttons) || tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
+			cloud_cancel(), CLU.enter = 0;
+		g_fa = 1;
+	} else { // sin conectar: la baldosa, qué es y «Conectar»
+		tab_header(_("Nube"), true);
+		bool cfg = ci->st != CLS_NOCFG;
+		CLU.enter = fminf(1, CLU.enter + g_dt / 0.5f);
+		float k = g_a11y.reduce_motion ? 1 : ease_out_back(clampf(CLU.enter * 1.6f, 0, 1)), a = clampf(CLU.enter * 2.5f, 0, 1);
+		float s = 64 * (0.7f + 0.3f * k), cy = VIEW_Y + 42;
+		draw_tile_body(BOT_W / 2 - s / 2, cy - s / 2, s, a);
+		draw_icon(IC_CLOUD, BOT_W / 2, cy, s * 0.46f, col_alpha(T.text, a));
+		text_draw_center_clip(cfg ? _("Conecta tu OneDrive") : _("Nube sin configurar"), BOT_W / 2, VIEW_Y + 86, BOT_W - 40, 0.56f, col_alpha(T.text, a));
+		wrap_center(cfg ? _("Con tu cuenta de Microsoft, desde el móvil: un QR y un código de verificación.") : _("Falta el ID de la app de Microsoft en esta versión de prueba."),
+		            BOT_W / 2, VIEW_Y + 110, 260, TS_SUB, 2, col_alpha(T.text2, a));
+		if (cfg) {
+			bool busy = ci->busy;
+			g_fa = f_stagger(CLU.enter, 3);
+			bool hit = f_btn(60, VIEW_Y + 158, BOT_W - 120, 34, busy ? NULL : GLYPH_A, busy ? _("Solicitando el código…") : _("Conectar"), busy ? 1 : 0, U.buttons);
+			g_fa = 1;
+			if (!busy && (hit || (g_kdown & KEY_A)))
+				cloud_connect(), CLU.enter = 0;
+		}
+		if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
+			close = true;
+	}
+	if (sheet)
+		g_kdown = kd, g_krepeat = kr, g_touch = tc;
+	cl_options();
+	if (close)
+		CLU.open = false;
+	g_kdown = 0;
+	g_touch.up = false;
+}
+
+// el icono y el color de cada elemento de la nube: los mismos tipos que en Archivos (la carpeta de la app, la nube)
+static void cl_item_icon(const CloudItem *c, IconId *ic, u32 *col)
+{
+	if (cl_is_app(c)) {
+		*ic = IC_CLOUD, *col = T.accent;
+		return;
+	}
+	bool tt = F.titles; // (f_kind, con la vista de títulos de Archivos, lo daría todo por juego)
+	F.titles = false;
+	f_kind(f_fake(c->name, c->dir), ic, col);
+	F.titles = tt;
+}
+
+// las hojas de la nube, con la cabecera de Archivos (su icono y su nombre)
+static int cl_sheet(bool *open, bool *just, float *anim, int *sel, const CloudItem *c, const char *title, const char *sub, const IconId *ic,
+                    const char *const *lab, const u32 *col, int n)
+{
+	bool tt = F.titles;
+	F.titles = false;
+	FEnt head;
+	if (c) {
+		head = *f_fake(c->name, c->dir);
+		if (cl_is_app(c)) // (la cabecera: la carpeta de la app, con su nube, como en la lista)
+			head.dir = false;
+	}
+	int r = f_sheet_list(open, just, anim, sel, c && !cl_is_app(c) ? &head : NULL, NULL, title, sub, ic, lab, col, n);
+	F.titles = tt;
+	return r;
+}
+
+// las opciones de la cuenta: su inicial, el correo, lo libre con su barra y, debajo, qué se puede hacer
+static int cl_acc_sheet(void)
+{
+	CLU.hm_anim = approach(CLU.hm_anim, CLU.hm ? 1 : 0, 14);
+	if (CLU.hm_anim < 0.01f)
+		return -1;
+	g_sheets_now++;
+	static const IconId hic[3] = {IC_SHIELD, IC_REFRESH, IC_LOGOUT};
+	const char *hlab[3] = {_("Copia en la nube"), _("Actualizar"), _("Desconectar OneDrive")};
+	const u32 hcol[3] = {T.text, T.text, T.danger};
+	const float RH = 32, top = 66;
+	float y = f_sheet_bg(CLU.hm_anim, top + 3 * RH + 16);
+	bool live = CLU.hm && !CLU.hm_just;
+	CLU.hm_just = false;
+	g_fa = ease_out_cubic(CLU.hm_anim);
+	const CloudInfo *ci = &CLU.info;
+	cl_avatar(33, y + 33, 15, g_fa);
+	text_draw_clip(ci->email[0] ? ci->email : ci->name[0] ? ci->name : "OneDrive", 58, y + 17, BOT_W - 78, TS_BODY, FA(T.text));
+	char fr[64];
+	if (cl_free_text(fr, sizeof fr))
+		text_draw_clip(fr, 58, y + 33, BOT_W - 78, TS_SUB, FA(T.text3));
+	draw_metal_bar(58, y + 50, BOT_W - 80, 4, cl_used() * g_fa, g_fa);
+	if (CLU.hm_sel >= 3)
+		CLU.hm_sel = 0;
+	if (U.buttons && live) {
+		if (g_krepeat & KEY_DOWN) CLU.hm_sel = (CLU.hm_sel + 1) % 3;
+		if (g_krepeat & KEY_UP) CLU.hm_sel = (CLU.hm_sel + 2) % 3;
+	}
+	int run = f_opts(14, y + top, BOT_W - 28, RH, 3, hic, hlab, hcol, NULL, CLU.hm_sel, live, CLU.hm_anim);
+	g_fa = 1;
+	if (!live)
+		return -1;
+	if (U.buttons && (g_kdown & KEY_A))
+		run = CLU.hm_sel;
+	if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
+		CLU.hm = false, run = -1;
+	else if (run >= 0)
+		CLU.hm = false;
+	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+	g_touch.up = false;
+	return run;
+}
+
+static void cl_options(void)
+{
+	// opciones de un elemento: abrirlo como en Archivos (en el Lector, como texto), bajarlo y gestionarlo
+	const CloudItem *c = CLU.om_item >= 0 && CLU.om_item < CLU.n ? &CLU.it[CLU.om_item] : NULL;
+	if (!c && CLU.om)
+		CLU.om = false;
+	IconId ic[9] = {0};
+	const char *lab[9] = {0};
+	u32 col[9] = {0};
+	int act[9] = {0}, n = 0;
+	char sub[96] = "";
+	if (c) {
+		const FEnt *fe = f_fake(c->name, c->dir);
+		bool img = f_is_img(fe), txt = f_is_txt(fe), html = !strcasecmp(f_ext(c->name), "html") || !strcasecmp(f_ext(c->name), "htm");
+		bool vw = VW.cloud && VW.kind; // (desde el visor: lo que ya está abierto no se vuelve a abrir)
+		if (c->dir)
+			ic[n] = IC_FOLDER, lab[n] = _("Abrir"), col[n] = T.text, act[n++] = 0;
+		if (!c->dir && !strcasecmp(f_ext(c->name), "txt") && !vw) // un texto, también para leerlo como un libro
+			ic[n] = IC_BOOK, lab[n] = _("Abrir en el Lector"), col[n] = T.text, act[n++] = 7;
+		if (!c->dir && !img && (!txt || html) && !vw) // cualquier archivo se puede mirar como texto
+			ic[n] = IC_NOTE, lab[n] = _("Abrir como texto"), col[n] = T.text, act[n++] = 8;
+		ic[n] = IC_DOWNLOAD, lab[n] = _("Descargar a la SD"), col[n] = T.ok, act[n++] = 1;
+		ic[n] = IC_DUP, lab[n] = _("Copiar"), col[n] = T.text, act[n++] = 3;
+		ic[n] = IC_FOLDER, lab[n] = _("Cortar"), col[n] = T.text, act[n++] = 4;
+		ic[n] = IC_PEN, lab[n] = _("Cambiar el nombre"), col[n] = T.text, act[n++] = 5;
+		if (!vw)
+			ic[n] = IC_CHECK, lab[n] = _("Seleccionar varios"), col[n] = T.text, act[n++] = 6;
+		ic[n] = IC_TRASH, lab[n] = _("Eliminar"), col[n] = T.danger, act[n++] = 2;
+		if (c->dir)
+			snprintf(sub, sizeof sub, c->children == 1 ? _("1 elemento") : _("%d elementos"), c->children);
+		else
+			util_fmt_size(sub, sizeof sub, c->size);
+		snprintf(sub + strlen(sub), sizeof sub - strlen(sub), " · %s", _("En OneDrive"));
+	}
+	int r = cl_sheet(&CLU.om, &CLU.om_just, &CLU.om_anim, &CLU.om_sel, c, c ? c->name : "", sub, ic, lab, col, n);
+	if (r >= 0 && c) {
+		if (act[r] == 0)
+			cloud_list(c->id, c->name);
+		else if (act[r] == 7)
+			cl_open_as(c, CO_READ);
+		else if (act[r] == 8)
+			cl_open_as(c, CO_TEXT);
+		else if (act[r] == 1) {
+			if (c->dir)
+				cloud_download_to(c, DL_DIR);
+			else
+				cloud_download(c); // (un .cia, a /cias, y se instala mientras baja)
+			toast_icon(c->dir ? _("Descargando la carpeta en Descargas (/Downloads)") : _("Descargando en Descargas (/Downloads)"), IC_DOWNLOAD, T.ok);
+		} else if (act[r] == 3 || act[r] == 4) {
+			fp_clear(); // un solo portapapeles: lo de Archivos se sustituye
+			CC.mode = act[r] == 3 ? CC_COPY : CC_CUT;
+			CC.n = 1;
+			CC.it[0] = *c;
+			toast_icon(act[r] == 3 ? _("Copiado. Pulsa X en otra carpeta de la Nube o en Archivos para pegarlo.") : _("Cortado. Pulsa X en otra carpeta de la Nube para pegarlo."),
+			           IC_DUP, T.accent2);
+		} else if (act[r] == 5)
+			CLU.want_ren = CLU.om_item + 1;
+		else if (act[r] == 6) {
+			memset(CLU.mark, 0, sizeof CLU.mark);
+			CLU.mark[CLU.om_item] = true;
+			CLU.ms = true;
+			util_strlcpy(CLU.ms_folder, cloud_folder_id(), sizeof CLU.ms_folder);
+		} else {
+			char msg[260];
+			snprintf(msg, sizeof msg, _("«%s» irá a la papelera de tu OneDrive. Podrás recuperarlo desde la web de OneDrive."), c->name);
+			U.dlg_arg = CLU.om_item;
+			dialog_open(DLG_CLDEL, _("¿Eliminar de OneDrive?"), msg, _("Eliminar"), true);
+			dialog_icon(IC_TRASH);
+		}
+	}
+	// opciones de lo seleccionado
+	{
+		int mn = 0;
+		u64 msz = 0;
+		for (int i = 0; i < CLU.n; i++)
+			if (CLU.ms && CLU.mark[i])
+				mn++, msz += CLU.it[i].size;
+		static const IconId mic[4] = {IC_DOWNLOAD, IC_DUP, IC_FOLDER, IC_TRASH};
+		const char *mlab[4] = {_("Descargar a la SD"), _("Copiar"), _("Cortar"), _("Eliminar")};
+		const u32 mcol[4] = {T.ok, T.text, T.text, T.danger};
+		char mt[48], ms[24];
+		snprintf(mt, sizeof mt, mn == 1 ? _("1 seleccionado") : _("%d seleccionados"), mn);
+		util_fmt_size(ms, sizeof ms, msz);
+		int mr = cl_sheet(&CLU.mo, &CLU.mo_just, &CLU.mo_anim, &CLU.mo_sel, NULL, mt, ms, mic, mlab, mcol, 4);
+		if (mr >= 0 && mn) {
+			if (mr == 0) {
+				for (int i = 0; i < CLU.n; i++)
+					if (CLU.mark[i])
+						cloud_download_to(&CLU.it[i], DL_DIR);
+				toast_icon(_("Descargando en Descargas (/Downloads)"), IC_DOWNLOAD, T.ok);
+				CLU.ms = false;
+			} else if (mr == 1 || mr == 2) {
+				fp_clear();
+				CC.mode = mr == 1 ? CC_COPY : CC_CUT;
+				CC.n = 0;
+				for (int i = 0; i < CLU.n && CC.n < (int)(sizeof CC.it / sizeof CC.it[0]); i++)
+					if (CLU.mark[i])
+						CC.it[CC.n++] = CLU.it[i];
+				toast_icon(mr == 1 ? _("Copiado. Pulsa X en otra carpeta de la Nube o en Archivos para pegarlo.") : _("Cortado. Pulsa X en otra carpeta de la Nube para pegarlo."), IC_DUP,
+				           T.accent2);
+				CLU.ms = false;
+			} else {
+				char msg[200];
+				snprintf(msg, sizeof msg, mn == 1 ? _("1 elemento irá a la papelera de tu OneDrive. Podrás recuperarlo desde la web de OneDrive.")
+				                                  : _("%d elementos irán a la papelera de tu OneDrive. Podrás recuperarlos desde la web de OneDrive."),
+				         mn);
+				dialog_open(DLG_CLDELN, _("¿Eliminar de OneDrive?"), msg, _("Eliminar"), true);
+				dialog_icon(IC_TRASH);
+			}
+		}
+	}
+	// opciones de la cuenta
+	int hr = cl_acc_sheet();
+	if (hr == 0)
+		CLU.bk = true, CLU.bk_sel = 0, CLU.enter = 0;
+	else if (hr == 1)
+		cloud_list(cloud_folder_id(), cloud_folder_name());
+	else if (hr == 2) {
+		dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"), true);
+		dialog_icon(IC_LOGOUT);
+	}
 }
 
 static void ma_draw(void)
@@ -8246,7 +8756,6 @@ static void hash_top(float a)
 	text_draw_clip(h2, VX, cy + 52, 26 + cw - 14 - VX, TS_SUB, col_alpha(T.text, ca));
 }
 
-static float info_row(float x, float y, float w, const char *k, const char *v, u32 vc, float a);
 
 // un .zip abierto: lo que trae (primer nivel) y extraer aquí o en una carpeta nueva
 #define ZS_TOP 64
@@ -8812,7 +9321,6 @@ static void tt_draw(void)
 	}
 }
 
-static float info_row(float x, float y, float w, const char *k, const char *v, u32 vc, float a);
 
 static void ver_text(u16 v, char *out, size_t n)
 {
@@ -9466,7 +9974,7 @@ static void music_sheet(void)
 		ScTrack cur; // (su perfil: el del autor de lo que suena)
 		if (sc_track(MU.s.name + 3, &cur) && cur.uid[0])
 			sc_open_art(LK_ARTIST, cur.uid, cur.artist, 0, NULL);
-	} else if (!fresh && (tap(gox, ly, lw, 26) || (g_kdown & KEY_Y)) && (strstr(MU.s.dir, CLOUD_CACHE) || nf_is(MU.s.name))) {
+	} else if (!fresh && (tap(gox, ly, lw, 26) || (g_kdown & KEY_Y)) && (strstr(MU.s.dir, CLOUD_CACHE) || mu_cloud())) {
 		MU.open = false; // (de la nube: su carpeta es la de la nube, no la copia que se bajó)
 		if (!CLU.open)
 			cl_open();
@@ -10501,7 +11009,7 @@ static void music_stage(void)
 	const float x = 26, w = TOP_W - 52;
 	// el rótulo: de dónde (y, sonando de una lista de SoundCloud, cuál), o si está en pausa o cargando
 	char lab[120], from[64] = "";
-	const char *src = sc ? "SoundCloud" : nf_is(MU.s.name) ? "OneDrive" : _("En la consola");
+	const char *src = sc ? "SoundCloud" : mu_cloud() ? "OneDrive" : _("En la consola");
 	if (sc && MU.from[0]) { // (corto: el rótulo va en una línea)
 		const char *q = MU.from;
 		int k = 0;
@@ -14018,20 +14526,6 @@ static void f_type_text(const FEnt *e, char *out, size_t n)
 		const char *g = t->k < ARRAY_LEN(G) && G[t->k] ? G[t->k] : N_("Archivo %s");
 		snprintf(out, n, tr(g), up);
 	}
-}
-
-// fila «etiqueta  valor» de la información
-static float info_row(float x, float y, float w, const char *label, const char *value, u32 vc, float a)
-{
-	if (y + 13 > g_info_ymax)
-		return y;
-	const float LW = 74;
-	float ls = TS_SUB, lw = text_width(label, ls); // (etiquetas largas, en otros idiomas: algo más pequeñas antes que cortadas)
-	while (lw > LW - 6 && ls > TS_SUB * 0.6f) // (paso a paso: el japonés no encoge en proporción, ver cjk_scale)
-		ls -= 0.01f, lw = text_width(label, ls);
-	text_draw_clip(label, x, y + (text_lineh(TS_SUB) - text_lineh(ls)) / 2, LW - 6, ls, col_alpha(T.text3, a));
-	text_draw_clip(value, x + LW, y, w - LW, TS_SUB, col_alpha(vc, a));
-	return y + 15;
 }
 
 // pantalla de arriba en Archivos con el QR cerrado: la información de lo elegido
