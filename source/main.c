@@ -1231,72 +1231,6 @@ static void card(void)
 	draw_surface(CARD_X, CARD_Y, CARD_W, CARD_H, 16, 1);
 }
 
-// mensaje centrado en la tarjeta (sin Wi-Fi, error)
-static void card_message(IconId ic, u32 icc, const char *title, const char *text)
-{
-	card();
-	draw_circle(TOP_W / 2, CARD_Y + 60, 32, T.surface2);
-	draw_icon(ic, TOP_W / 2, CARD_Y + 60, 36, icc);
-	text_draw_center(title, TOP_W / 2, CARD_Y + 104, TS_TITLE, T.text);
-	wrap_center(text, TOP_W / 2, CARD_Y + 134, 300, 0.42f, 3, T.text3);
-}
-
-static void draw_status(float x, float y, float w, float a)
-{
-	int on = online_count();
-	if (on) {
-		char s[48];
-		snprintf(s, sizeof s, on == 1 ? _("%d dispositivo conectado") : _("%d dispositivos conectados"), on);
-		draw_circle(x + 4, y + 7, 4, col_alpha(T.ok, a));
-		text_draw_clip(s, x + 14, y, w - 14, TS_SUB, col_alpha(T.ok, a));
-	} else {
-		int dots = (int)(g_time * 2) % 4;
-		char t[48];
-		snprintf(t, sizeof t, _("Esperando conexión%.*s"), dots, "...");
-		text_draw_clip(t, x, y, w, TS_SUB, col_alpha(T.text3, a));
-	}
-}
-
-static void connect_col(float a, float dy)
-{
-	float x = COL_X, y = QR_Y + dy;
-	text_draw_clip(_("Escanea con tu móvil"), x, y + 2, COL_W, 0.55f, col_alpha(T.text, a));
-	int nl = text_wrap_lines(_("Escanéalo con la cámara. El móvil debe estar conectado a la misma red Wi-Fi."), COL_W, TS_SUB, 3, x,
-	                         y + 24, col_alpha(T.text3, a), true);
-	// en japonés las líneas son más altas: la raya y lo que sigue bajan lo que haga falta (hasta el PIN)
-	float dy2 = fmaxf(0, y + 24 + nl * text_lineh(TS_SUB) + 4 - (y + 66));
-	draw_rect(x, y + 66 + dy2, COL_W, 1, col_alpha(T.divider, a));
-	text_draw_clip(_("O escribe en el navegador:"), x, y + 74 + dy2, COL_W, TS_SUB, col_alpha(T.text3, a));
-	char url[48], nm[64];
-	url_text(url, sizeof url, false);
-	// con el nombre en la red activo: «cloud3ds.local» y, debajo y en pequeño, la IP por si el móvil no lo entiende
-	bool named = V.mdns && (V.remote_ok & 1);
-	if (named) {
-		if (V.port == 80)
-			snprintf(nm, sizeof nm, "%s.local", V.net_name);
-		else
-			snprintf(nm, sizeof nm, "%s.local:%d", V.net_name, V.port);
-	}
-	const char *main_t = named ? nm : url;
-	float s = 0.64f;
-	while (s > 0.44f && text_width(main_t, s) > COL_W)
-		s -= 0.02f;
-	float uy = y + 74 + dy2 + fmaxf(16, text_lineh(TS_SUB) + 2);
-	text_draw(main_t, x, uy, s, col_alpha(T.accent, a));
-	if (named) {
-		char alt[64];
-		snprintf(alt, sizeof alt, _("o %s"), url);
-		text_draw_clip(alt, x, uy + text_lineh(s) - 1, COL_W, TS_SUB, col_alpha(T.text3, a));
-	}
-	text_draw(_("PIN"), x, y + 132, TS_SUB, col_alpha(T.text3, a));
-	for (int i = 0; i < 4; i++) {
-		float bx = x + 30 + i * 31, by = y + 122;
-		draw_rrect(bx, by, 27, 32, 8, col_alpha(T.surface2, a));
-		char d[2] = {V.pin[i], 0};
-		text_draw_center(d, bx + 13.5f, by + (32 - text_lineh(0.62f)) / 2, 0.62f, col_alpha(T.text, a));
-	}
-}
-
 static void xfer_head(const Xfer *x, const char **head, u32 *col, IconId *ic)
 {
 	bool up = x->kind == XF_UPLOAD;
@@ -2552,35 +2486,214 @@ static void app_idle_top(IconId ic, const char *title, const char *text)
 		wrap_center(text, TOP_W / 2, cy + 64, 300, TS_SUB, 2, T.text3);
 }
 
+// ---- Conectar con el estilo del banner. Arriba no hay botones: todo se hace abajo
+static IconId hi_icon(const char *name, const char **kind);
+// un aviso que ocupa la pantalla de arriba (sin Wi-Fi, servidor apagado…): su ficha, la etiqueta, el título y qué hacer
+static void conn_state(IconId ic, const char *cap, const char *title, const char *text, bool spin)
+{
+	const float x = 26, w = TOP_W - 52, y = BODY_Y + 6, h = 176, cx = TOP_W / 2;
+	draw_shadow(x, y + 3, w, h, 18, T.shadow);
+	draw_surface(x, y, w, h, 18, 1);
+	ui_tile(NULL, ic, cx - 34, y + 18, 68, 1);
+	if (spin)
+		draw_arc(cx, y + 52, 42, 2.5f, g_time * 6, g_time * 6 + 4.2f, T.text3);
+	text_draw_center(cap, cx, y + 99.5f, TS_CAPS, T.text3);
+	text_draw_center_clip(title, cx, y + 111, w - 24, 0.62f, T.text);
+	wrap_center(text, cx, y + 136, w - 40, TS_SUB, 2, T.text2);
+}
+
+// al pie de arriba: quién está conectado (o que se espera) y, a la derecha, lo recibido y lo enviado
+static void conn_foot(bool addr)
+{
+	const float fy = SCR_H - 16 - text_lineh(TS_SUB) / 2;
+	int on = online_count();
+	char s[96];
+	if (on == 1) {
+		for (int i = 0; i < MAX_DEVICES; i++)
+			if (V.dev[i].used && dev_online(&V.dev[i]))
+				snprintf(s, sizeof s, _("%s está conectado"), V.dev[i].name);
+	} else if (on)
+		snprintf(s, sizeof s, _("%d dispositivos conectados"), on);
+	else
+		snprintf(s, sizeof s, _("Esperando conexión%.*s"), (int)(g_time * 2) % 4, "...");
+	draw_circle(30, fy + text_lineh(TS_SUB) / 2, 4, on ? T.ok : T.text3);
+	text_draw_clip(s, 39, fy, 190, TS_SUB, on ? T.ok : T.text3);
+	float rx = TOP_W - 26;
+	if (addr) { // con algo en marcha, la dirección y el PIN siguen a la vista
+		char url[48], a[96];
+		url_text(url, sizeof url, false);
+		if (V.mdns && (V.remote_ok & 1))
+			snprintf(url, sizeof url, V.port == 80 ? "%s.local" : "%s.local:%d", V.net_name, V.port);
+		snprintf(a, sizeof a, _("%s · PIN %s"), url, V.pin);
+		text_draw_right(a, rx, fy, TS_SUB, T.text3);
+	} else if (V.stat_up || V.stat_down) { // recibido (↓) y enviado (↑), como en el historial
+		char b[24];
+		util_fmt_size(b, sizeof b, V.stat_down);
+		float x = rx - text_width(b, TS_SUB);
+		text_draw(b, x, fy, TS_SUB, T.text3);
+		draw_icon(IC_UPLOAD, x - 8, fy + text_lineh(TS_SUB) / 2, 11, T.text3);
+		util_fmt_size(b, sizeof b, V.stat_up);
+		x -= 26 + text_width(b, TS_SUB);
+		text_draw(b, x, fy, TS_SUB, T.text3);
+		draw_icon(IC_DOWNLOAD, x - 8, fy + text_lineh(TS_SUB) / 2, 11, T.text3);
+	}
+}
+
 // Conectar: el código QR y la dirección (o por qué aún no se puede)
 static void conn_top(void)
 {
 	if (!strcmp(V.srv_error, "soc")) {
 		char msg[160];
 		snprintf(msg, sizeof msg, _("El servicio de red de la consola no responde (error %08lX). Reintentando automáticamente…"), (unsigned long)V.net_err);
-		card_message(IC_REFRESH, T.warn, _("Iniciando la red"), msg);
+		conn_state(IC_REFRESH, _("RED"), _("Iniciando la red"), msg, true);
 	} else if (!V.ip && V.wifi == 3)
-		card_message(IC_WIFI, T.accent, _("Conectado al Wi-Fi"), _("Esperando a que el router asigne una dirección IP…"));
+		conn_state(IC_WIFI, _("CONECTADO AL WI-FI"), _("Esperando una dirección"), _("Esperando a que el router asigne una dirección IP…"), true);
 	else if (!V.ip)
-		card_message(IC_WIFI_OFF, T.text3, _("Sin conexión Wi-Fi"),
-		             _("Conecta la consola a una red Wi-Fi. Si no tienes router, puedes usar el punto de acceso de tu móvil."));
+		conn_state(IC_WIFI_OFF, _("SIN CONEXIÓN"), _("No hay Wi-Fi"),
+		           _("Conecta la consola a una red Wi-Fi. Si no tienes router, sirve el punto de acceso de tu móvil."), false);
 	else if (V.srv_error[0])
-		card_message(IC_INFO, T.warn, _("No se pudo iniciar el servidor"), _("Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir i3DS."));
+		conn_state(IC_INFO, _("SERVIDOR"), _("No se pudo iniciar el servidor"), _("Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir i3DS."), false);
 	else if (V.srv_off)
-		card_message(IC_POWER, T.text3, _("Servidor apagado"), _("Actívalo en Ajustes > Conexión para conectar otros dispositivos."));
-	else if (!V.running) {
-		card();
-		draw_arc(TOP_W / 2, CARD_Y + 80, 16, 3, g_time * 6, g_time * 6 + 4.2f, T.accent);
-		text_draw_center(_("Iniciando el servidor…"), TOP_W / 2, CARD_Y + 114, TS_BODY, T.text3);
-	} else {
-		card();
+		conn_state(IC_POWER, _("SERVIDOR APAGADO"), _("Nadie puede conectarse"), _("Actívalo en Ajustes > Conexión para que tu móvil o tu PC puedan entrar."), false);
+	else if (!V.running)
+		conn_state(IC_WIFI, _("SERVIDOR"), _("Iniciando el servidor…"), _("En un momento aparecerá el código para conectarte."), true);
+	else {
+		// el código sobre blanco siempre (para que la cámara lo lea), en su tarjeta con volumen
 		char url[64], qr[96];
 		url_text(url, sizeof url, true);
 		snprintf(qr, sizeof qr, "%s/#k=%s", url, V.qr_key);
-		draw_qr(qr, QR_X, QR_Y, QR_S, 1);
-		connect_col(1, 0);
-		draw_status(COL_X, QR_Y + QR_S - 12, COL_W, 1);
+		const float QS = 160, qx = 26, qy = BODY_Y + 6;
+		draw_shadow(qx, qy + 3, QS, QS, 14, T.shadow);
+		draw_rrect(qx, qy, QS, QS, 14, 0xFFFFFFFF);
+		if (!T.dark)
+			draw_rrect_outline(qx, qy, QS, QS, 14, 1, RGBA(0, 0, 0, 20));
+		draw_qr(qr, qx + 2, qy + 2, QS - 4, 1);
+		// a la derecha: qué hacer, la dirección y el PIN
+		const float x = qx + QS + 20, w = TOP_W - 26 - x;
+		float y = qy + 2;
+		text_draw_clip(_("CONECTA TU MÓVIL O TU PC"), x, y + 1.5f, w, TS_CAPS, T.text3);
+		y += 13;
+		text_draw_clip(_("Escanea el código"), x, y, w, 0.62f, T.text);
+		y += text_lineh(0.62f) + 3;
+		int nl = text_wrap_lines(_("Con la cámara del móvil, en la misma red Wi-Fi."), w, TS_SUB, 2, x, y, T.text2, true);
+		y = fmaxf(y + nl * text_lineh(TS_SUB) + 8, qy + 72);
+		text_draw_clip(_("O ESCRIBE EN EL NAVEGADOR"), x, y + 1.5f, w, TS_CAPS, T.text3);
+		y += 12;
+		char nm[64];
+		bool named = V.mdns && (V.remote_ok & 1);
+		url_text(url, sizeof url, false);
+		if (named)
+			snprintf(nm, sizeof nm, V.port == 80 ? "%s.local" : "%s.local:%d", V.net_name, V.port);
+		const char *main_t = named ? nm : url;
+		float sc = 0.64f;
+		while (sc > 0.44f && text_width(main_t, sc) > w)
+			sc -= 0.02f;
+		text_draw_clip(main_t, x, y, w, sc, T.text);
+		y += text_lineh(sc);
+		if (named) {
+			char alt[64];
+			snprintf(alt, sizeof alt, _("o %s"), url);
+			text_draw_clip(alt, x, y - 1, w, TS_SUB, T.text3);
+		}
+		// el PIN, abajo del todo (en japonés las líneas son más altas: no se pisa con lo de arriba)
+		float py = qy + QS - 30;
+		text_draw(_("PIN"), x, py - 12 + 1.5f, TS_CAPS, T.text3);
+		for (int i = 0; i < 4; i++) {
+			float bx = x + i * 30;
+			draw_shadow(bx, py + 1, 26, 30, 8, col_alpha(T.shadow, 0.5f));
+			draw_rrect_vgrad(bx, py, 26, 30, 8, T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF), T.dark ? col_hex(0x2C2C2E) : col_hex(0xEFEFF4));
+			if (!T.dark)
+				draw_rrect_outline(bx, py, 26, 30, 8, 1, RGBA(0, 0, 0, 26));
+			char d[2] = {V.pin[i], 0};
+			text_draw_center(d, bx + 13, py + (30 - text_lineh(0.62f)) / 2, 0.62f, T.text);
+		}
+		conn_foot(false);
 	}
+}
+
+// Conectar con algo en marcha (lo que llega del móvil, lo que se envía, una copia…): como en Descargas, en grande
+static void conn_live_top(void)
+{
+	const Xfer *xs[MAX_XFERS];
+	int n = visible_xfers(xs, MAX_XFERS);
+	if (!n)
+		return;
+	const Xfer *xf = xs[0];
+	const float S = 74, x = 26, y = BODY_Y + 6, tx = x + S + 18, tw = TOP_W - 26 - tx;
+	ui_tile(NULL, hi_icon(xf->name, NULL), x, y, S, 1);
+	const char *what = xf->kind == XF_UPLOAD ? _("RECIBIENDO") : xf->kind == XF_DOWNLOAD ? _("ENVIANDO") : xf->kind == XF_COPY ? _("COPIANDO")
+	                 : xf->kind == XF_INSTALL ? _("INSTALANDO") : xf->kind == XF_ZIP ? _("COMPRIMIENDO") : xf->kind == XF_UNZIP ? _("DESCOMPRIMIENDO")
+	                 : _("DESCARGANDO");
+	if (xf->st == XS_PAUSED)
+		what = _("EN PAUSA");
+	else if (xf->st == XS_DONE)
+		what = _("COMPLETADO");
+	else if (xf->st != XS_RUNNING)
+		what = _("INCOMPLETA");
+	char cap[120];
+	if (xf->device[0])
+		snprintf(cap, sizeof cap, "%s · %s", what, xf->device);
+	else
+		util_strlcpy(cap, what, sizeof cap);
+	text_draw_clip(cap, tx, y, tw, TS_CAPS, T.text3);
+	text_draw_clip(xf->name, tx, y + 13, tw, 0.66f, T.text);
+	float py = y + 34, f = xf->st == XS_DONE ? 1 : xf->total ? (float)((double)xf->done / xf->total) : 0;
+	char big[16], rate[80] = "";
+	snprintf(big, sizeof big, "%d", (int)(f * 100));
+	text_draw(big, tx, py, 1.1f, T.text);
+	text_draw("%", tx + text_width(big, 1.1f) + 3, py + text_lineh(1.1f) - text_lineh(TS_BODY) - 5, TS_BODY, T.text2);
+	if (xf->st == XS_RUNNING && xf->speed > 0) {
+		char sp[24], eta[24];
+		util_fmt_speed(sp, sizeof sp, xf->speed);
+		util_fmt_eta(eta, sizeof eta, (xf->total > xf->done ? xf->total - xf->done : 0) / xf->speed);
+		snprintf(rate, sizeof rate, _("%s · quedan %s"), sp, eta);
+	}
+	text_draw_right(rate, TOP_W - 26, py + text_lineh(1.1f) - text_lineh(TS_SUB) - 5, TS_SUB, T.text3);
+	draw_metal_bar(tx, y + S - 4, tw, 5, f, xf->st == XS_PAUSED ? 0.45f : 1);
+	// debajo: lo que viene detrás o, si es la única, de dónde viene y cuánto lleva
+	const float X = 26, W = TOP_W - 52, RH = 34;
+	float cy = BODY_Y + 96;
+	if (n > 1) {
+		int k = n - 1 > 2 ? 2 : n - 1;
+		text_draw(_("A CONTINUACIÓN"), X, cy + 1.5f, TS_CAPS, T.text3);
+		cy += 15;
+		draw_shadow(X, cy + 3, W, RH * k, 14, T.shadow);
+		draw_surface(X, cy, W, RH * k, 14, 1);
+		for (int i = 0; i < k; i++) {
+			const Xfer *o = xs[i + 1];
+			const char *hd;
+			u32 col;
+			IconId ic;
+			xfer_head(o, &hd, &col, &ic);
+			char st[96];
+			float of = o->total ? (float)((double)o->done / o->total) : 0;
+			snprintf(st, sizeof st, "%d %% · %s", (int)(of * 100), hd);
+			float ry = cy + i * RH, sw = fminf(text_width(st, TS_SUB), W * 0.48f);
+			if (i)
+				draw_rect(X + 40, ry, W - 48, 1, col_alpha(T.divider, 0.7f));
+			ui_tile(NULL, hi_icon(o->name, NULL), X + 10, ry + (RH - 24) / 2, 24, 1);
+			text_draw_clip(o->name, X + 44, ry + RH / 2 - text_lineh(TS_BODY) / 2, W - 44 - sw - 22, TS_BODY, T.text);
+			text_draw_clip(st, X + W - 12 - sw, ry + RH / 2 - text_lineh(TS_SUB) / 2, sw, TS_SUB, T.text3);
+		}
+	} else {
+		text_draw(xf->kind == XF_DOWNLOAD ? _("PARA") : _("DE"), X, cy + 1.5f, TS_CAPS, T.text3);
+		cy += 15;
+		draw_shadow(X, cy + 3, W, RH, 14, T.shadow);
+		draw_surface(X, cy, W, RH, 14, 1);
+		const Device *dv = NULL;
+		for (int i = 0; i < MAX_DEVICES && !dv; i++)
+			if (V.dev[i].used && !strcmp(V.dev[i].name, xf->device))
+				dv = &V.dev[i];
+		draw_icon(dv ? dev_icon(dv) : IC_DEVICES, X + 18, cy + RH / 2, 13, T.text2);
+		char a[24], b[24], line[64];
+		util_fmt_size(a, sizeof a, xf->done);
+		util_fmt_size(b, sizeof b, xf->total);
+		snprintf(line, sizeof line, _("%s de %s"), a, b);
+		float lw = text_width(line, TS_SUB);
+		text_draw_clip(xf->device[0] ? xf->device : G.console, X + 34, cy + RH / 2 - text_lineh(TS_BODY) / 2, W - 34 - lw - 22, TS_BODY, T.text);
+		text_draw_right(line, X + W - 12, cy + RH / 2 - text_lineh(TS_SUB) / 2, TS_SUB, T.text3);
+	}
+	conn_foot(true);
 }
 
 // Actividad: lo que está en curso o, sin nada, cómo funciona
@@ -2952,7 +3065,7 @@ static void draw_top(void)
 		const Xfer *xs[1];
 		bool busy = visible_xfers(xs, 1) > 0;
 		if (busy)
-			mini_body(1);
+			conn_live_top();
 		else if (!(U.tab == TAB_DEVICES && device_top(1)))
 			conn_top();
 	} else if (U.app == AP_DL)
@@ -4138,16 +4251,190 @@ static void conn_header(void)
 {
 	tab_header_w("", false, 0);
 	const char *opts[2] = {_("Actividad"), _("Dispositivos")};
-	int r = segmented(40, 5, 150, 22, opts, 2, U.tab == TAB_DEVICES, false);
-	if (hdr_hit(40, 5, 75, 22))
-		r = 0;
-	if (hdr_hit(115, 5, 75, 22))
-		r = 1;
-	if (r >= 0 && !g_dialog.open)
-		U.tab = r ? TAB_DEVICES : TAB_ACTIVITY;
+	int cur = U.tab == TAB_DEVICES;
+	const float x = 40, y = 5, w = 168, h = 22, sw = w / 2;
+	draw_rrect(x, y, w, h, h / 2, T.dark ? T.surface2 : col_hex(0xE5E5EA));
+	for (int k = 0; k < 2; k++) {
+		float sx = x + k * sw;
+		if (k == cur) { // el elegido, levantado (como el control segmentado de iOS)
+			draw_shadow(sx + 2, y + 3, sw - 4, h - 4, 9, col_alpha(T.shadow, 0.6f));
+			draw_rrect_vgrad(sx + 2, y + 2, sw - 4, h - 4, 9, T.dark ? col_hex(0x48484A) : col_hex(0xFFFFFF), T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF));
+		} else if (touch_in(sx, y, sw, h))
+			draw_rrect(sx + 2, y + 2, sw - 4, h - 4, 9, col_alpha(T.text, 0.06f));
+		text_draw_center_clip(opts[k], sx + sw / 2, y + (h - text_lineh(TS_SUB)) / 2, sw - 6, TS_SUB, k == cur ? T.text : T.text2);
+		if (!g_dialog.open && hdr_hit(sx, y, sw, h))
+			U.tab = k ? TAB_DEVICES : TAB_ACTIVITY;
+	}
 }
+
+static void dl_badge(float cx, float cy, bool ok);
+static bool lb_btn(float x, float y, float w, float h, const char *glyph, const char *label, u32 fg, u32 bg);
+// en la esquina de la ficha: ↓ lo que llega, ↑ lo que sale, + un dispositivo nuevo
+static void conn_badge(float cx, float cy, IconId ic)
+{
+	draw_circle(cx, cy, 7.5f, T.bg);
+	draw_circle(cx, cy, 6, T.fill);
+	draw_icon(ic, cx, cy, 7, T.on_fill);
+}
+
+// Conectar → Actividad: lo que está en marcha arriba y, debajo, lo de cada día (HOY, AYER…), cada grupo en su tarjeta
+static void conn_activity(void)
+{
+	if ((g_kdown & KEY_B) && !g_dialog.open) { // en la raíz de la aplicación: al inicio
+		hm_show();
+		return;
+	}
+	conn_header();
+	if (V.hist_n) { // borrar la actividad: arriba a la derecha (también con Y)
+		float cx = BOT_W - 24, cy = 16;
+		bool p = touch_in(cx - 14, cy - 14, 28, 28);
+		draw_circle(cx, cy, 12, p ? col_alpha(T.danger, 0.30f) : col_alpha(T.danger, 0.14f));
+		draw_icon(IC_TRASH, cx, cy, 13, T.danger);
+		if (!g_dialog.open && (hdr_hit(cx - 13, cy - 13, 26, 26) || (g_kdown & KEY_Y)))
+			dialog_open(DLG_CLEAR, _("¿Borrar el historial?"), _("Se borrará la lista de actividad. Tus archivos no se modifican."), _("Borrar"), true);
+	}
+	const Xfer *xs[MAX_XFERS], *lv[MAX_XFERS];
+	int nx0 = visible_xfers(xs, MAX_XFERS), nx = 0;
+	for (int i = 0; i < nx0; i++)
+		if (xs[i]->st == XS_RUNNING || xs[i]->st == XS_PAUSED)
+			lv[nx++] = xs[i];
+	int n = nx + V.hist_n;
+	List *l = cur_list();
+	if (!n) {
+		l->sel = 0;
+		empty_state(IC_CLOUD, _("Sin actividad reciente"), _("Aquí aparecerá lo que envíes, recibas, descargues o instales. Para conectar el móvil o el PC, escanea el código QR de la pantalla superior."));
+		return;
+	}
+	// los grupos: 0 en curso, 1 hoy, 2 ayer, 3 esta semana, 4 antes
+	const float RH = 36, LRH = 44, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24;
+	static float ry[MAX_XFERS + MAX_HISTORY], rh[MAX_XFERS + MAX_HISTORY];
+	static signed char rg[MAX_XFERS + MAX_HISTORY];
+	long today = (long)(time(NULL) / 86400);
+	float cur = 4;
+	for (int r = 0; r < n; r++) {
+		int g = 0;
+		if (r >= nx) {
+			long d = today - (long)(ev(r - nx)->when / 86400);
+			g = d <= 0 ? 1 : d == 1 ? 2 : d < 7 ? 3 : 4;
+		}
+		rg[r] = (signed char)g;
+		rh[r] = g ? RH : LRH;
+		if (!r || g != rg[r - 1])
+			cur += (r ? GAP : 0) + CAP;
+		ry[r] = cur, cur += rh[r];
+	}
+	float vh = VIEW_H - g_list_bar, max = fmaxf(0, cur + 8 + QR_PAD - vh);
+	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
+		l->target -= g_touch.y - g_touch.py;
+		l->off = l->target;
+	}
+	if (l->sel >= n)
+		l->sel = n - 1;
+	if (U.buttons && !g_dialog.open) { // con la cruceta se recorre la lista (y se lee lo que no cabe)
+		if (g_krepeat & KEY_DOWN)
+			l->sel = l->sel + 1 < n ? l->sel + 1 : l->sel;
+		if ((g_krepeat & KEY_UP) && !(l->sel == 0 && hdr_enter()))
+			l->sel = l->sel > 0 ? l->sel - 1 : 0;
+		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
+			bool first = !l->sel || rg[l->sel] != rg[l->sel - 1];
+			float top = ry[l->sel] - (first ? CAP : 0) - 4;
+			if (top < l->target)
+				l->target = top;
+			if (ry[l->sel] + rh[l->sel] + 4 > l->target + vh)
+				l->target = ry[l->sel] + rh[l->sel] + 4 - vh;
+		}
+	}
+	l->target = clampf(l->target, 0, max);
+	l->off = approach(l->off, l->target, 18);
+	const char *gn[5] = {_("EN CURSO"), _("HOY"), _("AYER"), _("ESTA SEMANA"), _("ANTES")};
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	for (int r = 0; r < n; r++) {
+		float y = VIEW_Y + ry[r] - l->off, h = rh[r];
+		bool first = !r || rg[r] != rg[r - 1];
+		if (first) {
+			int last = r;
+			while (last + 1 < n && rg[last + 1] == rg[r])
+				last++;
+			float gh = ry[last] + rh[last] - ry[r];
+			if (y + gh >= VIEW_Y && y - CAP <= VIEW_Y + VIEW_H) {
+				text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
+				draw_shadow(CX, y + 3, CW, gh, 14, T.shadow);
+				draw_surface(CX, y, CW, gh, 14, 1);
+			}
+		}
+		if (y + h < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		bool focus = U.buttons && r == l->sel && !g_dialog.open;
+		if (focus) {
+			draw_rrect(CX + 3, y + 3, CW - 6, h - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, h - 6, 11, 1.5f, T.accent);
+		} else if (!first && !(U.buttons && r - 1 == l->sel))
+			draw_rect(56, y, CX + CW - 56, 1, col_alpha(T.divider, 0.7f));
+		g_clip_ell = !focus; // solo la marcada se desplaza si no cabe
+		if (r < nx) { // en marcha: su ficha, cuánto lleva y la barra
+			const Xfer *x = lv[r];
+			const char *hd;
+			u32 col;
+			IconId ic;
+			xfer_head(x, &hd, &col, &ic);
+			ui_tile(NULL, hi_icon(x->name, NULL), CX + 10, y + 8, 28, 1);
+			if (x->kind == XF_UPLOAD || x->kind == XF_DOWNLOAD)
+				conn_badge(CX + 36, y + 34, x->kind == XF_UPLOAD ? IC_DOWN : IC_UP);
+			float f = x->total ? (float)((double)x->done / x->total) : 0;
+			char pc[16], sub[128];
+			snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
+			float pw = text_width(pc, TS_BODY);
+			text_draw_clip(x->name, 58, y + 5, CX + CW - 24 - 58 - pw - 8, TS_BODY, T.text);
+			text_draw_right(pc, CX + CW - 12, y + 5, TS_BODY, T.text2);
+			draw_metal_bar(58, y + 23, CX + CW - 12 - 58, 4, f, x->st == XS_PAUSED ? 0.45f : 1);
+			if (x->st == XS_RUNNING && x->speed > 0) {
+				char sp[24];
+				util_fmt_speed(sp, sizeof sp, x->speed);
+				snprintf(sub, sizeof sub, x->device[0] ? "%s · %s · %s" : "%s · %s", hd, sp, x->device);
+			} else
+				snprintf(sub, sizeof sub, x->device[0] ? "%s · %s" : "%s", hd, x->device);
+			text_draw_clip(sub, 58, y + 29, CX + CW - 12 - 58, TS_SUB, T.text3);
+			continue;
+		}
+		const Event *e = ev(r - nx);
+		char title[128], sub[140], when[48];
+		IconId ic = IC_INFO;
+		u32 col = T.accent;
+		ev_info(e, title, sizeof title, sub, sizeof sub, &ic, &col);
+		// la ficha: la del archivo (por su tipo) o, si no va de un archivo, la de lo que pasó
+		bool file = e->kind != EV_PAIRED && e->kind != EV_REVOKED && e->kind != EV_PIN_LOCK && e->kind != EV_MKDIR;
+		IconId tic = e->kind == EV_PAIRED || e->kind == EV_REVOKED ? IC_DEVICES : file ? hi_icon(e->name, NULL) : ic;
+		ui_tile(NULL, tic, CX + 10, y + (RH - 26) / 2, 26, 1);
+		if (e->kind == EV_UPLOAD)
+			conn_badge(CX + 34, y + RH / 2 + 11, IC_DOWN);
+		else if (e->kind == EV_DOWNLOAD)
+			conn_badge(CX + 34, y + RH / 2 + 11, IC_UP);
+		else if (e->kind == EV_PAIRED)
+			conn_badge(CX + 34, y + RH / 2 + 11, IC_PLUS);
+		else if (e->kind == EV_UPLOAD_FAIL)
+			dl_badge(CX + 34, y + RH / 2 + 11, false);
+		if (rg[r] <= 2) {
+			time_t ts = (time_t)e->when;
+			struct tm tm;
+			gmtime_r(&ts, &tm);
+			snprintf(when, sizeof when, "%02d:%02d", tm.tm_hour, tm.tm_min);
+		} else
+			util_fmt_when(when, sizeof when, e->when);
+		float ww = text_width(when, TS_SUB);
+		text_draw_clip(title, 56, y + 4, CX + CW - 12 - 56 - ww - 8, TS_BODY, T.text);
+		text_draw_right(when, CX + CW - 12, y + 5, TS_SUB, T.text3);
+		text_draw_clip(sub, 56, y + 19, CX + CW - 12 - 56, TS_SUB, col == T.danger ? T.danger : T.text3);
+	}
+	gfx_clip_off();
+	g_clip_ell = false;
+}
+
 static void tab_activity(void)
 {
+	if (U.app == AP_CONNECT) {
+		conn_activity();
+		return;
+	}
 	if ((g_kdown & KEY_B) && !g_dialog.open) { // en la raíz de la aplicación: al inicio
 		hm_show();
 		return;
@@ -4269,8 +4556,145 @@ static void dvs_draw(void)
 		ask_revoke(DVS.dev);
 }
 
+// Conectar → Dispositivos: los conectados ahora y, debajo, los demás vinculados. Tocar uno lo elige (arriba se ve su
+// ficha) y tocar el elegido abre sus opciones; al pie, Opciones y Desvincular
+static void conn_devices(void)
+{
+	if ((g_kdown & KEY_B) && !g_dialog.open && !DVS.open) { // en la raíz de la aplicación: al inicio
+		hm_show();
+		return;
+	}
+	conn_header();
+	List *l = cur_list();
+	int idx[MAX_DEVICES];
+	int n = device_order(idx); // (los conectados primero)
+	if (!n) {
+		empty_state(IC_DEVICES, _("Sin dispositivos"), _("Escanea el código QR de la pantalla superior para vincular tu móvil."));
+		return;
+	}
+	int cur = -1;
+	for (int i = 0; i < n; i++)
+		if (!strcmp(U.dev_tok, V.dev[idx[i]].token))
+			cur = i;
+	if (cur < 0)
+		cur = 0, util_strlcpy(U.dev_tok, V.dev[idx[0]].token, sizeof U.dev_tok);
+	const float RH = 40, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46, vh = BY - 6 - Y0;
+	float ry[MAX_DEVICES];
+	signed char rg[MAX_DEVICES];
+	float cy = 4;
+	for (int r = 0; r < n; r++) {
+		rg[r] = dev_online(&V.dev[idx[r]]) ? 0 : 1;
+		if (!r || rg[r] != rg[r - 1])
+			cy += (r ? GAP : 0) + CAP;
+		ry[r] = cy, cy += RH;
+	}
+	float max = fmaxf(0, cy + 8 - vh);
+	bool keys = U.buttons && !g_dialog.open && !DVS.open;
+	if (g_touch.held && g_touch.drag && g_touch.sy >= Y0 && g_touch.sy < BY) {
+		l->target -= g_touch.y - g_touch.py;
+		l->off = l->target;
+	}
+	if (keys) {
+		int was = cur;
+		if (g_krepeat & KEY_DOWN)
+			cur = cur + 1 < n ? cur + 1 : cur;
+		if ((g_krepeat & KEY_UP) && !(cur == 0 && hdr_enter()))
+			cur = cur > 0 ? cur - 1 : 0;
+		if (cur != was) {
+			util_strlcpy(U.dev_tok, V.dev[idx[cur]].token, sizeof U.dev_tok);
+			bool first = !cur || rg[cur] != rg[cur - 1];
+			float top = ry[cur] - (first ? CAP : 0) - 4;
+			if (top < l->target)
+				l->target = top;
+			if (ry[cur] + RH + 4 > l->target + vh)
+				l->target = ry[cur] + RH + 4 - vh;
+		}
+	}
+	l->sel = cur;
+	l->target = clampf(l->target, 0, max);
+	l->off = approach(l->off, l->target, 18);
+	const char *gn[2] = {_("CONECTADOS AHORA"), _("VINCULADOS")};
+	gfx_clip(0, Y0, BOT_W, BY - Y0);
+	bool inview = g_touch.sy >= Y0 && g_touch.sy < BY && !g_dialog.open && !DVS.open;
+	bool opts = false;
+	for (int r = 0; r < n; r++) {
+		float y = Y0 + ry[r] - l->off;
+		bool first = !r || rg[r] != rg[r - 1];
+		if (first) {
+			int last = r;
+			while (last + 1 < n && rg[last + 1] == rg[r])
+				last++;
+			float h = ry[last] + RH - ry[r];
+			if (y + h >= Y0 && y - CAP <= BY) {
+				text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
+				draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
+				draw_surface(CX, y, CW, h, 14, 1);
+			}
+		}
+		if (y + RH < Y0 || y > BY)
+			continue;
+		const Device *d = &V.dev[idx[r]];
+		bool on = rg[r] == 0, sel = r == cur, press = inview && touch_in(CX, y, CW, RH);
+		if (press || sel)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (sel)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 1.5f, U.buttons ? T.accent : col_alpha(T.text, 0.25f));
+		if (!first && !sel && !press && r - 1 != cur)
+			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
+		ui_tile(NULL, dev_icon(d), CX + 10, y + 6, 28, 1);
+		if (on) {
+			draw_circle(CX + 35, y + 31, 6, T.bg);
+			draw_circle(CX + 35, y + 31, 4, T.ok);
+		}
+		char sub[128], when[24];
+		if (on)
+			snprintf(sub, sizeof sub, d->ip[0] ? "%s · %s" : "%s", _("Conectado"), d->ip);
+		else if (d->last_seen) {
+			util_fmt_when(when, sizeof when, d->last_seen);
+			snprintf(sub, sizeof sub, _("Última conexión: %s"), when);
+		} else
+			util_strlcpy(sub, _("Desconectado"), sizeof sub);
+		g_clip_ell = !sel;
+		text_draw_clip(d->name, 58, y + 5, CX + CW - 26 - 58, TS_BODY, T.text);
+		g_clip_ell = false;
+		text_draw_clip(sub, 58, y + 21, CX + CW - 26 - 58, TS_SUB, on ? T.ok : T.text3);
+		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
+		if (inview && tap(CX, y, CW, RH)) { // tocar elige; tocar el elegido, sus opciones
+			if (sel)
+				opts = true;
+			else
+				cur = r, util_strlcpy(U.dev_tok, d->token, sizeof U.dev_tok);
+		}
+	}
+	gfx_clip_off();
+	// al pie: Opciones (cambiar el nombre o desvincular) y Desvincular directamente
+	draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
+	draw_rect(0, BY, BOT_W, SCR_H - BY, T.bg);
+	draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
+	const float bw = (BOT_W - 32 - 10) / 2;
+	bool rev = false;
+	if (lb_btn(16, BY + 4, bw, 36, GLYPH_A, _("Opciones"), T.on_fill, T.fill) && !DVS.open)
+		opts = true;
+	if (lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Desvincular"), T.danger, T.surface2) && !DVS.open)
+		rev = true;
+	if (keys) {
+		opts |= (g_kdown & (KEY_A | KEY_Y)) != 0;
+		rev |= (g_kdown & KEY_X) != 0;
+		g_kdown &= ~(KEY_A | KEY_X | KEY_Y);
+	}
+	if (opts) {
+		DVS.dev = idx[cur];
+		DVS.open = DVS.just = true, DVS.sel = 0;
+	} else if (rev)
+		ask_revoke(idx[cur]);
+}
+
 static void tab_devices(void)
 {
+	if (U.app == AP_CONNECT) {
+		conn_devices();
+		return;
+	}
 	if ((g_kdown & KEY_B) && !g_dialog.open) { // en la raíz de la aplicación: al inicio
 		hm_show();
 		return;
@@ -12880,48 +13304,62 @@ static bool device_top(float a)
 		d = &V.dev[idx[0]];
 	}
 	bool on = dev_online(d);
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 14, W = CARD_W - 28;
-	// a la izquierda el icono con su estado; a la derecha el nombre, si está conectado y sus datos
-	const float IS = h - 20;
-	float px = X - 4, py = y0 + 10;
-	draw_rrect(px, py, IS, IS, 12, col_alpha(on ? col_alpha(T.ok, 0.14f) : T.surface2, a));
-	draw_icon(dev_icon(d), px + IS / 2, py + IS / 2, 40, col_alpha(on ? T.ok : T.text3, a));
-	float rx = px + IS + 14, rw = X + W - rx, y = py + 1;
+	// su ficha con el punto verde si está conectado; a la derecha qué es, su nombre y cómo está
+	const float S = 84, x = 26, y = BODY_Y + 10, tx = x + S + 20, tw = TOP_W - 26 - tx;
+	ui_tile(NULL, dev_icon(d), x, y, S, a);
+	if (on) {
+		draw_circle(x + S - 6, y + S - 6, 7, col_alpha(T.bg, a));
+		draw_circle(x + S - 6, y + S - 6, 5, col_alpha(T.ok, a));
+	}
+	const char *kind = d->kind == 0 ? _("MÓVIL") : d->kind == 2 ? _("TABLETA") : _("ORDENADOR");
+	text_draw_clip(kind, tx, y + 3.5f, tw, TS_CAPS, col_alpha(T.text3, a));
+	text_draw_clip(d->name, tx, y + 15, tw, 0.66f, col_alpha(T.text, a));
 	char v[96], when[24];
-	text_draw_clip(d->name, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 2;
-	if (!on && d->last_seen) {
+	if (on)
+		util_strlcpy(v, _("Conectado ahora"), sizeof v);
+	else if (d->last_seen) {
 		util_fmt_when(when, sizeof when, d->last_seen);
 		snprintf(v, sizeof v, _("Última conexión: %s"), when);
-	}
+	} else
+		util_strlcpy(v, _("Desconectado"), sizeof v);
+	text_draw_clip(v, tx, y + 40, tw, TS_BODY, col_alpha(T.text2, a));
+	float cx = tx;
 	if (on)
-		draw_circle(rx + 3, y + text_lineh(TS_SUB) / 2, 3, col_alpha(T.ok, a));
-	text_draw_clip(on ? _("Conectado") : d->last_seen ? v : _("Desconectado"), rx + (on ? 10 : 0), y, rw, TS_SUB,
-	               col_alpha(on ? T.ok : T.text3, a));
-	y += 18;
-	float by = y0 + h - 10 - text_lineh(TS_SUB);
-	g_info_ymax = by - 4;
-	const char *kind = d->kind == 0 ? _("Móvil") : d->kind == 2 ? _("Tableta") : _("Ordenador");
-	if (d->model[0])
-		snprintf(v, sizeof v, "%s · %s", kind, d->model);
-	else
-		util_strlcpy(v, kind, sizeof v);
-	y = info_row(rx, y, rw, _("Tipo"), v, T.text2, a);
+		cx += ui_chip(cx, y + 64, _("Conectado"), IC_WIFI, true, T.ok, col_lerp(T.bg, T.ok, 0.16f), true, a) + 6;
 	if (d->ip[0])
-		y = info_row(rx, y, rw, on ? _("IP") : _("Última IP"), d->ip, T.text2, a);
+		ui_chip(cx, y + 64, d->ip, IC_GLOBE, true, T.text2, 0, true, a);
+	// debajo, sus datos en una tarjeta
+	const char *k[3];
+	char val[3][96];
+	int nr = 0;
+	const char *kd = d->kind == 0 ? _("Móvil") : d->kind == 2 ? _("Tableta") : _("Ordenador");
+	k[nr] = _("Tipo");
+	if (d->model[0])
+		snprintf(val[nr], sizeof val[0], "%s · %s", kd, d->model);
+	else
+		util_strlcpy(val[nr], kd, sizeof val[0]);
+	nr++;
 	if (d->created) {
-		f_fmt_date(v, sizeof v, d->created);
-		y = info_row(rx, y, rw, _("Vinculado"), v, T.text2, a);
+		k[nr] = _("Vinculado");
+		f_fmt_date(val[nr], sizeof val[0], d->created);
+		nr++;
 	}
-	const char *src = d->named == NAME_CUSTOM ? _("Definido manualmente") : d->named == NAME_FOUND ? _("Obtenido de la red") : _("Detectado por el navegador");
-	y = info_row(rx, y, rw, _("Nombre"), src, T.text2, a);
-	g_info_ymax = 1e9f;
-	char hint[96];
-	snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_Y, _("Opciones"), GLYPH_X, _("Desvincular"));
-	text_draw_right(hint, X + W, by, TS_SUB, col_alpha(T.text2, a));
+	k[nr] = _("Nombre");
+	util_strlcpy(val[nr], d->named == NAME_CUSTOM ? _("Definido manualmente") : d->named == NAME_FOUND ? _("Obtenido de la red") : _("Detectado por el navegador"),
+	             sizeof val[0]);
+	nr++;
+	const float RH = 22, X = 26, W = TOP_W - 52, cy = BODY_Y + 114;
+	draw_shadow(X, cy + 3, W, RH * nr + 12, 14, col_alpha(T.shadow, a));
+	draw_surface(X, cy, W, RH * nr + 12, 14, a);
+	for (int i = 0; i < nr; i++) {
+		float ry = cy + 6 + i * RH, my = ry + RH / 2 - text_lineh(TS_SUB) / 2;
+		if (i)
+			draw_rect(X + 14, ry, W - 28, 1, col_alpha(T.divider, 0.7f * a));
+		float kw = text_width(k[i], TS_SUB);
+		text_draw(k[i], X + 14, my, TS_SUB, col_alpha(T.text3, a));
+		float vw = fminf(text_width(val[i], TS_SUB), W - 28 - kw - 16);
+		text_draw_clip(val[i], X + W - 14 - vw, my, vw, TS_SUB, col_alpha(T.text, a));
+	}
 	return true;
 }
 
