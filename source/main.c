@@ -708,11 +708,13 @@ typedef struct {
 	bool paused; // la barra, gris
 	const char *const *steps;
 	int ns, cur;
+	bool plain; // sin el brillo de detrás: solo el anillo
 } Hero;
 static void ui_hero(const Hero *h, float a)
 {
 	const float cx = 104, cy = h->ns ? 106 : 118, R = 58, S = 74;
-	draw_halo_col(cx, cy, 70, col_alpha(T.text, (T.dark ? 0.08f : 0.05f) * a));
+	if (!h->plain)
+		draw_halo_col(cx, cy, 70, col_alpha(T.text, (T.dark ? 0.08f : 0.05f) * a));
 	draw_metal_ring(cx, cy, R, 5, h->f, h->paused ? 0.4f * a : a);
 	if (h->mark)
 		draw_mark(cx, cy, S, a);
@@ -2773,8 +2775,8 @@ static void dw_top(void)
 	bool cia = (d->after & DLA_INSTALL) && (DW.title[0] || (nl > 4 && !strcasecmp(d->name + nl - 4, ".cia")) || (nl > 5 && !strcasecmp(d->name + nl - 5, ".zcia")));
 	const char *st3[3] = {_("Descargando"), _("Instalar"), _("Listo")}, *st2[2] = {_("Descargando"), _("Listo")};
 	const char *caps = d->st == DL_PAUSED ? _("DESCARGA EN PAUSA") : d->st == DL_QUEUED ? _("EN COLA") : dw_retrying(d) ? _("ESPERANDO LA CONEXIÓN") : _("DESCARGANDO");
-	Hero h = {caps, dw_name(), l, r2, DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, false,
-	          d->total ? shown : (d->st == DL_RUN ? -1 : 0), d->st != DL_RUN, cia ? st3 : st2, cia ? 3 : 2, 0};
+	Hero h = {caps, dw_name(), l, r2, DW.has_icon ? &DW.icon : NULL, IC_FILE, false,
+	          d->total ? shown : (d->st == DL_RUN ? -1 : 0), d->st != DL_RUN, cia ? st3 : st2, cia ? 3 : 2, 0, true};
 	ui_hero(&h, a);
 }
 
@@ -2806,16 +2808,21 @@ static void dw_card(void)
 		}
 		return;
 	}
-	float bottom = UN_BY - 10;
-	float icy = clampf(bottom - 3 * lb - lt - 4 - 38 - 26, 30, 56);
-	draw_glow_disc(cx, icy, 26, col_lerp(T.fill, 0xFFFFFFFF, 0.12f), T.fill, a);
-	draw_icon(IC_DOWNLOAD, cx, icy, 26, col_alpha(T.on_fill, a));
-	float ty = icy + 38;
-	text_draw_center(_("Puedes seguir usando i3DS"), cx, ty, TS_TITLE, col_alpha(T.text, a));
-	char m[300];
-	snprintf(m, sizeof m, _("Minimízala y seguirá descargándose en Descargas. Se guarda en %s."), d->dir);
-	int ml = (int)((bottom - (ty + lt + 4)) / lb);
-	wrap_center(m, cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
+	// arriba, qué pasa; debajo, una tarjeta con la carpeta donde se guarda (sin otro círculo ni otra flecha)
+	float ty = 26;
+	text_draw_center_clip(_("Puedes seguir usando i3DS"), cx, ty, BOT_W - 32, TS_TITLE, col_alpha(T.text, a));
+	text_draw_center_clip(_("Minimízala y seguirá descargándose."), cx, ty + lt + 4, BOT_W - 32, TS_BODY, col_alpha(T.text2, a));
+	text_draw_center_clip(_("La encontrarás en Descargas."), cx, ty + lt + 4 + lb, BOT_W - 32, TS_BODY, col_alpha(T.text2, a));
+	const float x = 16, w = BOT_W - 32, h = 54;
+	float sy = fminf(ty + lt + 4 + 2 * lb + 16, UN_BY - 10 - h);
+	draw_shadow(x, sy + 3, w, h, 14, col_alpha(T.shadow, a));
+	draw_surface(x, sy, w, h, 14, a);
+	const float bx = x + 14, by = sy + h / 2 - 17;
+	draw_rrect_vgrad(bx, by, 34, 34, 10, col_alpha(col_lerp(T.fill, 0xFFFFFFFF, 0.12f), a), col_alpha(T.fill, a));
+	draw_icon(IC_FOLDER, bx + 17, by + 17, 18, col_alpha(T.on_fill, a));
+	const float lx = bx + 46, lw = x + w - 12 - lx;
+	text_draw_clip(_("SE GUARDA EN"), lx, sy + 11, lw, TS_CAPS, col_alpha(T.text3, a));
+	text_draw_clip(d->dir, lx, sy + 12 + text_lineh(TS_CAPS), lw, TS_BODY, col_alpha(T.text, a));
 	un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Minimizar"), T.text, T.surface2, false, a);
 	un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_X, _("Cancelar"), T.danger, col_alpha(T.danger, 0.13f), false, a);
 }

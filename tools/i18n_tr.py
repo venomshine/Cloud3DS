@@ -4015,4 +4015,10 @@ TR = {
     'DESCARGANDO':
         ('DOWNLOADING',
          'ダウンロード中'),
+    'Minimízala y seguirá descargándose.':
+        ('Minimize it and it keeps downloading.', '最小化してもダウンロードは続きます。'),
+    'La encontrarás en Descargas.':
+        ("You'll find it in Downloads.", 'ダウンロードで確認できます。'),
+    'SE GUARDA EN':
+        ('SAVED TO', '保存先'),
 }
