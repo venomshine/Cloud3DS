@@ -14,6 +14,7 @@
 u64  util_ms(void);                       /* milisegundos desde el arranque */
 void util_fmt_today(char *out, size_t n); /* «sáb 18 oct», «Sat, Oct 18», «10/18(土)» */
 void util_fmt_now(char *out, size_t n);   /* «14:30» */
+void util_fmt_today_long(char *out, size_t n); /* «miércoles, 16 de diciembre» */
 void util_fmt_hm(char *out, size_t n, u64 unix_s);
 void util_fmt_when(char *out, size_t n, u64 unix_s); /* "Hoy 14:30", "Ayer", "15 oct" */
 u64  util_unix_now(void);

@@ -57,6 +57,31 @@ void util_fmt_today(char *out, size_t n)
 	fmt_date(out, n, &t);
 }
 
+// la fecha entera, como en la pantalla de bloqueo: «miércoles, 16 de diciembre»
+void util_fmt_today_long(char *out, size_t n)
+{
+	static const char *const D_ES[] = {"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"};
+	static const char *const D_EN[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+	static const char *const M_ES[] = {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+	                                   "septiembre", "octubre", "noviembre", "diciembre"};
+	static const char *const M_EN[] = {"January", "February", "March", "April", "May", "June", "July", "August",
+	                                   "September", "October", "November", "December"};
+	time_t now = time(NULL);
+	struct tm t;
+	gmtime_r(&now, &t);
+	switch (g_lang) {
+	case LANG_EN:
+		snprintf(out, n, "%s, %s %d", D_EN[t.tm_wday], M_EN[t.tm_mon], t.tm_mday);
+		break;
+	case LANG_JA:
+		snprintf(out, n, "%d月%d日 %s曜日", t.tm_mon + 1, t.tm_mday, WD_JA[t.tm_wday]);
+		break;
+	default:
+		snprintf(out, n, "%s, %d de %s", D_ES[t.tm_wday], t.tm_mday, M_ES[t.tm_mon]);
+		break;
+	}
+}
+
 void util_fmt_now(char *out, size_t n)
 {
 	time_t now = time(NULL);

@@ -25,6 +25,7 @@
 #include "dl.h"
 #include "hash.h"
 #include "music.h"
+#include "wx.h"
 #include "sc.h"
 #include "sclib.h"
 #include "reader.h"
@@ -8852,6 +8853,41 @@ static void eq_bars(void)
 	g_touch.up = false;
 }
 
+// ---- el temporizador: para la música pasado un rato (también desde Música)
+static struct {
+	int min;               // 0 apagado, 15, 30 o 60
+	u64 end;
+} SLP;
+
+static int slp_left(void) // minutos que quedan (redondeando hacia arriba)
+{
+	if (!SLP.min)
+		return 0;
+	u64 now = util_ms();
+	return now >= SLP.end ? 0 : (int)((SLP.end - now + 59999) / 60000);
+}
+
+static void slp_cycle(void)
+{
+	SLP.min = SLP.min == 0 ? 15 : SLP.min == 15 ? 30 : SLP.min == 30 ? 60 : 0;
+	SLP.end = util_ms() + (u64)SLP.min * 60000;
+	char t[64];
+	if (SLP.min)
+		snprintf(t, sizeof t, _("La música se parará en %d min"), SLP.min);
+	toast_icon(SLP.min ? t : _("Temporizador apagado"), IC_CLOCK, SLP.min ? T.accent : T.text3);
+}
+
+static void slp_tick(void)
+{
+	if (!SLP.min || util_ms() < SLP.end)
+		return;
+	SLP.min = 0;
+	if (music_playing()) {
+		music_toggle();
+		toast_icon(_("Temporizador: la música se ha parado"), IC_CLOCK, T.text2);
+	}
+}
+
 static void music_sheet(void)
 {
 	if (CO.mu_wait > 0 && (--CO.mu_wait, mu_on())) // recién pedida: el reproductor sale en cuanto suena
@@ -8903,6 +8939,19 @@ static void music_sheet(void)
 			toast_icon(SCS.comments ? _("Comentarios visibles arriba") : _("Comentarios ocultos"), IC_CHAT, SCS.comments ? MU_ACC : T.text2);
 		}
 		lx += 32;
+	}
+	{ // el temporizador (el mismo que en el centro de control): apagado, solo el reloj; puesto, lo que le queda
+		bool on = SLP.min != 0;
+		char m[16];
+		snprintf(m, sizeof m, _("%d min"), slp_left());
+		float tw = on ? text_width(m, TS_SUB) + 30 : 26, ry = y + 8;
+		draw_rrect(lx, ry, tw, 20, 10, touch_in(lx, ry, tw, 20) ? T.surface2 : on ? col_alpha(MU_ACC, 0.2f) : T.bg);
+		draw_icon(IC_CLOCK, lx + 13, ry + 10, 11, on ? MU_ACC : T.text3);
+		if (on)
+			text_draw(m, lx + 23, ry + 10 - text_lineh(TS_SUB) / 2, TS_SUB, MU_ACC);
+		if (!fresh && tap(lx, ry, tw, 20))
+			slp_cycle();
+		lx += tw + 6;
 	}
 	{
 		int eq = music_eq();
@@ -17720,7 +17769,7 @@ static void dl_view_close(void)
 // Se baja deslizando desde la esquina de arriba a la derecha de la pantalla táctil (o con L y R a la vez, sin tocar la
 // pantalla). Solo dentro de Cloud3DS: la 3DS no deja poner nada encima del sistema. El volumen va con su deslizador
 // físico y la temperatura o el uso del procesador no se pueden leer, así que no están.
-enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_BRIGHT, CC_TOP, CC_THEME, CC_TEXT, CC_DL, CC_N };
+enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_PLAYER, CC_BRIGHT, CC_TIMER, CC_THEME, CC_DL, CC_N, CC_SD = CC_N };
 
 static struct {
 	bool open, pulling, n3ds_known, n3ds, fast;
@@ -17729,31 +17778,41 @@ static struct {
 	bool focus;            // con la cruceta: se ve el contorno
 	u32 kd, kr;            // la entrada de esta vuelta (lo de debajo no recibe nada)
 	Touch t;
-	bool slide;            // arrastrando el brillo
 	u64 sd_free, sd_tot, sd_at;
 	u32 dl_rev;
 	int dl_run, dl_paused;
+	GfxBlur bt, bb;        // las dos pantallas, difuminadas (si no hay memoria de vídeo, un velo)
+	bool blur_fail;        // (no cupo: hasta que se cierre, no se vuelve a probar)
+	float wx_a;            // el tiempo, apareciendo al llegar
 } CCP = {.fast = true, .sel = CC_SERVER};
 
 typedef struct {
 	float x, y, w, h;
 } CcRect;
 
-#define CC_M  10.0f
-#define CC_TOP_Y 24.0f
+// como en la imagen: arriba los cuatro botones y lo que suena; luego el brillo, el temporizador y el tema; abajo las
+// descargas y la tarjeta SD
+#define CC_M  12.0f
+#define CC_G  8.0f
+#define CC_Y1 12.0f
+#define CC_H1 100.0f
+#define CC_H2 50.0f
+#define CC_BW ((BOT_W - 2 * CC_M - CC_G) / 2) // 144
+#define CC_Q  ((CC_BW - CC_G) / 2)            // 68
 static CcRect cc_rect(int i)
 {
-	const float W = BOT_W - 2 * CC_M, half = (W - 8) / 2, q = (half - 8) / 2, y1 = CC_TOP_Y, h1 = 100, y2 = y1 + h1 + 8, h2 = 48;
+	const float y2 = CC_Y1 + CC_H1 + CC_G, y3 = y2 + CC_H2 + CC_G, x2 = CC_M + CC_BW + CC_G;
 	switch (i) {
-	case CC_SERVER: return (CcRect){CC_M, y1, half / 2, h1 / 2};
-	case CC_QR:     return (CcRect){CC_M + half / 2, y1, half / 2, h1 / 2};
-	case CC_FAST:   return (CcRect){CC_M, y1 + h1 / 2, half / 2, h1 / 2};
-	case CC_SOUND:  return (CcRect){CC_M + half / 2, y1 + h1 / 2, half / 2, h1 / 2};
-	case CC_BRIGHT: return (CcRect){CC_M + half + 8, y1, q, h1};
-	case CC_TOP:    return (CcRect){CC_M + half + 16 + q, y1, q, h1};
-	case CC_THEME:  return (CcRect){CC_M, y2, q, h2};
-	case CC_TEXT:   return (CcRect){CC_M + q + 8, y2, q, h2};
-	default:        return (CcRect){CC_M + half + 8, y2, half, h2}; // CC_DL
+	case CC_SERVER: return (CcRect){CC_M, CC_Y1, CC_BW / 2, CC_H1 / 2};
+	case CC_QR:     return (CcRect){CC_M + CC_BW / 2, CC_Y1, CC_BW / 2, CC_H1 / 2};
+	case CC_FAST:   return (CcRect){CC_M, CC_Y1 + CC_H1 / 2, CC_BW / 2, CC_H1 / 2};
+	case CC_SOUND:  return (CcRect){CC_M + CC_BW / 2, CC_Y1 + CC_H1 / 2, CC_BW / 2, CC_H1 / 2};
+	case CC_PLAYER: return (CcRect){x2, CC_Y1, CC_BW, CC_H1};
+	case CC_BRIGHT: return (CcRect){CC_M, y2, CC_BW, CC_H2};
+	case CC_TIMER:  return (CcRect){x2, y2, CC_Q, CC_H2};
+	case CC_THEME:  return (CcRect){x2 + CC_Q + CC_G, y2, CC_Q, CC_H2};
+	case CC_DL:     return (CcRect){CC_M, y3, CC_BW, CC_H2};
+	default:        return (CcRect){x2, y3, CC_BW, CC_H2}; // CC_SD
 	}
 }
 
@@ -17767,11 +17826,12 @@ static void cc_show(bool on)
 	if (on == CCP.open)
 		return;
 	CCP.open = on;
-	CCP.pulling = CCP.slide = false;
+	CCP.pulling = false;
 	if (on) {
 		CCP.sd_at = 0, CCP.dl_rev = ~dl_rev();
 		if (!CCP.n3ds_known)
 			APT_CheckNew3DS(&CCP.n3ds), CCP.n3ds_known = true;
+		wx_want();
 	}
 	sfx_play(on ? SFX_LIFT : SFX_BACK);
 }
@@ -17789,6 +17849,7 @@ static bool cc_tap(CcRect r)
 // cada vuelta, antes que nada: abrirlo (el gesto o L+R) y, abierto, quedarse con la entrada
 static void cc_input(void)
 {
+	slp_tick();
 	if (!CCP.open && !cc_can_open()) {
 		CCP.pulling = false;
 		return;
@@ -17822,6 +17883,7 @@ static void cc_input(void)
 		cc_show(false);
 		return;
 	}
+	wx_want(); // (cada 15 minutos, si sigue abierto)
 	// hacia arriba en cualquier sitio (menos en el brillo), se cierra
 	const Touch *t = &CCP.t;
 	if (t->up && t->drag && t->sy - t->y > 30 && !cc_in(&(Touch){.x = t->sx, .y = t->sy}, cc_rect(CC_BRIGHT)))
@@ -17832,10 +17894,13 @@ static void cc_input(void)
 static void cc_nav(void)
 {
 	int dx = (CCP.kr & KEY_RIGHT) ? 1 : (CCP.kr & KEY_LEFT) ? -1 : 0, dy = (CCP.kr & KEY_DOWN) ? 1 : (CCP.kr & KEY_UP) ? -1 : 0;
-	if (CCP.sel == CC_BRIGHT && dy) { // en el brillo, arriba y abajo lo cambian
-		lcd_set_level(lcd_level() - dy);
+	if (CCP.sel == CC_BRIGHT && dx) { // en el brillo, izquierda y derecha lo cambian (del todo a la derecha: se sale)
+		int lv = lcd_level();
 		CCP.focus = true;
-		return;
+		if (!(dx > 0 && lv >= 5)) {
+			lcd_set_level(lv + dx);
+			return;
+		}
 	}
 	if (!dx && !dy)
 		return;
@@ -17865,10 +17930,17 @@ static bool cc_on(int i)
 	case CC_SERVER: return !V.srv_off;
 	case CC_FAST: return CCP.n3ds ? CCP.fast : V.a11y_motion;
 	case CC_SOUND: return V.a11y_sounds;
-	case CC_TOP: return lcd_top_off();
+	case CC_TIMER: return SLP.min != 0;
 	case CC_THEME: return !V.light;
 	default: return false;
 	}
+}
+
+static void cc_music(void) // a Música (con lo que suena delante)
+{
+	cc_show(false);
+	if (U.app != AP_MUSIC || hm_is_open())
+		hm_launch(AP_MUSIC);
 }
 
 static void cc_do(int i)
@@ -17888,19 +17960,16 @@ static void cc_do(int i)
 			a11y_flag(&G.a11y_motion);
 		break;
 	case CC_SOUND: a11y_flag(&G.a11y_sounds); break;
-	case CC_TOP: lcd_set_top_off(!lcd_top_off()); break;
+	case CC_PLAYER:
+		if (mu_on())
+			music_toggle();
+		else
+			cc_music();
+		break;
+	case CC_TIMER: slp_cycle(); break;
 	case CC_THEME:
 		set_flag(&G.light);
 		theme_set(!V.light);
-		break;
-	case CC_TEXT:
-		state_lock();
-		G.a11y_text = (G.a11y_text + 1) % 3;
-		G.dirty_cfg = true;
-		G.rev++;
-		memcpy(&V, &G, sizeof G);
-		state_unlock();
-		a11y_apply();
 		break;
 	case CC_DL: {
 		static DlItem it[DL_MAX];
@@ -17930,24 +17999,235 @@ static void cc_focus_ring(CcRect r, float rad, float a)
 		draw_rrect_outline(r.x - 2, r.y - 2, r.w + 4, r.h + 4, rad + 2, 2, col_alpha(T.accent, a));
 }
 
-static void cc_tile(CcRect r, float a, bool on)
+// una pieza de cristal: blanca y translúcida sobre lo difuminado (encendida: del color del texto, maciza)
+static void cc_glass(CcRect r, float rad, float a, bool on)
 {
-	draw_rrect(r.x, r.y, r.w, r.h, 16, col_alpha(on ? T.fill : T.surface, a));
+	if (on) {
+		draw_rrect(r.x, r.y, r.w, r.h, rad, col_alpha(T.fill, a));
+		return;
+	}
+	draw_rrect(r.x, r.y, r.w, r.h, rad, col_alpha(0xFFFFFFFF, a * (T.dark ? 0.12f : 0.6f)));
+	draw_rrect_outline(r.x, r.y, r.w, r.h, rad, 0.8f, col_alpha(0xFFFFFFFF, a * (T.dark ? 0.16f : 0.82f)));
+}
+// el sol y la luna (el brillo, el tema y el tiempo)
+static void cc_sun(float cx, float cy, float s, u32 c)
+{
+	draw_circle(cx, cy, s * 0.22f, c);
+	for (int k = 0; k < 8; k++) {
+		float an = k * (float)M_PI / 4, co = cosf(an), si = sinf(an);
+		draw_line(cx + co * s * 0.34f, cy + si * s * 0.34f, cx + co * s * 0.48f, cy + si * s * 0.48f, fmaxf(1.2f, s * 0.075f), c);
+	}
+}
+static void cc_moon(float cx, float cy, float s, u32 c, u32 bg)
+{
+	float r = s * 0.42f;
+	draw_circle(cx, cy, r, c);
+	draw_circle(cx + r * 0.75f, cy - r * 0.35f, r, bg);
+}
+// una nota musical (sin canción)
+static void cc_note(float cx, float cy, u32 c)
+{
+	draw_circle(cx - 3.5f, cy + 4, 3.4f, c);
+	draw_circle(cx + 5.5f, cy + 2, 3.4f, c);
+	draw_rect(cx - 0.6f, cy - 8, 1.5f, 12, c);
+	draw_rect(cx + 8.4f, cy - 10, 1.5f, 12, c);
+	draw_tri(cx - 0.6f, cy - 8, cx + 9.9f, cy - 10.5f, cx + 9.9f, cy - 7, c);
+	draw_tri(cx - 0.6f, cy - 8, cx + 9.9f, cy - 7, cx - 0.6f, cy - 4.6f, c);
+}
+// anterior y siguiente: dos triángulos y una barra
+static void cc_skip(float cx, float cy, float s, bool fwd, u32 c)
+{
+	float f = fwd ? 1 : -1;
+	for (int o = -5; o <= 1; o += 6)
+		draw_tri(cx + o * f * s, cy - 5.5f * s, cx + o * f * s, cy + 5.5f * s, cx + (o + 6) * f * s, cy, c);
+	draw_rect(cx + (fwd ? 7 * s : -8.6f * s), cy - 5.5f * s, 1.6f * s, 11 * s, c);
 }
 
-static void cc_draw(void)
+// el cuadro de lo que suena (o, sin nada, a Música)
+static void cc_player(CcRect d, float a, bool tap_ok, CcRect r)
+{
+	cc_glass(d, 22, a, false);
+	if (!mu_on()) {
+		float cx = d.x + d.w / 2;
+		draw_circle(cx, d.y + 32, 18, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.09f)));
+		cc_note(cx, d.y + 32, col_alpha(T.text, a));
+		text_draw_center_clip(_("No suena nada"), cx, d.y + 58, d.w - 12, TS_SUB, col_alpha(T.text, a));
+		text_draw_center_clip(_("Toca para abrir Música"), cx, d.y + 74, d.w - 12, TS_SUB, col_alpha(T.text3, a));
+		if (tap_ok && cc_tap(r))
+			CCP.sel = CC_PLAYER, cc_music();
+		return;
+	}
+	mu_sync_cover();
+	float cs = 36, cx0 = d.x + 12, cy0 = d.y + 14;
+	if (MU.cover.ok)
+		draw_texture_round(&MU.cover, cx0, cy0, cs, cs, 7, a);
+	else {
+		draw_rrect(cx0, cy0, cs, cs, 7, col_alpha(T.surface2, a));
+		cc_note(cx0 + cs / 2, cy0 + cs / 2, col_alpha(MU_ACC, a));
+	}
+	float tx = d.x + 56, tw = d.w - 56 - 12;
+	text_draw_clip(MU.s.title[0] ? MU.s.title : MU.s.name, tx, d.y + 16, tw, TS_SUB, col_alpha(T.text, a));
+	if (MU.s.artist[0])
+		text_draw_clip(MU.s.artist, tx, d.y + 31, tw, TS_SUB, col_alpha(T.text2, a));
+	float bw = d.w - 24, f = MU.s.dur_ms ? clampf((float)mu_pos() / MU.s.dur_ms, 0, 1) : 0;
+	draw_rrect(d.x + 12, d.y + 60, bw, 3, 1.5f, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.2f : 0.12f)));
+	if (f > 0)
+		draw_rrect(d.x + 12, d.y + 60, fmaxf(3, bw * f), 3, 1.5f, col_alpha(MU_ACC, a));
+	// anterior, pausa y siguiente
+	float cy = d.y + 82, mx = d.x + d.w / 2;
+	const float bx[3] = {mx - 40, mx, mx + 40};
+	for (int k = 0; k < 3; k++) {
+		bool p = CCP.t.held && CCP.t.x >= bx[k] - 18 && CCP.t.x < bx[k] + 18 && CCP.t.y >= cy - 16 + (r.y - d.y) && CCP.t.y < cy + 14 + (r.y - d.y);
+		u32 c = col_alpha(T.text, a * (p ? 0.5f : 1));
+		if (k == 1)
+			mu_icon(bx[k], cy, 17, MU.s.st == MU_PLAY, c);
+		else
+			cc_skip(bx[k], cy, 1, k == 2, c);
+	}
+	if (!tap_ok)
+		return;
+	float oy = r.y - d.y; // (los toques van en el sitio del panel ya bajado)
+	if (cc_tap((CcRect){bx[0] - 20, cy - 16 + oy, 40, 32}))
+		CCP.sel = CC_PLAYER, music_prev();
+	else if (cc_tap((CcRect){bx[1] - 20, cy - 16 + oy, 40, 32}))
+		CCP.sel = CC_PLAYER, music_toggle();
+	else if (cc_tap((CcRect){bx[2] - 20, cy - 16 + oy, 40, 32}))
+		CCP.sel = CC_PLAYER, music_next();
+	else if (cc_tap((CcRect){r.x, r.y, r.w, 58})) // (la carátula y el nombre: a Música)
+		CCP.sel = CC_PLAYER, cc_music();
+}
+
+// una vez por fotograma, antes de dibujar: cuánto se ve (y la memoria del difuminado, solo mientras se ve)
+static float cc_step(void)
 {
 	float target = CCP.pulling ? CCP.pull : CCP.open ? 1 : 0;
 	CCP.anim = CCP.pulling ? CCP.pull : approach(CCP.anim, target, g_a11y.reduce_motion ? 40 : 14);
-	if (CCP.anim < 0.01f)
+	bool vis = CCP.anim >= 0.01f;
+	if (vis && !CCP.blur_fail) {
+		if (!gfx_blur_init(&CCP.bt) || !gfx_blur_init(&CCP.bb))
+			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb), CCP.blur_fail = true;
+	} else if (!vis) {
+		if (CCP.bt.ok || CCP.bb.ok)
+			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb);
+		CCP.blur_fail = false;
+	}
+	return vis ? CCP.anim : 0;
+}
+
+// el tiempo: su icono (sol o luna, con nube, lluvia, nieve o rayo)
+static void cc_wx_icon(int kind, bool day, float cx, float cy, float s, float a)
+{
+	u32 sun = col_alpha(RGBA(255, 176, 32, 255), a), wh = col_alpha(0xFFFFFFFF, a), gr = col_alpha(T.dark ? 0xFFD1D1D6 : 0xFFAEAEB2, a);
+	u32 cl = kind == WX_STORM || kind == WX_RAIN ? gr : wh;
+	bool cloud = kind != WX_CLEAR, small = kind == WX_PARTLY;
+	if (kind == WX_CLEAR || kind == WX_PARTLY) {
+		float ox = small ? -s * 0.18f : 0, oy = small ? -s * 0.18f : 0, ss = small ? s * 0.85f : s;
+		if (day)
+			cc_sun(cx + ox, cy + oy, ss, sun);
+		else
+			cc_moon(cx + ox, cy + oy, ss * 0.8f, col_alpha(0xFFE5E5EA, a), col_alpha(T.dark ? 0xFF1C1C1E : 0xFFDCDCE2, a));
+	}
+	if (cloud) {
+		float k = s / 26, x = cx + (small ? 4 : 0) * k, y = cy + (small ? 5 : 0) * k;
+		draw_circle(x - 5 * k, y + 1 * k, 5.5f * k, cl);
+		draw_circle(x + 1 * k, y - 3 * k, 7.5f * k, cl);
+		draw_circle(x + 7 * k, y + 1.5f * k, 5 * k, cl);
+		draw_rrect(x - 10.5f * k, y + 1 * k, 22.5f * k, 6.5f * k, 3.2f * k, cl);
+		float by = y + 11 * k;
+		if (kind == WX_RAIN || kind == WX_DRIZZLE)
+			for (int j = 0; j < 3; j++)
+				draw_line(x - 5 * k + j * 5 * k, by, x - 6.5f * k + j * 5 * k, by + (kind == WX_RAIN ? 5 : 3) * k, 1.4f * k, col_alpha(RGBA(90, 170, 255, 255), a));
+		else if (kind == WX_SNOW)
+			for (int j = 0; j < 3; j++)
+				draw_circle(x - 5 * k + j * 5 * k, by + 2 * k, 1.4f * k, wh);
+		else if (kind == WX_STORM)
+			draw_tri(x + 1 * k, by - 1 * k, x - 3 * k, by + 5 * k, x + 1.5f * k, by + 4 * k, sun),
+			    draw_tri(x + 1.5f * k, by + 3 * k, x + 3 * k, by + 3 * k, x - 1 * k, by + 9 * k, sun);
+		else if (kind == WX_FOG)
+			for (int j = 0; j < 2; j++)
+				draw_rrect(x - 9 * k + j * 3 * k, by + j * 3.5f * k, 16 * k, 1.6f * k, 0.8f * k, gr);
+	}
+}
+
+static const char *wx_name(int code)
+{
+	if (code == 0) return _("Despejado");
+	if (code == 1) return _("Casi despejado");
+	if (code == 2) return _("Parcialmente nublado");
+	if (code == 3) return _("Nublado");
+	if (code == 45 || code == 48) return _("Niebla");
+	if (code >= 51 && code <= 57) return _("Llovizna");
+	if (code == 61 || code == 80) return _("Lluvia ligera");
+	if (code == 65 || code == 82) return _("Lluvia fuerte");
+	if (code >= 61 && code <= 67) return _("Lluvia");
+	if (code == 81) return _("Chubascos");
+	if ((code >= 71 && code <= 77) || code == 85 || code == 86) return _("Nieve");
+	if (code >= 96) return _("Tormenta con granizo");
+	if (code >= 95) return _("Tormenta");
+	return _("Lluvia");
+}
+
+// arriba, con el centro de control: lo de debajo difuminado y, encima, la hora y el tiempo de la zona (solo se mira)
+static void cc_top(float vis)
+{
+	float e = ease_out_cubic(vis), a = e;
+	gfx_blur_end(&CCP.bt, g_top, e);
+	draw_rect(0, 0, TOP_W, SCR_H, col_alpha(T.bg, e * (CCP.bt.ok ? (T.dark ? 0.47f : 0.41f) : 0.94f)));
+	float oy = g_a11y.reduce_motion ? 0 : -(1 - e) * 14;
+	// arriba a la derecha: el Wi-Fi y la batería
+	{
+		bool chg = false;
+		int pct = util_battery(&chg);
+		char bp[16];
+		snprintf(bp, sizeof bp, "%d %%", pct < 0 ? 0 : pct);
+		float rx = TOP_W - 14;
+		text_draw_right(bp, rx, 5 + oy, TS_HDR, col_alpha(T.text, a));
+		rx -= text_width(bp, TS_HDR) + 6;
+		if (a > 0.99f)
+			draw_battery(rx - 22, 7 + oy, pct, chg);
+		rx -= 22 + 10;
+		if (a > 0.99f)
+			draw_wifi(rx - 7, 17 + oy, V.ip ? osGetWifiStrength() : -1);
+	}
+	// la hora y la fecha; con el tiempo, cada uno a un lado de una raya fina, juntos en el centro
+	WxInfo w;
+	wx_get(&w);
+	CCP.wx_a = approach(CCP.wx_a, w.ok ? 1 : 0, 6);
+	float wa = a * CCP.wx_a, sh = (1 - CCP.wx_a); // (sin el tiempo, la hora se queda en el centro)
+	char clk[8], day[64];
+	util_fmt_now(clk, sizeof clk);
+	util_fmt_today_long(day, sizeof day);
+	const float RX = 356, LX = 46, TY = 71 + oy;
+	float tw = round_digits_width(clk, 50), dw = text_width(day, TS_BODY);
+	float rx = RX + sh * (TOP_W / 2 + fmaxf(tw, dw) / 2 - RX); // (de la derecha al centro)
+	draw_round_digits(clk, rx, TY, 50, 1, col_alpha(T.text, a));
+	text_draw_right(day, rx - 2, 148 + oy, TS_BODY, col_alpha(T.text2, a));
+	if (wa < 0.01f)
 		return;
+	draw_rect(TOP_W / 2 - 0.3f, 70 + oy, 0.6f, 110, col_alpha(T.text3, wa * 0.35f));
+	draw_icon(IC_PIN, LX + 4, 66 + oy, 10, col_alpha(T.text2, wa));
+	text_draw_clip(w.city, LX + 12, 60 + oy, TOP_W / 2 - LX - 22, TS_SUB, col_alpha(T.text2, wa));
+	char tp[16];
+	snprintf(tp, sizeof tp, "%d\xc2\xb0", (int)lroundf(w.temp));
+	float pw = draw_round_digits(tp, LX, 79 + oy, 37, -1, col_alpha(T.text, wa));
+	cc_wx_icon(w.kind, w.day, LX + pw + 20, 97 + oy, 22, wa);
+	text_draw_clip(wx_name(w.code), LX, 148 + oy, TOP_W / 2 - LX - 14, TS_BODY, col_alpha(T.text2, wa));
+	char mm[48];
+	snprintf(mm, sizeof mm, _("Máx %d°  ·  Mín %d°"), (int)lroundf(w.tmax), (int)lroundf(w.tmin));
+	text_draw_clip(mm, LX, 167 + oy, TOP_W / 2 - LX - 14, TS_SUB, col_alpha(T.text3, wa));
+}
+
+static void cc_draw(float vis)
+{
+	if (vis <= 0)
+		return;
+	float e = ease_out_cubic(vis), a = e;
+	gfx_blur_end(&CCP.bb, g_bot, e);
 	gfx_clip_off();
-	float e = ease_out_cubic(CCP.anim), a = e;
-	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, 0.94f * e));
+	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, e * (CCP.bb.ok ? (T.dark ? 0.43f : 0.37f) : 0.94f)));
 	float oy = g_a11y.reduce_motion ? 0 : -(1 - e) * 36;
 	if (!CCP.open && !CCP.pulling) // cerrándose: sin tocar nada
 		memset(&CCP.t, 0, sizeof CCP.t), CCP.kd = CCP.kr = 0;
-	CCP.t.y -= (int)oy, CCP.t.sy -= (int)oy; // (los toques, en el sitio del panel)
 	if (CCP.open) {
 		cc_nav();
 		if (CCP.kd & KEY_A)
@@ -17955,102 +18235,84 @@ static void cc_draw(void)
 		if (CCP.t.down)
 			CCP.focus = false;
 	}
-	// arriba: la hora, el Wi-Fi y la batería
-	{
-		char tm[16] = "";
-		time_t now = time(NULL);
-		struct tm *lt = localtime(&now);
-		if (lt)
-			strftime(tm, sizeof tm, "%H:%M", lt);
-		text_draw(tm, CC_M + 2, 5 + oy, TS_BODY, col_alpha(T.text, a));
-		bool chg = false;
-		int bat = util_battery(&chg);
-		char b[16];
-		snprintf(b, sizeof b, "%d %%", bat < 0 ? 0 : bat);
-		float bx = BOT_W - CC_M - 2 - text_width(b, TS_SUB);
-		text_draw(b, bx, 7 + oy, TS_SUB, col_alpha(T.text2, a));
-		if (chg)
-			draw_icon(IC_BOLT, bx - 8, 13 + oy, 11, col_alpha(T.ok, a)), bx -= 12;
-		u8 ws = util_ip() ? osGetWifiStrength() : 0;
-		draw_icon(util_ip() ? IC_WIFI : IC_WIFI_OFF, bx - 14, 13 + oy, 13, col_alpha(ws ? T.text : T.text3, a));
-	}
 	const bool tap_ok = CCP.open;
-	// arriba a la izquierda: el bloque de botones redondos
-	CcRect blk = {CC_M, CC_TOP_Y + oy, (BOT_W - 2 * CC_M - 8) / 2, 100};
-	draw_rrect(blk.x, blk.y, blk.w, blk.h, 18, col_alpha(T.surface, a));
+	// arriba a la izquierda: los cuatro botones redondos, solo con su icono
+	CcRect blk = {CC_M, CC_Y1 + oy, CC_BW, CC_H1};
+	cc_glass(blk, 22, a, false);
 	for (int i = CC_SERVER; i <= CC_SOUND; i++) {
 		CcRect r = cc_rect(i);
-		r.y += oy;
 		IconId ic = i == CC_SERVER ? (V.srv_off ? IC_WIFI_OFF : IC_WIFI) : i == CC_QR ? IC_QR : i == CC_FAST ? (CCP.n3ds ? IC_BOLT : IC_SPARK) : IC_SPEAKER;
-		const char *lab = i == CC_SERVER ? _("Servidor") : i == CC_QR ? _("Escanear") : i == CC_FAST ? (CCP.n3ds ? _("Modo rápido") : _("Menos movimiento")) : _("Sonidos");
-		float cx = r.x + r.w / 2, cy = r.y + 20;
-		bool on = cc_on(i), p = CCP.t.held && CCP.t.x >= r.x && CCP.t.x < r.x + r.w && CCP.t.y + oy >= r.y && CCP.t.y + oy < r.y + r.h;
-		u32 bg = on ? T.fill : T.surface2, fg = on ? T.on_fill : T.text;
+		float cx = CC_M + CC_BW / 2 + (i == CC_SERVER || i == CC_FAST ? -34 : 34), cy = CC_Y1 + 27 + (i >= CC_FAST ? 46 : 0) + oy;
+		bool on = cc_on(i), p = CCP.t.held && cc_in(&CCP.t, r);
 		float k = p && !g_a11y.reduce_motion ? 0.9f : 1;
-		draw_circle(cx, cy, 16 * k, col_alpha(bg, a));
-		draw_icon(ic, cx, cy, 15 * k, col_alpha(fg, a));
-		text_draw_center_clip(lab, cx, cy + 19, r.w - 4, TS_SUB, col_alpha(on ? T.text : T.text2, a));
+		draw_circle(cx, cy, 17 * k, on ? col_alpha(T.fill, a) : col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.09f)));
+		draw_icon(ic, cx, cy, 15 * k, col_alpha(on ? T.on_fill : T.text, a));
 		if (CCP.sel == i)
-			cc_focus_ring((CcRect){cx - 18, cy - 18, 36, 36}, 18, a);
-		if (tap_ok && cc_tap(cc_rect(i)))
+			cc_focus_ring((CcRect){cx - 19, cy - 19, 38, 38}, 19, a);
+		if (tap_ok && cc_tap(r))
 			CCP.sel = i, cc_do(i);
 	}
-	// el brillo: una barra que se llena desde abajo, como en iOS
+	// arriba a la derecha: lo que suena
 	{
-		CcRect r = cc_rect(CC_BRIGHT);
-		CcRect d = r;
+		CcRect r = cc_rect(CC_PLAYER), d = r;
+		d.y += oy;
+		cc_player(d, a, tap_ok, r);
+		if (CCP.sel == CC_PLAYER)
+			cc_focus_ring(d, 22, a);
+	}
+	// el brillo: una barra a lo ancho que se llena desde la izquierda
+	{
+		CcRect r = cc_rect(CC_BRIGHT), d = r;
 		d.y += oy;
 		int lv = lcd_level();
 		static float shown;
 		shown = g_a11y.reduce_motion ? lv : approach(shown ? shown : lv, lv, 18);
-		draw_rrect(d.x, d.y, d.w, d.h, 18, col_alpha(T.surface, a));
-		float f = (shown - 1) / 4.0f * 0.84f + 0.16f, fh = d.h * f;
-		gfx_clip(d.x, d.y + d.h - fh, d.w, fh);
-		draw_rrect(d.x, d.y, d.w, d.h, 18, col_alpha(T.text, a));
+		cc_glass(d, 18, a, false);
+		float f = (shown - 1) / 4.0f * 0.84f + 0.16f, fw = d.w * f;
+		gfx_clip(d.x, d.y, fw, d.h);
+		draw_rrect(d.x, d.y, d.w, d.h, 18, col_alpha(T.fill, a));
 		gfx_clip_off();
-		draw_icon(IC_BULB, d.x + d.w / 2, d.y + d.h - 16, 16, col_alpha(f > 0.25f ? col_on(T.text) : T.text, a));
-		char v[8];
-		snprintf(v, sizeof v, "%d/5", lv);
-		text_draw_center(v, d.x + d.w / 2, d.y + 6, TS_SUB, col_alpha(f > 0.9f ? col_on(T.text) : T.text2, a));
+		cc_sun(d.x + 20, d.y + d.h / 2, 18, col_alpha(f * d.w > 30 ? T.on_fill : T.text, a));
 		if (CCP.sel == CC_BRIGHT)
 			cc_focus_ring(d, 18, a);
 		if (tap_ok && CCP.t.held && CCP.t.sx >= r.x && CCP.t.sx < r.x + r.w && CCP.t.sy >= r.y && CCP.t.sy < r.y + r.h) {
 			CCP.sel = CC_BRIGHT;
-			float k = clampf((r.y + r.h - CCP.t.y) / r.h, 0, 1);
+			float k = clampf((CCP.t.x - r.x) / r.w, 0, 1);
 			int nl = 1 + (int)lroundf(k * 4);
 			if (nl != lv)
 				lcd_set_level(nl), sfx_play(SFX_MOVE);
 		}
 	}
-	// apagar la pantalla de arriba (para la música, o para gastar menos batería mientras descarga)
+	// el temporizador (para la música) y el tema
 	{
-		CcRect r = cc_rect(CC_TOP), d = r;
+		CcRect r = cc_rect(CC_TIMER), d = r;
 		d.y += oy;
-		bool on = lcd_top_off();
-		cc_tile(d, a, on);
-		u32 fg = on ? T.on_fill : T.text;
-		draw_icon(IC_LAPTOP, d.x + d.w / 2, d.y + 28, 20, col_alpha(fg, a));
-		text_wrap_lines(_("Pantalla de arriba"), d.w - 10, TS_SUB, 2, d.x + 5, d.y + 46, col_alpha(fg, a), true);
-		text_draw_center_clip(on ? _("Apagada") : _("Encendida"), d.x + d.w / 2, d.y + d.h - 18, d.w - 8, TS_SUB, col_alpha(on ? fg : T.text3, a));
-		if (CCP.sel == CC_TOP)
-			cc_focus_ring(d, 16, a);
+		bool on = SLP.min != 0;
+		cc_glass(d, 18, a, on);
+		u32 fg = col_alpha(on ? T.on_fill : T.text, a);
+		if (on) {
+			char m[16];
+			snprintf(m, sizeof m, _("%d min"), slp_left());
+			draw_icon(IC_CLOCK, d.x + d.w / 2, d.y + d.h / 2 - 6, 17, fg);
+			text_draw_center(m, d.x + d.w / 2, d.y + d.h / 2 + 4, TS_SUB, fg);
+		} else
+			draw_icon(IC_CLOCK, d.x + d.w / 2, d.y + d.h / 2, 17, fg);
+		if (CCP.sel == CC_TIMER)
+			cc_focus_ring(d, 18, a);
 		if (tap_ok && cc_tap(r))
-			CCP.sel = CC_TOP, cc_do(CC_TOP);
-	}
-	// el tema y el tamaño del texto
-	for (int i = CC_THEME; i <= CC_TEXT; i++) {
-		CcRect r = cc_rect(i), d = r;
+			CCP.sel = CC_TIMER, cc_do(CC_TIMER);
+		r = cc_rect(CC_THEME), d = r;
 		d.y += oy;
-		bool on = cc_on(i);
-		cc_tile(d, a, on);
-		u32 fg = on ? T.on_fill : T.text;
-		draw_icon(i == CC_THEME ? IC_PALETTE : IC_TEXTSIZE, d.x + d.w / 2, d.y + 16, 16, col_alpha(fg, a));
-		const char *lab = i == CC_THEME ? (V.light ? _("Claro") : _("Oscuro")) : ax_text_name(V.a11y_text);
-		text_draw_center_clip(lab, d.x + d.w / 2, d.y + 29, d.w - 6, TS_SUB, col_alpha(on ? fg : T.text2, a));
-		if (CCP.sel == i)
-			cc_focus_ring(d, 16, a);
+		on = cc_on(CC_THEME);
+		cc_glass(d, 18, a, on);
+		if (on)
+			cc_moon(d.x + d.w / 2, d.y + d.h / 2, 20, col_alpha(T.on_fill, a), col_alpha(T.fill, a));
+		else
+			cc_sun(d.x + d.w / 2, d.y + d.h / 2, 20, col_alpha(T.text, a));
+		if (CCP.sel == CC_THEME)
+			cc_focus_ring(d, 18, a);
 		if (tap_ok && cc_tap(r))
-			CCP.sel = i, cc_do(i);
+			CCP.sel = CC_THEME, cc_do(CC_THEME);
 	}
 	// las descargas: cuántas van y pausar o seguir todas
 	{
@@ -18064,14 +18326,14 @@ static void cc_draw(void)
 		}
 		CcRect r = cc_rect(CC_DL), d = r;
 		d.y += oy;
-		cc_tile(d, a, false);
+		cc_glass(d, 18, a, false);
 		float cy = d.y + d.h / 2;
-		draw_circle(d.x + 22, cy, 14, col_alpha(CCP.dl_run ? T.fill : T.surface2, a));
-		draw_icon(CCP.dl_run ? IC_DOWNLOAD : CCP.dl_paused ? IC_STOP : IC_CLOCK, d.x + 22, cy, 13, col_alpha(CCP.dl_run ? T.on_fill : T.text, a));
+		draw_circle(d.x + 23, cy, 14, CCP.dl_run ? col_alpha(T.fill, a) : col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.09f)));
+		draw_icon(CCP.dl_run ? IC_DOWNLOAD : CCP.dl_paused ? IC_STOP : IC_CLOCK, d.x + 23, cy, 13, col_alpha(CCP.dl_run ? T.on_fill : T.text, a));
 		char l1[48], l2[48];
 		if (CCP.dl_run) {
-			snprintf(l1, sizeof l1, _("Descargando · %d"), CCP.dl_run);
-			util_strlcpy(l2, _("Toca para pausar todo"), sizeof l2);
+			snprintf(l1, sizeof l1, _("%d descargando"), CCP.dl_run);
+			util_strlcpy(l2, _("Toca para pausar"), sizeof l2);
 		} else if (CCP.dl_paused) {
 			snprintf(l1, sizeof l1, _("En pausa · %d"), CCP.dl_paused);
 			util_strlcpy(l2, _("Toca para seguir"), sizeof l2);
@@ -18079,31 +18341,33 @@ static void cc_draw(void)
 			util_strlcpy(l1, _("Sin descargas"), sizeof l1);
 			util_strlcpy(l2, _("Abrir el historial"), sizeof l2);
 		}
-		text_draw_clip(l1, d.x + 42, cy - text_lineh(TS_BODY) + 2, d.w - 48, TS_BODY, col_alpha(T.text, a));
-		text_draw_clip(l2, d.x + 42, cy + 2, d.w - 48, TS_SUB, col_alpha(T.text3, a));
+		text_draw_clip(l1, d.x + 44, cy - text_lineh(TS_SUB) - 1, d.w - 50, TS_SUB, col_alpha(T.text, a));
+		text_draw_clip(l2, d.x + 44, cy + 1, d.w - 50, TS_SUB, col_alpha(T.text2, a));
 		if (CCP.sel == CC_DL)
-			cc_focus_ring(d, 16, a);
+			cc_focus_ring(d, 18, a);
 		if (tap_ok && cc_tap(r))
 			CCP.sel = CC_DL, cc_do(CC_DL);
 	}
-	// abajo: el espacio libre en la SD
+	// la tarjeta SD: lo libre y una barra con lo usado
 	{
 		u64 now = util_ms();
 		if (CCP.open && now - CCP.sd_at > 3000)
 			fsx_space(&CCP.sd_free, &CCP.sd_tot), CCP.sd_at = now;
-		CcRect s = cc_rect(CC_THEME);
-		float y = s.y + s.h + 10 + oy, w = BOT_W - 2 * CC_M;
-		char fr[24], tt[24], l[80];
-		util_fmt_size(fr, sizeof fr, CCP.sd_free), util_fmt_size(tt, sizeof tt, CCP.sd_tot);
-		snprintf(l, sizeof l, _("Tarjeta SD: %s libres de %s"), fr, tt);
-		text_draw(l, CC_M + 2, y, TS_SUB, col_alpha(T.text2, a));
-		float f = CCP.sd_tot ? 1 - (float)((double)CCP.sd_free / CCP.sd_tot) : 0;
-		draw_rrect(CC_M, y + 16, w, 6, 3, col_alpha(T.surface2, a));
+		CcRect d = cc_rect(CC_SD);
+		d.y += oy;
+		cc_glass(d, 18, a, false);
+		char fr[24], l[48];
+		util_fmt_size(fr, sizeof fr, CCP.sd_free);
+		snprintf(l, sizeof l, _("%s libres"), fr);
+		text_draw("SD", d.x + 14, d.y + 9, TS_SUB, col_alpha(T.text2, a));
+		text_draw_right(l, d.x + d.w - 14, d.y + 9, TS_SUB, col_alpha(T.text, a));
+		float f = CCP.sd_tot ? 1 - (float)((double)CCP.sd_free / CCP.sd_tot) : 0, bw = d.w - 28, by = d.y + d.h - 15;
+		draw_rrect(d.x + 14, by, bw, 5, 2.5f, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.2f : 0.12f)));
 		if (f > 0)
-			draw_rrect(CC_M, y + 16, fmaxf(6, w * f), 6, 3, col_alpha(f > 0.9f ? T.warn : T.accent, a));
+			draw_rrect(d.x + 14, by, fmaxf(5, bw * f), 5, 2.5f, col_alpha(f > 0.9f ? T.warn : T.fill, a));
 	}
 	// el asa: desliza hacia arriba (o B) para cerrar
-	draw_rrect(BOT_W / 2 - 18, SCR_H - 8 + oy * 0.2f, 36, 4, 2, col_alpha(T.text3, a));
+	draw_rrect(BOT_W / 2 - 18, SCR_H - 7 + oy * 0.2f, 36, 4, 2, col_alpha(T.text2, a));
 }
 
 static void draw_bottom(void)
@@ -19346,11 +19610,18 @@ int main(int argc, char **argv)
 
 		WHERE("empezar a dibujar");
 		gfx_frame_begin();
+		float ccv = cc_step(); // (con el centro de control, las dos pantallas se dibujan en una textura y se difuminan)
 		WHERE("pantalla de arriba");
+		if (ccv > 0)
+			gfx_blur_begin(&CCP.bt, g_top);
 		draw_top();
+		if (ccv > 0)
+			cc_top(ccv);
 		WHERE("pantalla de abajo");
+		if (ccv > 0)
+			gfx_blur_begin(&CCP.bb, g_bot);
 		draw_bottom();
-		cc_draw(); // (encima de todo, en la de abajo)
+		cc_draw(ccv); // (encima de todo, en la de abajo)
 		WHERE("terminar de dibujar");
 		gfx_frame_end();
 
@@ -19371,6 +19642,7 @@ int main(int argc, char **argv)
 	}
 	br_exit();
 	cloud_exit();
+	wx_exit();
 	sfx_exit(); // (antes de music_exit, que apaga el audio)
 	music_exit();
 	sc_exit();

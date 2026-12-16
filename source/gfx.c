@@ -133,18 +133,33 @@ void gfx_frame_begin(void) {
 void gfx_frame_end(void) { C3D_FrameEnd(0); }
 
 static C3D_RenderTarget *s_cur;
+// lo que va a una pantalla puede ir a una textura (el centro de control la difumina): s_cur sigue siendo la pantalla
+static C3D_RenderTarget *s_redir_top, *s_redir_bot;
+static bool s_redirected;
+static C3D_RenderTarget *redir(C3D_RenderTarget *t) {
+    C3D_RenderTarget *r = t == g_top ? s_redir_top : t == g_bot ? s_redir_bot : NULL;
+    return r ? r : t;
+}
+void gfx_redirect(C3D_RenderTarget *screen, C3D_RenderTarget *to) {
+    if (screen == g_top) s_redir_top = to;
+    else if (screen == g_bot) s_redir_bot = to;
+}
 
 void gfx_target(C3D_RenderTarget *t, u32 clear) {
-    C2D_TargetClear(t, clear);
-    C2D_SceneBegin(t);
+    C3D_RenderTarget *r = redir(t);
+    C2D_TargetClear(r, clear);
+    C2D_SceneBegin(r);
     s_cur = t;
+    s_redirected = r != t;
     if (clear == T.bg) // (las pantallas: con su degradado suave, no planas)
-        draw_screen_bg(t->frameBuf.height);
+        draw_screen_bg(t->linked ? t->frameBuf.height : t->frameBuf.width);
 }
 
 void gfx_resume(C3D_RenderTarget *t) {
-    C2D_SceneBegin(t);
+    C3D_RenderTarget *r = redir(t);
+    C2D_SceneBegin(r);
     s_cur = t;
+    s_redirected = r != t;
 }
 
 // ------------------------------------------------------------ dibujar en una textura
@@ -173,6 +188,54 @@ void gfx_rt_begin(GfxRT *r, u32 clear) { gfx_target(r->rt, clear); }
 
 void gfx_rt_draw(GfxRT *r, float x, float y) { C2D_DrawImageAt(r->img, x, y, Z, NULL, 1, 1); }
 
+// ------------------------------------------------------------ difuminar una pantalla (el cristal del centro de control)
+// Se dibuja en una textura, se reduce a un cuarto y luego a la mitad (cada vez, cuatro copias desplazadas que se
+// mezclan a partes iguales) y se estira con el filtro lineal: queda como un desenfoque fuerte, casi gratis
+static void img_at(C2D_Image im, float x, float y, float s, float a) {
+    C2D_ImageTint t;
+    C2D_AlphaImageTint(&t, a);
+    C2D_DrawImageAt(im, x, y, Z, a < 0.999f ? &t : NULL, s, s);
+}
+static void taps(C2D_Image im, float s, float o) {
+    static const float D[4][2] = {{-1, -1}, {1, 1}, {1, -1}, {-1, 1}};
+    for (int k = 0; k < 4; k++)
+        img_at(im, D[k][0] * o, D[k][1] * o, s, 1.0f / (k + 1));
+}
+bool gfx_blur_init(GfxBlur *b) {
+    if (b->ok) return true;
+    if (!gfx_rt_init(&b->full, 512, 256)) return false;
+    if (!gfx_rt_init(&b->mid, 128, 64)) { gfx_rt_free(&b->full); return false; }
+    if (!gfx_rt_init(&b->tiny, 64, 32)) { gfx_rt_free(&b->mid); gfx_rt_free(&b->full); return false; }
+    C3D_TexSetFilter(&b->full.tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilter(&b->mid.tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilter(&b->tiny.tex, GPU_LINEAR, GPU_LINEAR);
+    b->ok = true;
+    return true;
+}
+void gfx_blur_free(GfxBlur *b) {
+    if (!b->ok) return;
+    gfx_rt_free(&b->tiny), gfx_rt_free(&b->mid), gfx_rt_free(&b->full);
+    b->ok = false;
+}
+void gfx_blur_begin(GfxBlur *b, C3D_RenderTarget *screen) {
+    if (b->ok) gfx_redirect(screen, b->full.rt);
+}
+void gfx_blur_end(GfxBlur *b, C3D_RenderTarget *screen, float amount) {
+    gfx_redirect(screen, NULL);
+    if (!b->ok) return;
+    gfx_rt_begin(&b->mid, 0);
+    taps(b->full.img, 0.25f, 0.5f);
+    gfx_rt_begin(&b->tiny, 0);
+    taps(b->mid.img, 0.5f, 0.5f);
+    gfx_target(screen, 0);
+    if (amount < 0.999f) img_at(b->full.img, 0, 0, 1, 1);
+    if (amount > 0.001f) { // (tres capas un poco desplazadas, para que no se vean los cuadros de la reducida)
+        img_at(b->tiny.img, 0, 0, 8, amount);
+        img_at(b->tiny.img, -3, -2, 8, amount * 0.5f);
+        img_at(b->tiny.img, 3, 2, 8, amount * 0.33f);
+    }
+}
+
 // recorte rectangular (coordenadas de pantalla; el framebuffer de la 3DS está girado 90°)
 // el recorte que está puesto (para que un texto que se desplaza recorte dentro de él y luego lo devuelva)
 static struct { bool on; float x, y, w, h; } s_clipr;
@@ -183,6 +246,10 @@ void gfx_clip(float x, float y, float w, float h) {
 }
 static void scissor(float x, float y, float w, float h) {
     C2D_Flush();
+    if (s_redirected) { // (en la textura que se difumina, sin recortar: no está girada como la pantalla y no se nota)
+        C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+        return;
+    }
     int sw = s_cur == g_top ? TOP_W : BOT_W;
     int l = 240 - (int)(y + h), t = sw - (int)(x + w), r = 240 - (int)y, b = sw - (int)x;
     if (l < 0) l = 0;
@@ -420,7 +487,8 @@ void draw_sparkle(float cx, float cy, float r, float rot, float alpha) { sparkle
 // logo de Cloud3DS: imágenes suavizadas generadas en el PC (tools/gen_art.py), no figuras.
 // Están centradas en la caja real de la nube, así que (cx, cy) es su centro visual.
 enum { SPR_LOGO256, SPR_LOGO128, SPR_LOGO64, SPR_LOGO32, SPR_GLOW, SPR_HALO,
-       SPR_MARK128, SPR_MARK64, SPR_MARK32, SPR_MK_BG }; // (las piezas del logo de i3DS siguen a SPR_MK_BG en el orden de MarkPart)
+       SPR_MARK128, SPR_MARK64, SPR_MARK32, SPR_MK_BG, // (las piezas del logo de i3DS siguen a SPR_MK_BG en el orden de MarkPart)
+       SPR_RD0 = SPR_MK_BG + 5 }; // las cifras redondeadas: 0…9, «:», «°» y «−»
 
 static void sprites_load(void) {
     s_sprites = C2D_SpriteSheetLoad("romfs:/gfx/sprites.t3x");
@@ -453,6 +521,41 @@ void draw_mark(float cx, float cy, float size, float alpha) {
 // una pieza del logo, a la misma escala que draw_mark: así encajan unas sobre otras (la presentación)
 void draw_mark_part(MarkPart part, float cx, float cy, float size, float alpha) {
     sprite_at(SPR_MK_BG + part, cx, cy, size, alpha);
+}
+
+// ------------------------------------------------------------ las cifras redondeadas (tools/gen_digits.py)
+#define RD_PX  112.0f  // el tamaño al que se dibujaron
+#define RD_PAD 6.5f    // lo que sobra a cada lado y por arriba
+#define RD_CAP 82.5f   // lo alto de una cifra
+static int rd_idx(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c == ':' ? 10 : (unsigned char)c == 0xB0 ? 11 : c == '-' ? 12 : -1; // («°» en UTF-8: C2 B0)
+}
+float round_digits_width(const char *s, float cap) {
+    if (!s_sprites) return 0;
+    float k = cap / RD_CAP, w = 0;
+    for (; *s; s++) {
+        int i = rd_idx(*s);
+        if (i < 0) continue;
+        C2D_Image im = C2D_SpriteSheetGetImage(s_sprites, SPR_RD0 + i);
+        w += (im.subtex->width - 2 * RD_PAD) * k;
+    }
+    return w;
+}
+float draw_round_digits(const char *s, float x, float y, float cap, int align, u32 col) {
+    float w = round_digits_width(s, cap);
+    if (!w || !(col >> 24)) return w;
+    float k = cap / RD_CAP;
+    x -= align > 0 ? w : align == 0 ? w / 2 : 0;
+    C2D_ImageTint tint;
+    C2D_PlainImageTint(&tint, col, 1.0f);
+    for (; *s; s++) {
+        int i = rd_idx(*s);
+        if (i < 0) continue;
+        C2D_Image im = C2D_SpriteSheetGetImage(s_sprites, SPR_RD0 + i);
+        C2D_DrawImageAt(im, x - RD_PAD * k, y - RD_PAD * k, Z, &tint, k, k);
+        x += (im.subtex->width - 2 * RD_PAD) * k;
+    }
+    return w;
 }
 
 void draw_cloud_glow(float cx, float cy, float r, float alpha) { sprite_at(SPR_GLOW, cx, cy, 3.2f * r, alpha); }

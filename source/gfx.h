@@ -58,6 +58,15 @@ bool gfx_cmd_busy(void);
 void gfx_rt_free(GfxRT *r);
 void gfx_rt_begin(GfxRT *r, u32 clear);             // dibujar en ella (luego gfx_resume a la pantalla)
 void gfx_rt_draw(GfxRT *r, float x, float y);
+/* que lo que se dibuje en esa pantalla (g_top o g_bot) vaya a la textura to (NULL: otra vez a la pantalla) */
+void gfx_redirect(C3D_RenderTarget *screen, C3D_RenderTarget *to);
+/* una pantalla difuminada (el cristal del centro de control): entre begin y end se dibuja como siempre y end la
+   pone en la pantalla, nítida y, encima, difuminada en la medida amount (0-1) */
+typedef struct { GfxRT full, mid, tiny; bool ok; } GfxBlur;
+bool gfx_blur_init(GfxBlur *b);
+void gfx_blur_free(GfxBlur *b);
+void gfx_blur_begin(GfxBlur *b, C3D_RenderTarget *screen);
+void gfx_blur_end(GfxBlur *b, C3D_RenderTarget *screen, float amount);
 void gfx_clip(float x, float y, float w, float h);   // solo se dibuja dentro del rectángulo
 void gfx_clip_off(void);
 
@@ -104,6 +113,10 @@ void draw_mark_part(MarkPart part, float cx, float cy, float size, float alpha);
 void draw_cloud_glow(float cx, float cy, float r, float alpha);  // resplandor con la forma del logo
 void draw_halo(float cx, float cy, float radius, float alpha);   // halo radial suave
 void draw_halo_col(float cx, float cy, float radius, u32 col); // halo del color col
+/* cifras redondeadas de trazo fino (la hora y la temperatura): «0-9», «:», «°» y «-»; y arriba, cap su altura;
+   align -1 izquierda, 0 centro, 1 derecha. Devuelven el ancho */
+float draw_round_digits(const char *s, float x, float y, float cap, int align, u32 col);
+float round_digits_width(const char *s, float cap);
 
 // texto (fuente del sistema)
 float text_lineh(float scale);
