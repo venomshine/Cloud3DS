@@ -8627,105 +8627,195 @@ static void ds_draw(void)
 // la hoja del reproductor: aleatorio, anterior, play/pausa, siguiente, repetir; parar e ir a la carpeta
 static const char *const EQ_NAMES[MU_EQ_N] = {N_("Normal"), N_("Más graves"), "Rock", "Pop", N_("Electrónica"), "Hip hop", N_("Voces"), N_("Acústica"),
                                                N_("Personalizado")};
+// ---- el ecualizador: lo primero, el ajuste a mano (cinco barras de -12 a +12 dB, se oye al momento). Con el dedo se
+// arrastran; con la cruceta, ← → eligen la banda y ↑ ↓ suben o bajan 1 dB. Los preajustes, en una pestaña aparte
+// («Preajustes», o Y): al elegir uno, las barras se deslizan a sus valores. Mover una barra lo deja en «Personalizado»
 static struct {
-	bool open, just;
-	float anim;
-	int sel;
-} EQS;
-
-// ---- el ecualizador a mano: cinco barras de -12 a +12 dB (se oye al momento). Con el dedo se arrastran; con la cruceta,
-// ← → eligen la banda y ↑ ↓ suben o bajan 1 dB. Una línea une las barras: la curva que suena
-static struct {
-	bool open, just;
-	int sel, drag; // drag: la barra que se arrastra (-1 ninguna)
-	float anim;
+	bool open, just, pop;
+	int sel, drag, psel; // drag: la barra que se arrastra (-1 ninguna); psel: el preajuste marcado en la pestaña
+	float anim, panim, v[5]; // v: lo que se dibuja (va hacia g)
 	s8 g[5];
+	int preset;
 } EQB = {.drag = -1};
+
+static void eq_take(int p) // (las barras pasan a las de un preajuste)
+{
+	music_eq_gains(p, EQB.g);
+	EQB.preset = p;
+}
+
+// la curva pequeña de un preajuste (dentro de la pestaña)
+static void eq_mini(int p, float x, float y, float w, float h, u32 c)
+{
+	s8 g[5];
+	music_eq_gains(p, g);
+	float px = 0, py = 0;
+	for (int i = 0; i < 5; i++) {
+		float cx = x + i * w / 4, cy = y + h / 2 - g[i] / 12.0f * (h / 2);
+		if (i)
+			draw_line(px, py, cx, cy, 1.5f, c);
+		px = cx, py = cy;
+	}
+}
 
 static void eq_bars(void)
 {
 	if (!EQB.open)
 		return;
 	if (EQB.just) {
-		EQB.just = false, EQB.drag = -1, EQB.anim = 0;
-		music_eq_custom(EQB.g);
+		EQB.just = false, EQB.drag = -1, EQB.anim = 0, EQB.pop = false, EQB.panim = 0;
+		eq_take(music_eq());
+		for (int i = 0; i < 5; i++)
+			EQB.v[i] = EQB.g[i];
 	}
 	EQB.anim = approach(EQB.anim, 1, 14);
-	static const char *const FL[5] = {"60", "230", "910", "3,6k", "14k"};
+	EQB.panim = approach(EQB.panim, EQB.pop ? 1 : 0, 18);
+	static const char *const FL[5] = {"60 Hz", "230 Hz", "910 Hz", "3,6 kHz", "14 kHz"};
 	float a = ease_out_cubic(EQB.anim);
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 	float cy0 = 8 + (1 - a) * 30;
-	draw_rrect(8, cy0, BOT_W - 16, SCR_H - 16, 16, T.surface);
-	text_draw(_("Personalizado"), 22, cy0 + 12, TS_TITLE, T.text);
-	// botones: restablecer y listo
-	const char *rl = _("Restablecer"), *ok = _("Listo");
-	float okw = text_width(ok, TS_SUB) + 24, okx = BOT_W - 22 - okw, rw = text_width(rl, TS_SUB) + 24, rx = okx - 8 - rw, by = cy0 + 10;
-	draw_rrect(rx, by, rw, 22, 11, touch_in(rx, by, rw, 22) ? T.surface2 : T.bg);
-	text_draw_center(rl, rx + rw / 2, by + 11 - text_lineh(TS_SUB) / 2, TS_SUB, T.text2);
-	draw_rrect(okx, by, okw, 22, 11, MU_ACC);
-	text_draw_center(ok, okx + okw / 2, by + 11 - text_lineh(TS_SUB) / 2, TS_SUB, col_on(MU_ACC));
-	bool changed = false;
-	if (tap(rx, by, rw, 22) || (g_kdown & KEY_X)) {
-		memset(EQB.g, 0, sizeof EQB.g);
-		changed = true;
+	draw_shadow(8, cy0 + 3, BOT_W - 16, SCR_H - 16, 16, col_alpha(T.shadow, a));
+	draw_surface(8, cy0, BOT_W - 16, SCR_H - 16, 16, 1);
+	text_draw(_("Ecualizador"), 22, cy0 + 12, TS_TITLE, T.text);
+	text_draw(_(EQ_NAMES[EQB.preset]), 22, cy0 + 14 + text_lineh(TS_TITLE), TS_SUB, T.text3);
+	// arriba a la derecha: la pestaña de los preajustes y «Listo»
+	const char *pl = _("Preajustes"), *ok = _("Listo");
+	float okw = text_width(ok, TS_SUB) + 28, okx = BOT_W - 22 - okw, by = cy0 + 12, bh = 24;
+	float pw = text_width(pl, TS_SUB) + 40, px = okx - 8 - pw;
+	bool pon = EQB.pop || touch_in(px, by, pw, bh);
+	draw_rrect(px, by, pw, bh, bh / 2, pon ? T.surface2 : T.bg);
+	text_draw(pl, px + 14, by + bh / 2 - text_lineh(TS_SUB) / 2, TS_SUB, T.text);
+	{ // (la flechita: hacia abajo, o hacia arriba con la pestaña abierta)
+		float vx = px + pw - 17, vy = by + bh / 2, d = (EQB.panim * 2 - 1) * 2.5f;
+		draw_line(vx - 4, vy - d, vx, vy + d, 1.5f, T.text);
+		draw_line(vx, vy + d, vx + 4, vy - d, 1.5f, T.text);
 	}
+	draw_rrect(okx, by, okw, bh, bh / 2, T.text);
+	text_draw_center(ok, okx + okw / 2, by + bh / 2 - text_lineh(TS_SUB) / 2, TS_SUB, T.surface);
+	bool closing = false;
+	if (tap(px, by, pw, bh) || (g_kdown & KEY_Y)) {
+		EQB.pop = !EQB.pop;
+		EQB.psel = EQB.preset < MU_EQ_CUSTOM ? EQB.preset : 0;
+		g_touch.up = false, g_kdown &= ~KEY_Y;
+	}
+	if (!EQB.pop && tap(okx, by, okw, bh))
+		closing = true;
 	// las barras
-	const float top = cy0 + 62, bot = cy0 + 178, mid = (top + bot) / 2, span = (bot - top) / 2;
+	const float top = cy0 + 64, bot = cy0 + 180, mid = (top + bot) / 2, span = (bot - top) / 2;
 	float cx[5], ky[5];
 	for (int i = 0; i < 5; i++)
-		cx[i] = 46 + i * ((BOT_W - 92) / 4.0f), ky[i] = mid - EQB.g[i] / 12.0f * span;
-	if (U.buttons || !g_touch.held) {
-		if (g_krepeat & KEY_LEFT)
-			EQB.sel = (EQB.sel + 4) % 5;
-		if (g_krepeat & KEY_RIGHT)
-			EQB.sel = (EQB.sel + 1) % 5;
-		if ((g_krepeat & KEY_UP) && EQB.g[EQB.sel] < 12)
-			EQB.g[EQB.sel]++, changed = true;
-		if ((g_krepeat & KEY_DOWN) && EQB.g[EQB.sel] > -12)
-			EQB.g[EQB.sel]--, changed = true;
-	}
-	if (g_touch.down && g_touch.y >= top - 20 && g_touch.y <= bot + 20) { // (la más cercana al dedo)
-		int best = 0;
-		for (int i = 1; i < 5; i++)
-			if (fabsf(g_touch.x - cx[i]) < fabsf(g_touch.x - cx[best]))
-				best = i;
-		if (fabsf(g_touch.x - cx[best]) < 30)
-			EQB.drag = best, EQB.sel = best;
-	}
-	if (g_touch.held && EQB.drag >= 0) {
-		int v = (int)lroundf((mid - g_touch.y) / span * 12);
-		v = v < -12 ? -12 : v > 12 ? 12 : v;
-		if (v != EQB.g[EQB.drag])
-			EQB.g[EQB.drag] = (s8)v, changed = true;
+		cx[i] = 50 + i * 55.0f;
+	if (!EQB.pop) {
+		if (g_kdown & KEY_X) { // (todo a cero)
+			eq_take(MU_EQ_NORMAL), music_set_eq(MU_EQ_NORMAL);
+		}
+		bool hand = false;
+		if (U.buttons || !g_touch.held) {
+			if (g_krepeat & KEY_LEFT)
+				EQB.sel = (EQB.sel + 4) % 5;
+			if (g_krepeat & KEY_RIGHT)
+				EQB.sel = (EQB.sel + 1) % 5;
+			if ((g_krepeat & KEY_UP) && EQB.g[EQB.sel] < 12)
+				EQB.g[EQB.sel]++, hand = true;
+			if ((g_krepeat & KEY_DOWN) && EQB.g[EQB.sel] > -12)
+				EQB.g[EQB.sel]--, hand = true;
+		}
+		if (g_touch.down && g_touch.y >= top - 20 && g_touch.y <= bot + 20) { // (la más cercana al dedo)
+			int best = 0;
+			for (int i = 1; i < 5; i++)
+				if (fabsf(g_touch.x - cx[i]) < fabsf(g_touch.x - cx[best]))
+					best = i;
+			if (fabsf(g_touch.x - cx[best]) < 28)
+				EQB.drag = best, EQB.sel = best;
+		}
+		if (g_touch.held && EQB.drag >= 0) {
+			int v = (int)lroundf((mid - g_touch.y) / span * 12);
+			v = v < -12 ? -12 : v > 12 ? 12 : v;
+			if (v != EQB.g[EQB.drag])
+				EQB.g[EQB.drag] = (s8)v, hand = true;
+			EQB.v[EQB.drag] = EQB.g[EQB.drag]; // (con el dedo, sin retraso)
+		}
+		if (hand) { // a mano: pasa a «Personalizado»
+			music_set_eq_custom(EQB.g);
+			if (EQB.preset != MU_EQ_CUSTOM)
+				EQB.preset = MU_EQ_CUSTOM, music_set_eq(MU_EQ_CUSTOM);
+		}
+		if (g_kdown & (KEY_A | KEY_B))
+			closing = true;
 	}
 	if (!g_touch.held)
 		EQB.drag = -1;
-	if (changed) {
-		music_set_eq_custom(EQB.g);
-		for (int i = 0; i < 5; i++)
-			ky[i] = mid - EQB.g[i] / 12.0f * span;
+	for (int i = 0; i < 5; i++)
+		EQB.v[i] = approach(EQB.v[i], EQB.g[i], 12), ky[i] = mid - EQB.v[i] / 12.0f * span;
+	// las guías: +12, 0 y -12
+	static const char *const GL[3] = {"+12", "0", "-12"};
+	for (int k = 0; k < 3; k++) {
+		float gy = top + k * span;
+		draw_rect(36, gy, BOT_W - 62, 1, k == 1 ? T.divider : col_alpha(T.divider, 0.5f));
+		text_draw_right(GL[k], 32, gy - text_lineh(TS_CAPS) / 2, TS_CAPS, T.text3);
 	}
-	draw_rect(30, mid, BOT_W - 60, 1, T.divider); // (0 dB)
-	for (int i = 0; i < 4; i++) // (la curva)
-		draw_line(cx[i], ky[i], cx[i + 1], ky[i + 1], 2, col_alpha(MU_ACC, 0.45f));
-	for (int i = 0; i < 5; i++) {
-		bool on = i == EQB.sel;
+	for (int i = 0; i < 5; i++) // (las pistas)
 		draw_rrect(cx[i] - 3, top, 6, bot - top, 3, T.surface2);
+	for (int i = 0; i < 4; i++) // (la curva que suena)
+		draw_line(cx[i], ky[i], cx[i + 1], ky[i + 1], 2, col_alpha(T.text, 0.55f));
+	for (int i = 0; i < 5; i++) {
+		bool on = i == EQB.sel && (U.buttons || EQB.drag == i);
 		float y0 = fminf(mid, ky[i]), y1 = fmaxf(mid, ky[i]);
 		if (y1 - y0 > 1)
-			draw_rrect(cx[i] - 3, y0, 6, y1 - y0, 3, MU_ACC);
-		draw_circle(cx[i], ky[i], on ? 10 : 8, 0xFFFFFFFF);
-		if (on && U.buttons)
-			draw_ring(cx[i], ky[i], 12, 1.5f, MU_ACC);
+			draw_rrect(cx[i] - 3, y0, 6, y1 - y0, 3, T.text);
+		float r = on ? 10 : 8;
+		draw_circle(cx[i], ky[i] + 1, r + 1, col_alpha(T.shadow, 0.6f));
+		draw_circle(cx[i], ky[i], r, 0xFFFFFFFF);
+		draw_ring(cx[i], ky[i], r, 1.2f, col_alpha(T.text, on ? 0.9f : 0.35f));
 		char db[8];
-		snprintf(db, sizeof db, "%+d", EQB.g[i]);
-		text_draw_center(EQB.g[i] ? db : "0", cx[i], top - 20, TS_SUB, on ? MU_ACC : T.text2);
-		text_draw_center(FL[i], cx[i], bot + 8, TS_SUB, T.text3);
+		int gv = EQB.g[i];
+		snprintf(db, sizeof db, "%+d", gv);
+		text_draw_center(gv ? db : "0", cx[i], top - 18, TS_SUB, on ? T.text : T.text2);
+		text_draw_center(FL[i], cx[i], bot + 6, TS_CAPS, T.text3);
 	}
-	char hint[120];
-	snprintf(hint, sizeof hint, _("Arrastra las barras · %s Banda y dB · %s Restablecer"), GLYPH_DPAD, GLYPH_X);
-	text_draw_center_clip(hint, BOT_W / 2, SCR_H - 30, BOT_W - 40, TS_SUB, T.text3);
-	if (tap(okx, by, okw, 22) || (g_kdown & (KEY_A | KEY_B))) {
+	{ // graves, medios y agudos
+		float yy = bot + 8 + text_lineh(TS_CAPS);
+		text_draw_center(_("GRAVES"), (cx[0] + cx[1]) / 2, yy, TS_CAPS, T.text2);
+		text_draw_center(_("MEDIOS"), cx[2], yy, TS_CAPS, T.text2);
+		text_draw_center(_("AGUDOS"), (cx[3] + cx[4]) / 2, yy, TS_CAPS, T.text2);
+	}
+	// la pestaña abierta: los preajustes en dos columnas, cada uno con su curva
+	if (EQB.panim > 0.01f) {
+		float pa = ease_out_cubic(EQB.panim), ww = 196, cw = (ww - 16) / 2, ch = 30;
+		float wx = px + pw - ww, wy = by + bh + 6 - (1 - pa) * 8, wh = 8 + 4 * (ch + 4) + 4;
+		if (wx < 14)
+			wx = 14;
+		draw_shadow(wx, wy + 3, ww, wh, 14, col_alpha(T.shadow, pa));
+		draw_rrect(wx, wy, ww, wh, 14, col_alpha(T.surface, pa));
+		draw_rrect(wx, wy, ww, wh, 14, col_alpha(T.divider, pa * 0.25f));
+		draw_rrect(wx + 1, wy + 1, ww - 2, wh - 2, 13, col_alpha(T.surface, pa));
+		for (int k = 0; k < MU_EQ_CUSTOM; k++) {
+			float ix = wx + 6 + (k % 2) * (cw + 4), iy = wy + 6 + (k / 2) * (ch + 4);
+			bool cur = k == EQB.preset, hi = EQB.pop && (touch_in(ix, iy, cw, ch) || (U.buttons && k == EQB.psel));
+			if (cur || hi)
+				draw_rrect(ix, iy, cw, ch, 10, col_alpha(cur ? T.text : T.surface2, pa * (cur ? 0.09f : 1)));
+			eq_mini(k, ix + 8, iy + 8, 22, ch - 16, col_alpha(cur ? T.text : T.text3, pa));
+			text_draw_clip(_(EQ_NAMES[k]), ix + 36, iy + ch / 2 - text_lineh(TS_SUB) / 2, cw - 40, TS_SUB, col_alpha(cur ? T.text : T.text2, pa));
+			if (EQB.pop && tap(ix, iy, cw, ch))
+				EQB.psel = k, g_kdown |= KEY_A;
+		}
+		if (EQB.pop) {
+			if (g_krepeat & KEY_LEFT)
+				EQB.psel ^= 1;
+			if (g_krepeat & KEY_RIGHT)
+				EQB.psel ^= 1;
+			if (g_krepeat & KEY_UP)
+				EQB.psel = (EQB.psel + MU_EQ_CUSTOM - 2) % MU_EQ_CUSTOM;
+			if (g_krepeat & KEY_DOWN)
+				EQB.psel = (EQB.psel + 2) % MU_EQ_CUSTOM;
+			if (g_kdown & KEY_A) { // (las barras se deslizan a las del preajuste)
+				eq_take(EQB.psel), music_set_eq(EQB.psel);
+				EQB.pop = false;
+			} else if ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && !touch_in(wx, wy, ww, wh) && !touch_in(px, by, pw, bh)))
+				EQB.pop = false;
+		}
+	}
+	if (closing) {
 		EQB.open = false;
 		music_eq_save();
 	}
@@ -8747,7 +8837,7 @@ static void music_sheet(void)
 	draw_surface(10, y, BOT_W - 20, h, 16, 1);
 	if (!MU.open)
 		return;
-	bool fresh = MU.just || EQS.open || EQB.open; // (con el ecualizador abierto, la hoja no atiende)
+	bool fresh = MU.just || EQB.open; // (con el ecualizador abierto, la hoja no atiende)
 	MU.just = false;
 	if (MU.s.st == MU_OFF) { // (con un archivo que falla, sigue abierta: pasa a la siguiente)
 		MU.open = false;
@@ -8762,7 +8852,7 @@ static void music_sheet(void)
 			draw_rect(ex + 9 + k * 4, ey + 14 - (k == 1 ? 8 : 5), 2.5f, k == 1 ? 8 : 5, eq ? MU_ACC : T.text2);
 		text_draw(el, ex + 24, ey + 10 - text_lineh(TS_SUB) / 2, TS_SUB, eq ? MU_ACC : T.text2);
 		if (!fresh && (tap(ex, ey, ew, 20) || (g_kdown & KEY_L))) {
-			EQS.open = EQS.just = true, EQS.sel = eq, fresh = true;
+			EQB.open = EQB.just = true, fresh = true;
 			g_kdown &= ~KEY_L;
 		}
 	}
@@ -8892,25 +8982,6 @@ static void music_sheet(void)
 		music_next();
 	else if (run == 4)
 		music_repeat();
-	{ // los presets del ecualizador (el actual, marcado)
-		IconId ic[MU_EQ_N];
-		const char *lab[MU_EQ_N];
-		u32 col[MU_EQ_N];
-		int cur = music_eq();
-		for (int k = 0; k < MU_EQ_N; k++)
-			ic[k] = k == cur ? IC_CHECK : IC_SPEAKER, lab[k] = _(EQ_NAMES[k]), col[k] = k == cur ? MU_ACC : T.text;
-		lab[MU_EQ_CUSTOM] = _("Personalizado…"), ic[MU_EQ_CUSTOM] = cur == MU_EQ_CUSTOM ? IC_CHECK : IC_EDIT;
-		int r = sheet_list(&EQS.open, &EQS.just, &EQS.anim, &EQS.sel, _("Ecualizador"), ic, lab, col, MU_EQ_N);
-		if (r == MU_EQ_CUSTOM) { // (a mano: las barras)
-			music_set_eq(r);
-			EQB.open = EQB.just = true;
-		} else if (r >= 0) {
-			music_set_eq(r);
-			char m[80];
-			snprintf(m, sizeof m, _("Ecualizador: %s"), _(EQ_NAMES[r]));
-			toast_icon(m, IC_CHECK, MU_ACC);
-		}
-	}
 	eq_bars();
 	if (!fresh && ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)))
 		MU.open = false;

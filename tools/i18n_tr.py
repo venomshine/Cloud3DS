@@ -4149,4 +4149,8 @@ TR = {
     'TABLETA': ('TABLET', 'タブレット'),
     'ORDENADOR': ('COMPUTER', 'パソコン'),
     'Conectado ahora': ('Connected now', '接続中'),
+    'Preajustes': ('Presets', 'プリセット'),
+    'GRAVES': ('BASS', '低音'),
+    'MEDIOS': ('MIDS', '中音'),
+    'AGUDOS': ('TREBLE', '高音'),
 }
