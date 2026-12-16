@@ -113,7 +113,6 @@ static struct {
 } UL;
 static void settings_top(float a);
 static bool set_is_engine(int page);  // las páginas de Ajustes por secciones
-static void settings_sub_top(float a);
 
 #define ABOUT_TEXT "Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones."
 
@@ -474,7 +473,6 @@ static void wrap_center(const char *text, float cx, float y, float maxw, float s
 }
 
 // ------------------------------------------------------------ actualizaciones
-static void card(void);
 
 static const char *upd_err_text(const char *e)
 {
@@ -519,72 +517,6 @@ static const char *upd_title(void)
 	}
 }
 
-// pantalla de arriba en Ajustes → Actualizaciones: versiones, novedades y progreso
-static void update_top(void)
-{
-	card();
-	const float X = CARD_X + 18, W = CARD_W - 36;
-	bool busy = U.upd.st == UPD_DOWNLOADING || U.upd.st == UPD_INSTALLING || U.upd.st == UPD_CHECKING;
-	u32 col = U.upd.st == UPD_ERROR ? T.danger : U.upd.st == UPD_AVAILABLE || U.upd.st == UPD_DONE ? T.ok : T.accent;
-	draw_circle(X + 16, CARD_Y + 30, 16, col);
-	if (busy)
-		draw_arc(X + 16, CARD_Y + 30, 9, 2.2f, g_time * 6, g_time * 6 + 4.2f, 0xFFFFFFFF);
-	else
-		draw_icon(U.upd.st == UPD_ERROR ? IC_CLOSE : U.upd.st == UPD_LATEST || U.upd.st == UPD_DONE ? IC_CHECK : IC_DOWNLOAD,
-		          X + 16, CARD_Y + 30, 18, 0xFFFFFFFF);
-	text_draw_clip(upd_title(), X + 42, CARD_Y + 14, W - 42, TS_TITLE, T.text);
-	char v[96];
-	if (U.upd.latest[0])
-		snprintf(v, sizeof v, _("Instalada: v%s · Última: v%s"), APP_VERSION, U.upd.latest);
-	else
-		snprintf(v, sizeof v, _("Instalada: v%s"), APP_VERSION);
-	text_draw_clip(v, X + 42, CARD_Y + 34, W - 42, TS_SUB, T.text3);
-	float y = CARD_Y + 60;
-	draw_rect(X, y, W, 1, T.divider);
-	y += 10;
-	if (U.upd.st == UPD_DOWNLOADING || U.upd.st == UPD_INSTALLING) {
-		float frac = U.upd.total ? (float)((double)U.upd.done / U.upd.total) : 0;
-		brand_bar(X, y + 4, W, 8, frac);
-		char a[24], b[24], line[80];
-		util_fmt_size(a, sizeof a, U.upd.done);
-		util_fmt_size(b, sizeof b, U.upd.total);
-		snprintf(line, sizeof line, _("%s de %s"), a, b);
-		text_draw_clip(line, X, y + 18, W, TS_SUB, T.text2);
-		text_wrap_lines(_("No apagues la consola ni cierres i3DS hasta que termine."), W, TS_SUB, 2, X, y + 40, T.text3, true);
-		return;
-	}
-	if (U.upd.st == UPD_ERROR) {
-		text_wrap_lines(upd_err_text(U.upd.err), W, TS_BODY, 4, X, y, T.text2, true);
-		return;
-	}
-	if (U.upd.st == UPD_DONE) {
-		text_wrap_lines(envIsHomebrew() ? _("Cierra i3DS y vuelve a abrirlo para usar la nueva versión.")
-		                                : _("Reinicia i3DS para usar la nueva versión."),
-		                W, TS_BODY, 3, X, y, T.text2, true);
-		return;
-	}
-	if (U.upd.st == UPD_AVAILABLE && !U.upd.has_file) {
-		text_wrap_lines(_("Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí."),
-		                W, TS_BODY, 4, X, y, T.text2, true);
-		return;
-	}
-	if (U.upd.st == UPD_AVAILABLE && U.upd.notes[0]) {
-		// novedades de la release, sin los símbolos de Markdown
-		char notes[1500];
-		int o = 0;
-		for (const char *p = U.upd.notes; *p && o < (int)sizeof notes - 1; p++) {
-			if (*p == '#' || *p == '*' || *p == '`' || *p == '\r' || *p == '_')
-				continue;
-			notes[o++] = *p;
-		}
-		notes[o] = 0;
-		text_draw_clip(_("Novedades"), X, y, W, TS_SUB, T.text3);
-		text_wrap_lines(notes, W, 0.42f, 8, X, y + 16, T.text2, true);
-		return;
-	}
-	text_wrap_lines(_("i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256)."),
-	                W, TS_BODY, 4, X, y, T.text3, true);
-}
 
 // ------------------------------------------------------------ piezas con el estilo del banner (instalar, descargar)
 #define TS_CAPS 0.34f // las etiquetas pequeñas en mayúsculas
@@ -1317,12 +1249,6 @@ static void draw_header(void)
 	}
 }
 
-static void card(void)
-{
-	draw_shadow(CARD_X, CARD_Y + 3, CARD_W, CARD_H, 16, T.shadow);
-	draw_surface(CARD_X, CARD_Y, CARD_W, CARD_H, 16, 1);
-}
-
 static void xfer_head(const Xfer *x, const char **head, u32 *col, IconId *ic)
 {
 	bool up = x->kind == XF_UPLOAD;
@@ -1778,75 +1704,7 @@ static const char *rp_url(void)
 	return RP.url;
 }
 
-static void report_top(void)
-{
-	const char *url = rp_url();
-	const float QX = 236, QW = TOP_W - QX - 14;
-	draw_qr(url, 16, 24, 192, 1);
-	text_draw_clip(_("Informar de un problema"), QX, 22, QW, TS_TITLE, T.text);
-	int n = text_wrap_lines(_("Escanéalo con tu móvil: se abre un informe en GitHub con estos datos ya puestos. Solo tienes que contar qué pasó."),
-	                        QW, TS_SUB, 6, QX, 50, T.text2, true);
-	float y = 58 + n * text_lineh(TS_SUB);
-	const char *lab[4] = {_("Versión"), _("Tipo"), _("Consola"), _("Sistema")};
-	char ver[24];
-	snprintf(ver, sizeof ver, "%s", APP_VERSION);
-	const char *val[4] = {ver, RP.kind, RP.model, RP.sys};
-	for (int i = 0; i < 4 && y < 226; i++, y += text_lineh(TS_SUB) + 3) {
-		text_draw_clip(lab[i], QX, y, 58, TS_SUB, T.text3);
-		text_draw_clip(val[i], QX + 60, y, QW - 60, TS_SUB, T.text);
-	}
-}
 
-static void about_top(void)
-{
-	int sel = U.list[TAB_COUNT + 1].sel;
-	const float X = 222, W = TOP_W - X - 16;
-	if (sel == AB_REPORT) {
-		report_top();
-	} else if (sel >= AB_GITHUB && sel <= AB_KOFI) {
-		static const char *const NAMES[3] = {"GitHub", "Discord", "Ko-fi"};
-		const char *desc[3] = {_("Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue)."),
-		                       _("Únete a la comunidad: soporte, ideas y novedades de cada versión."),
-		                       _("Si i3DS te resulta útil, puedes apoyar su desarrollo con una donación.")};
-		int k = sel - AB_GITHUB;
-		/* el QR con su marco blanco termina en x≈212: el texto empieza 24 px después */
-		const float QX = 236, QW = TOP_W - QX - 14;
-		draw_qr(LINKS[k], 16, 24, 192, 1);
-		text_draw(NAMES[k], QX, 26, 0.78f, T.text);
-		text_wrap_lines(desc[k], QW, 0.44f, 6, QX, 60, T.text2, true);
-		text_draw_clip(_("Escanéalo con tu móvil"), QX, 164, QW, TS_SUB, T.text3);
-		/* si el enlace no cabe, se corta en la última «/» y no a mitad del código */
-		const char *link = LINKS[k] + 8, *cut = strrchr(link, '/');
-		if (text_width(link, TS_SUB) > QW && cut) {
-			char first[64];
-			snprintf(first, sizeof first, "%.*s", (int)(cut - link + 1), link);
-			text_draw_clip(first, QX, 180, QW, TS_SUB, T.accent);
-			text_draw_clip(cut + 1, QX, 180 + text_lineh(TS_SUB), QW, TS_SUB, T.accent);
-		} else {
-			text_draw_clip(link, QX, 180, QW, TS_SUB, T.accent);
-		}
-	} else {
-		const float LX = 108;
-		draw_halo_col(LX, 84, 96, col_alpha(T.text, 0.10f));
-		draw_mark_part(MARK_GLOW, LX, 84, 150, 0.35f);
-		draw_mark(LX, 84, 76, 1);
-		float w = text_width(APP_NAME, 1.05f);
-		text_draw(APP_NAME, LX - w / 2, 136, 1.05f, T.text);
-		char vb[80];
-		snprintf(vb, sizeof vb, _("v%s · desarrollado por %s"), APP_VERSION, "VENOMSHiNE");
-		text_draw_center(vb, LX, 178, TS_SUB, T.text2);
-		text_draw(_("Gracias por usar i3DS"), X, 18, TS_TITLE, T.text);
-		// los dos textos tienen que caber antes de la licencia: si no (japonés), se reduce un poco la letra
-		const char *t1 = _(ABOUT_TEXT), *t2 = _("Para obtener ayuda, contacta por GitHub o Discord.");
-		float sc = 0.42f;
-		while (sc > 0.34f && 46 + (text_wrap_lines(t1, W, sc, 12, 0, 0, 0, false) + text_wrap_lines(t2, W, sc, 4, 0, 0, 0, false)) *
-		                              text_lineh(sc) + 8 > 212)
-			sc -= 0.01f;
-		int n = text_wrap_lines(t1, W, sc, 12, X, 46, T.text2, true);
-		text_wrap_lines(t2, W, sc, 4, X, 54 + n * text_lineh(sc), T.accent, true);
-		text_draw_clip(_("Software libre · licencia GPL-3.0"), X, 216, W, TS_SUB, T.text3);
-	}
-}
 
 // ------------------------------------------------------------ presentación
 static void splash_top(float alpha)
@@ -3157,15 +3015,9 @@ static void draw_top(void)
 		toast_draw_top();
 		return;
 	}
-	bool about = U.tab == TAB_SETTINGS && U.page == PAGE_ABOUT;
-	if (!about)
-		draw_header();
+	draw_header();
 	g_body_y = CARD_Y; // (sin la tira del servidor: cada aplicación, su pantalla de arriba entera)
-	if (about)
-		about_top();
-	else if (U.tab == TAB_SETTINGS && U.page == PAGE_UPDATE)
-		update_top();
-	else if (U.ins_pend)
+	if (U.ins_pend)
 		install_top(1);
 	else if (U.app == AP_CONNECT && ox_is_open())
 		ox_top();
@@ -3198,8 +3050,6 @@ static void draw_top(void)
 			f_sd_bar(1);
 	} else if (U.tab == TAB_SETTINGS && set_is_engine(U.page))
 		settings_top(1);
-	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_A11Y || U.page == PAGE_ICONS))
-		settings_sub_top(1);
 	else if (U.tab == TAB_SETTINGS)
 		app_idle_top(IC_GEAR, _("Ajustes"), NULL);
 	else if (U.tab == TAB_DEVICES) {
@@ -3725,7 +3575,6 @@ static void dl_recent_top(void)
 }
 
 // ------------------------------------------------------------ nube (OneDrive)
-static void explain_top(float a, IconId ic, u32 col, const char *title, const char *desc, const char *foot, u32 fc);
 static int sheet_list(bool *open, bool *just, float *anim, int *sel, const char *title, const IconId *ic, const char *const *lab,
                       const u32 *col, int n);
 static int segmented(float x, float y, float w, float h, const char *const *opts, int n, int cur, bool focus);
@@ -15010,26 +14859,6 @@ static void srv_set(bool on)
 
 static void ask_exit(void);
 
-// tarjeta de arriba que explica algo: icono, título, texto y una línea al pie
-static void explain_top(float a, IconId ic, u32 col, const char *title, const char *desc, const char *foot, u32 fc)
-{
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 16, W = CARD_W - 32;
-	float cx = X + 26, cy = y0 + 16 + 26;
-	draw_circle(cx, cy, 26, col_alpha(col, 0.16f * a));
-	draw_icon(ic, cx, cy, 24, col_alpha(col, a));
-	float rx = X + 66, rw = X + W - rx, y = y0 + 14;
-	text_draw_clip(title, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 4;
-	text_wrap_lines(desc, rw, TS_SUB, foot ? 4 : 5, rx, y, col_alpha(T.text2, a), true);
-	if (foot) { // abajo, en una o dos líneas
-		int nl = text_wrap_lines(foot, rw, TS_SUB, 2, 0, 0, 0, false);
-		text_wrap_lines(foot, rw, TS_SUB, 2, rx, y0 + h - 10 - nl * text_lineh(TS_SUB), col_alpha(fc, a), true);
-	}
-}
-
 // ------------------------------------------------------------ Ajustes › Accesibilidad (como en iOS)
 enum { AX_TEXT, AX_BOLD, AX_CONTRAST, AX_MOTION, AX_SHAPES, AX_SOUNDS, AX_COUNT };
 
@@ -15091,103 +14920,7 @@ static void icon_preview(int st, const int *apps, int n, float x, float y, float
 		}
 	}
 }
-static void icons_top(float a)
-{
-	int st = U.list[TAB_COUNT + 6].sel;
-	if (st < 0 || st >= IS_COUNT)
-		st = 0;
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	const float X = CARD_X + 16, W = CARD_W - 32;
-	float y = y0 + 12;
-	const char *nm = icon_style_name(st);
-	text_draw_clip(nm, X, y, W - 80, TS_TITLE, col_alpha(T.text, a));
-	if (st == V.icon_style) { // el que se usa ahora
-		const char *u = _("En uso");
-		float uw = text_width(u, TS_SUB);
-		text_draw_clip(u, X + W - uw, y + (text_lineh(TS_TITLE) - text_lineh(TS_SUB)) / 2, uw + 2, TS_SUB, col_alpha(T.accent, a));
-		draw_icon(IC_CHECK, X + W - uw - 11, y + text_lineh(TS_TITLE) / 2, 12, col_alpha(T.accent, a));
-	}
-	y += text_lineh(TS_TITLE) + 2;
-	// la muestra va abajo; el texto, lo que quepa encima
-	static const int APPS[5] = {AP_FILES, AP_TITLES, AP_DL, AP_CLOUD, AP_SETTINGS};
-	const float lab = text_lineh(0.36f) + 4, gap = 14;
-	float S = fminf(48, (W - 4 * gap) / 5);
-	float py = y0 + h - 12 - lab - S;
-	int ml = (int)((py - 10 - y) / text_lineh(TS_SUB));
-	if (ml > 3)
-		ml = 3;
-	if (ml > 0)
-		text_wrap_lines(icon_style_desc(st), W, TS_SUB, ml, X, y, col_alpha(T.text2, a), true);
-	float pw = 5 * S + 4 * gap;
-	icon_preview(st, APPS, 5, X + (W - pw) / 2, py, S, gap, true, a);
-}
-static void settings_icons(void)
-{
-	List *l = cur_list();
-	tab_header(_("Iconos"), true);
-	const float RH = 52;
-	list_update(l, IS_COUNT, RH);
-	static const int APPS[3] = {AP_FILES, AP_DL, AP_SETTINGS};
-	for (int i = 0; i < IS_COUNT; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		bool t = row(l, i, y, RH);
-		const float S = 26;
-		icon_preview(i, APPS, 3, 14, y + (RH - S) / 2 - 1, S, 5, false, 1);
-		float tx = 14 + 3 * S + 2 * 5 + 12, tw = BOT_W - 34 - tx;
-		text_draw_clip(icon_style_name(i), tx, y + 8, tw, TS_BODY, T.text);
-		text_draw_clip(icon_style_sub(i), tx, y + 26, tw, TS_SUB, T.text3);
-		if (V.icon_style == i)
-			draw_icon(IC_CHECK, BOT_W - 22, y + RH / 2, 16, T.accent);
-		if ((t || activate(l, i)) && V.icon_style != i) {
-			state_lock();
-			G.icon_style = i;
-			G.dirty_cfg = true;
-			G.rev++;
-			memcpy(&V, &G, sizeof G);
-			state_unlock();
-		}
-	}
-	float y = VIEW_Y + IS_COUNT * RH + 10 - l->off;
-	text_wrap_lines(_("Se aplica al momento en el inicio. Arriba ves cómo queda cada estilo."), BOT_W - 40, TS_SUB, 3, 20, y, T.text3, true);
-}
 
-// arriba: qué hace la opción marcada
-static void a11y_top(float a)
-{
-	int i = U.list[TAB_COUNT + 5].sel;
-	bool on = i == AX_BOLD ? V.a11y_bold : i == AX_CONTRAST ? V.a11y_contrast : i == AX_MOTION ? V.a11y_motion : i == AX_SOUNDS ? V.a11y_sounds : V.a11y_shapes;
-	const char *foot = on ? _("Activado") : _("Desactivado");
-	u32 fc = on ? T.ok : T.text3;
-	switch (i) {
-	case AX_TEXT: {
-		char f[64];
-		snprintf(f, sizeof f, _("Ahora: %s"), ax_text_name(V.a11y_text));
-		explain_top(a, IC_TEXTSIZE, T.accent, _("Texto más grande"),
-		            _("Agranda el texto de toda la consola. Lo que no quepa en su sitio se desplaza para leerlo entero o pasa a la línea siguiente."), f, T.text3);
-		break;
-	}
-	case AX_BOLD:
-		explain_top(a, IC_FONT, T.accent, _("Texto en negrita"), _("Dibuja todo el texto más grueso, para leerlo mejor en las pantallas pequeñas."), foot, fc);
-		break;
-	case AX_CONTRAST:
-		explain_top(a, IC_PALETTE, T.accent, _("Aumentar contraste"),
-		            _("Oscurece o aclara los textos secundarios y las líneas para que se distingan mejor del fondo."), foot, fc);
-		break;
-	case AX_MOTION:
-		explain_top(a, IC_BOLT, T.accent, _("Reducir movimiento"),
-		            _("Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...»."), foot, fc);
-		break;
-	case AX_SOUNDS:
-		explain_top(a, IC_SPEAKER, T.accent, _("Sonidos de la interfaz"),
-		            _("Un clic suave al moverte con la cruceta, otro al confirmar y otro al volver. Suenan junto a la música, con el volumen de la consola."), foot, fc);
-		break;
-	default:
-		explain_top(a, IC_EDIT, T.accent, _("Formas de botón"),
-		            _("Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado."), foot, fc);
-	}
-}
 
 static void a11y_flag(bool *f)
 {
@@ -15196,81 +14929,7 @@ static void a11y_flag(bool *f)
 	theme_set(!V.light);
 }
 
-static void settings_a11y(void)
-{
-	List *l = cur_list();
-	tab_header(_("Accesibilidad"), true);
-	const float RH = 48;
-	list_update(l, AX_COUNT, RH);
-	static float t[AX_COUNT];
-	bool v[AX_COUNT] = {V.a11y_text > 0, V.a11y_bold, V.a11y_contrast, V.a11y_motion, V.a11y_shapes, V.a11y_sounds};
-	for (int i = 1; i < AX_COUNT; i++)
-		t[i] = V.a11y_motion ? (v[i] ? 1 : 0) : approach(t[i], v[i] ? 1 : 0, 14);
-	static const IconId IC[AX_COUNT] = {IC_TEXTSIZE, IC_FONT, IC_PALETTE, IC_BOLT, IC_EDIT, IC_SPEAKER};
-	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-	for (int i = 0; i < AX_COUNT; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
-			continue;
-		bool tp = row(l, i, y, RH);
-		const char *title = i == AX_TEXT ? _("Texto más grande") : i == AX_BOLD ? _("Texto en negrita") : i == AX_CONTRAST ? _("Aumentar contraste")
-		                  : i == AX_MOTION ? _("Reducir movimiento") : i == AX_SOUNDS ? _("Sonidos de la interfaz") : _("Formas de botón");
-		const char *sub = i == AX_TEXT ? _("A para cambiar el tamaño") : i == AX_BOLD ? _("Todo el texto más grueso") : i == AX_CONTRAST ? _("Textos y líneas más marcados")
-		                : i == AX_MOTION ? _("Sin giros ni texto que se mueve") : i == AX_SOUNDS ? _("Clics al moverte y confirmar") : _("Contornos e interruptores I/O");
-		row_icon(28, y + RH / 2, IC[i], T.fill);
-		float right = BOT_W - 16;
-		if (i == AX_TEXT) {
-			const char *val = ax_text_name(V.a11y_text);
-			draw_icon(IC_CHEV_RIGHT, right - 4, y + RH / 2, 12, T.text3);
-			right -= 16;
-			float w = fminf(text_width(val, TS_BODY), 100);
-			text_draw_clip(val, right - w, y + (RH - text_lineh(TS_BODY)) / 2, 100, TS_BODY, T.text3);
-			right -= w + 10;
-		} else {
-			toggle(right - 36, y + RH / 2 - 10, t[i]);
-			right -= 46;
-		}
-		text_draw_clip(title, 50, y + 7, right - 50, TS_BODY, T.text);
-		text_draw_clip(sub, 50, y + 25, right - 50, TS_SUB, T.text3);
-		if (tp || activate(l, i)) {
-			if (i == AX_TEXT) { // normal → grande → muy grande → normal
-				state_lock();
-				G.a11y_text = (G.a11y_text + 1) % 3;
-				G.dirty_cfg = true;
-				G.rev++;
-				memcpy(&V, &G, sizeof G);
-				state_unlock();
-				a11y_apply();
-			} else
-				a11y_flag(i == AX_BOLD ? &G.a11y_bold : i == AX_CONTRAST ? &G.a11y_contrast : i == AX_MOTION ? &G.a11y_motion
-				          : i == AX_SOUNDS ? &G.a11y_sounds : &G.a11y_shapes);
-		}
-	}
-	gfx_clip_off();
-}
 
-// Ajustes → PIN y → Conexión: arriba, lo que hace la opción marcada
-static void settings_sub_top(float a)
-{
-	char foot[96];
-	if (U.page == PAGE_A11Y) {
-		a11y_top(a);
-		return;
-	}
-	if (U.page == PAGE_ICONS) {
-		icons_top(a);
-		return;
-	}
-	if (U.page == PAGE_PIN) {
-		int i = U.list[TAB_COUNT + 2].sel;
-		snprintf(foot, sizeof foot, _("PIN actual: %s"), V.pin);
-		if (i == PIN_CUSTOM)
-			explain_top(a, IC_KEY, T.accent2, _("Definir un PIN"), _("Escribe cuatro cifras que te resulten fáciles de recordar. El código QR se renueva con él y los dispositivos ya vinculados siguen conectados."), foot, T.text3);
-		else
-			explain_top(a, IC_REFRESH, T.accent2, _("PIN aleatorio nuevo"), _("La consola genera un PIN aleatorio y un nuevo código QR; los anteriores dejan de ser válidos. Los dispositivos ya vinculados siguen conectados."), foot, T.text3);
-		return;
-	}
-}
 
 // Ajustes → Conexión: el nombre en la red (mDNS) y la instalación remota de FBI
 static void remote_changed(void)
@@ -15283,64 +14942,7 @@ static void remote_changed(void)
 	state_unlock();
 }
 
-static void settings_lang(void)
-{
-	List *l = cur_list();
-	tab_header(_("Idioma"), true);
-	const float RH = 40;
-	list_update(l, 4, RH);
-	for (int i = 0; i < 4; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		bool t = row(l, i, y, RH);
-		row_icon(28, y + RH / 2, i == LSET_SYSTEM ? IC_GEAR : IC_GLOBE, i == LSET_SYSTEM ? T.text3 : T.accent);
-		if (i == LSET_SYSTEM) {
-			text_draw_clip(lang_setting_name(i), 50, y + 5, 220, TS_BODY, T.text);
-			text_draw_clip(_("Usa el idioma de la consola"), 50, y + 22, 220, TS_SUB, T.text3);
-		} else {
-			text_draw_clip(lang_setting_name(i), 50, y + (RH - text_lineh(TS_BODY)) / 2, 220, TS_BODY, T.text);
-		}
-		if (V.lang == i)
-			draw_icon(IC_CHECK, BOT_W - 26, y + RH / 2, 16, T.accent);
-		if (t || activate(l, i)) {
-			state_lock();
-			G.lang = i;
-			G.dirty_cfg = true;
-			G.rev++;
-			memcpy(&V, &G, sizeof G);
-			state_unlock();
-			i18n_apply(i);
-			U.page = PAGE_MAIN;   // vuelve a Ajustes con el idioma ya aplicado
-			U.list[TAB_SETTINGS].sel = SET_LANG;
-		}
-	}
-}
 
-static void settings_pin(void)
-{
-	List *l = cur_list();
-	tab_header(_("PIN"), true);
-	const float RH = 44;
-	list_update(l, PIN_COUNT, RH);
-	for (int i = 0; i < PIN_COUNT; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		bool t = row(l, i, y, RH);
-		row_icon(28, y + RH / 2, i == PIN_CUSTOM ? IC_KEY : IC_REFRESH, T.accent2);
-		text_draw_clip(i == PIN_CUSTOM ? _("Definir un PIN") : _("PIN aleatorio nuevo"), 50, y + 6, 230, TS_BODY, T.text);
-		text_draw_clip(i == PIN_CUSTOM ? _("Cuatro cifras fáciles de recordar") : _("La consola genera uno aleatorio"),
-		               50, y + 23, 230, TS_SUB, T.text3);
-		if (t || activate(l, i)) {
-			if (i == PIN_CUSTOM)
-				U.want_pin = true;
-			else
-				dialog_open(DLG_NEWPIN, _("¿Crear un PIN nuevo?"),
-				            _("El PIN y el código QR actuales dejarán de funcionar. Los dispositivos vinculados seguirán conectados."),
-				            _("Cambiar"), false);
-		}
-	}
-	float y = VIEW_Y + PIN_COUNT * RH + 10 - l->off;
-	text_wrap_lines(_("Al cambiar el PIN también se renueva el código QR. Los dispositivos vinculados seguirán conectados."),
-	                BOT_W - 40, TS_SUB, 3, 20, y, T.text3, true);
-}
 
 
 static void ul_draw(void)
@@ -15369,102 +14971,7 @@ static void ul_draw(void)
 	}
 }
 
-static void settings_update(void)
-{
-	List *l = cur_list();
-	tab_header(_("Actualizaciones"), true);
-	const float RH = 44;
-	enum { R_MAIN, R_FILE, R_AUTO, R_N };
-	list_update(l, R_N, RH);
-	U.t_upd = approach(U.t_upd, V.upd_auto ? 1 : 0, 14);
-	bool busy = U.upd.st == UPD_DOWNLOADING || U.upd.st == UPD_INSTALLING || U.upd.st == UPD_CHECKING;
-	for (int i = 0; i < R_N; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		bool t = row(l, i, y, RH);
-		const char *title, *sub;
-		char tb[64];
-		IconId ic;
-		u32 col;
-		if (i == R_AUTO) {
-			title = _("Buscar al abrir la app");
-			sub = _("Consulta GitHub en segundo plano");
-			ic = IC_CLOCK, col = T.accent2;
-			toggle(BOT_W - 52, y + RH / 2 - 10, U.t_upd);
-		} else if (i == R_FILE) {
-			title = _("Instalar desde un archivo");
-			sub = envIsHomebrew() ? _("Un archivo .3dsx de i3DS copiado en la SD") : _("Un archivo CIA de i3DS copiado en la SD");
-			ic = IC_FOLDER, col = busy ? T.text3 : T.warn;
-		} else if (U.upd.st == UPD_AVAILABLE && U.upd.has_file) {
-			snprintf(tb, sizeof tb, _("Actualizar a la versión %s"), U.upd.latest);
-			title = tb, sub = _("Se descarga, se verifica y se instala");
-			ic = IC_DOWNLOAD, col = T.ok;
-		} else if (U.upd.st == UPD_DONE && !envIsHomebrew()) {
-			title = _("Reiniciar i3DS"), sub = _("Para usar la nueva versión");
-			ic = IC_REFRESH, col = T.ok;
-		} else {
-			title = _("Buscar actualizaciones");
-			snprintf(tb, sizeof tb, _("Versión instalada: v%s"), APP_VERSION);
-			sub = tb, ic = IC_REFRESH, col = busy ? T.text3 : T.accent;
-		}
-		row_icon(28, y + RH / 2, ic, col);
-		float tw = i == R_AUTO ? BOT_W - 120 : BOT_W - 66;
-		text_draw_clip(title, 50, y + 6, tw, TS_BODY, busy && i != R_AUTO ? T.text3 : T.text);
-		text_draw_clip(sub, 50, y + 23, tw, TS_SUB, T.text3);
-		if (i == R_FILE)
-			draw_icon(IC_CHEV_RIGHT, BOT_W - 20, y + RH / 2, 12, T.text3);
-		if (!(t || activate(l, i)))
-			continue;
-		if (i == R_AUTO) {
-			set_flag(&G.upd_auto);
-		} else if (busy) {
-			continue;
-		} else if (i == R_FILE) {
-			UL.n = upd_find_local(UL.f, 6);
-			if (!UL.n)
-				toast_icon(envIsHomebrew() ? _("No hay ningún i3DS .3dsx en la SD") : _("No se encontró ningún CIA de i3DS en /cias, /Downloads ni en la raíz de la SD"),
-				           IC_INFO, T.warn);
-			else
-				UL.open = UL.just = true, UL.sel = 0;
-		} else if (U.upd.st == UPD_AVAILABLE && U.upd.has_file) {
-			char msg[200];
-			snprintf(msg, sizeof msg, _("Se descargará la versión %s desde GitHub, se verificará y se instalará. No apagues la consola durante el proceso."),
-			         U.upd.latest);
-			dialog_open(DLG_UPDATE, _("¿Actualizar i3DS?"), msg, _("Actualizar"), false);
-		} else if (U.upd.st == UPD_DONE) {
-			if (!envIsHomebrew()) {
-				aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
-				U.quit = true;
-			}
-		} else {
-			upd_check();
-		}
-	}
-}
 
-static void settings_about(void)
-{
-	List *l = cur_list();
-	tab_header(_("Acerca de i3DS"), true);
-	const float RH = 40;
-	list_update(l, AB_COUNT, RH);
-	static const IconId IC[AB_COUNT] = {IC_CLOUD, IC_EDIT, IC_CODE, IC_CHAT, IC_HEART};
-	const u32 COL[AB_COUNT] = {T.accent, T.warn, col_hex(0x6E7681), col_hex(0x5865F2), col_hex(0xFF5E5B)};
-	const char *title[AB_COUNT] = {"i3DS " APP_VERSION, _("Informar de un problema"), "GitHub", "Discord", "Ko-fi"};
-	const char *sub[AB_COUNT] = {_("Gracias por usar i3DS"), _("Con tu versión y consola ya puestas"), _("Código fuente e informes de errores"), _("Comunidad y ayuda"),
-	                             _("Apoyar el desarrollo")};
-	for (int i = 0; i < AB_COUNT; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		row(l, i, y, RH);
-		if (i == AB_APP) // el logo de i3DS
-			draw_mark(28, y + RH / 2, 26, 1);
-		else
-			row_icon(28, y + RH / 2, IC[i], COL[i]);
-		text_draw_clip(title[i], 50, y + 5, 230, TS_BODY, T.text);
-		text_draw_clip(sub[i], 50, y + 22, 230, TS_SUB, T.text3);
-		if (i == l->sel)
-			draw_icon(i == AB_APP ? IC_INFO : IC_QR, BOT_W - 26, y + RH / 2, 15, T.accent);
-	}
-}
 
 static void qr_show(bool on)
 {
@@ -18043,6 +17550,8 @@ typedef struct {
 	const char *desc, *st; // arriba: qué hace y, al pie, cómo está
 	u32 stc;
 	const char *tcap;      // arriba, en vez del título de la tarjeta
+	bool check, logo, qr;  // a la derecha, la marca de «elegido»; el logo de i3DS en vez de la baldosa; el QR al elegirla
+	int prev;              // (1 + un estilo de iconos) tres iconos de muestra en vez de la baldosa
 } SRow;
 
 #define SG_MAX 100
@@ -18059,9 +17568,15 @@ static struct {
 	IconId top_ic;
 	bool top_avatar, top_danger, top_on;
 	Texture *top_tex;
-	char top_cap[64], top_t[96], top_desc[400], top_st[96];
+	char top_cap[64], top_t[96], top_desc[600], top_st[160];
 	u32 top_stc, top_key;
 	float top_k;
+	bool top_logo;     // el logo de i3DS
+	int top_style;     // (-1) la baldosa en un estilo de iconos
+	int top_badge;     // en la esquina del logo: 1 girando, 2 ✓, 3 «!», 4 «1»
+	float top_mw, top_bot;
+	int top_maxd, top_ns;
+	const char *top_help; // una línea más, en azul
 	// la hoja para elegir el orden o cómo agrupar
 	bool sh_open, sh_just;
 	float sh_anim;
@@ -18084,7 +17599,7 @@ static int set_depth(int p)
 
 static bool set_is_engine(int p)
 {
-	return p == PAGE_MAIN || p == PAGE_CONN || (p >= PAGE_FSET && p < PAGE_N);
+	return p >= PAGE_MAIN && p < PAGE_N;
 }
 
 // a qué página se vuelve con B, y qué fila de ella abría esta
@@ -18189,7 +17704,7 @@ static void set_frame(void)
 	}
 	SV.last = g_time;
 	SV.enter = g_a11y.reduce_motion ? 1 : fminf(1, SV.enter + g_dt / 0.5f);
-	SV.ov = SV.sh_open || EQB.open;
+	SV.ov = SV.sh_open || EQB.open || UL.open;
 }
 
 // el interruptor de siempre, pero con la entrada (se desvanece con su tarjeta)
@@ -18218,6 +17733,8 @@ static void sv_top_set(const SRow *r, const char *cap)
 	util_strlcpy(SV.top_desc, r->desc ? r->desc : "", sizeof SV.top_desc);
 	util_strlcpy(SV.top_st, r->st ? r->st : "", sizeof SV.top_st);
 	SV.top_stc = r->stc ? r->stc : T.text3;
+	SV.top_logo = r->logo, SV.top_style = r->prev - 1, SV.top_badge = 0;
+	SV.top_mw = 230, SV.top_bot = 0, SV.top_maxd = 5, SV.top_ns = 2, SV.top_help = NULL;
 }
 
 // la tarjeta de la consola: su baldosa con el punto del servidor, el nombre y una línea
@@ -18242,7 +17759,7 @@ static int srows(const SRow *r, int n, bool live)
 			y += 12;
 		if (r[i].cap && *r[i].cap)
 			y += 14;
-		ys[i] = y, hs[i] = r[i].kind == SG_CON ? CH : RH;
+		ys[i] = y, hs[i] = r[i].kind == SG_CON ? CH : r[i].prev ? 40 : RH;
 		y += hs[i];
 	}
 	if (live)
@@ -18289,17 +17806,24 @@ static int srows(const SRow *r, int n, bool live)
 			continue;
 		float ga = g_fa;
 		bool foc = U.buttons && l->sel == i && live;
+		float lx = r[i].prev ? 88 : 42; // donde empieza el texto
 		if (i && !r[i].cap)
-			draw_rect(x + 42, ry, W - 46, 1, FA(T.divider));
+			draw_rect(x + lx, ry, W - lx - 4, 1, FA(T.divider));
 		if ((live && inview && !r[i].dim && touch_in(X, ry, W, h)) || foc)
 			f_hl(x + 4, ry + 2, W - 8, h - 4, 10, foc);
 		g_fa = ga * (r[i].dim ? 0.4f : 1);
 		if (r[i].kind == SG_CON) {
-			sv_console(x + 10, ry + 7, 34, r[i].on, g_fa);
+			if (r[i].logo)
+				draw_mark(x + 27, ry + 24, 34, g_fa);
+			else
+				sv_console(x + 10, ry + 7, 34, r[i].on, g_fa);
 			text_draw_clip(r[i].t, x + 54, ry + 5, W - 54 - 26, 0.56f, FA(T.text));
 			g_clip_ell = true;
 			text_draw_clip(r[i].s, x + 54, ry + 27, W - 54 - 26, TS_SUB, FA(T.text3));
 			g_clip_ell = false;
+		} else if (r[i].prev) {
+			static const int APPS[3] = {AP_FILES, AP_DL, AP_SETTINGS};
+			icon_preview(r[i].prev - 1, APPS, 3, x + 10, ry + (h - 20) / 2, 20, 4, false, g_fa);
 		} else if (r[i].avatar)
 			cl_avatar(x + 22, ry + h / 2, 12, g_fa);
 		else if (r[i].tex)
@@ -18320,7 +17844,10 @@ static int srows(const SRow *r, int n, bool live)
 			text_draw_center(r[i].btn, bx + bw / 2, by + (22 - text_lineh(TS_SUB)) / 2, TS_SUB, FA(T.danger));
 			bt = live && inview && tap(bx - 4, ry, bw + 8, h);
 			right = bx - 8;
-		} else if (r[i].kind == SG_NAV || r[i].kind == SG_CON) {
+		} else if (r[i].check || (r[i].qr && i == l->sel)) {
+			draw_icon(r[i].check ? IC_CHECK : IC_QR, right - 6, ry + h / 2, 13, FA(T.accent));
+			right -= 20;
+		} else if ((r[i].kind == SG_NAV || r[i].kind == SG_CON) && !r[i].logo && !r[i].qr) {
 			draw_icon(IC_CHEV_RIGHT, right - 4, ry + h / 2, 10, FA(T.text3));
 			right -= 16;
 		}
@@ -18335,7 +17862,7 @@ static int srows(const SRow *r, int n, bool live)
 			right -= vw + 8;
 		}
 		if (r[i].kind != SG_CON) {
-			float tx = x + 42, tw = right - tx;
+			float tx = x + lx, tw = right - tx;
 			u32 tc = r[i].danger ? T.danger : T.text;
 			if (r[i].s && *r[i].s) {
 				text_draw_clip(r[i].t, tx, ry + 3, tw, TS_BODY, FA(tc));
@@ -18364,6 +17891,9 @@ static int srows(const SRow *r, int n, bool live)
 
 // arriba, en Ajustes: la fila elegida en grande (su baldosa a la izquierda; qué es, el nombre, qué hace y cómo está),
 // todo centrado. Al cambiar de fila, entra con un pequeño desliz
+static void set_top_extra(float a, float ox);
+static bool about_qr_top(float a, float k);
+
 static void settings_top(float a)
 {
 	u32 key = (u32)U.page * 128 + (u32)cur_list()->sel;
@@ -18372,22 +17902,35 @@ static void settings_top(float a)
 	SV.top_k = g_a11y.reduce_motion ? 1 : approach(SV.top_k, 1, 10);
 	float k = ease_out_cubic(SV.top_k), ox = (1 - k) * 12;
 	a *= 0.25f + 0.75f * k;
-	bool con = SV.top_kind == SG_CON;
-	const float S = 80, TT = 0.82f, MW = 230;
-	float bot = con ? SCR_H - 8 - 36 - 6 : SCR_H - 8;
-	const char *d = SV.top_desc, *st = SV.top_st;
-	int nl = *d ? text_wrap_lines(d, MW, TS_SUB, 5, 0, 0, 0, false) : 0;
+	if (about_qr_top(a, k)) // Acerca de: el QR de un enlace
+		return;
+	bool con = SV.top_kind == SG_CON && !SV.top_logo;
+	const float S = 80, MW = SV.top_mw > 0 ? SV.top_mw : 230;
+	float TT = 0.82f;
+	float bot = SV.top_bot > 0 ? SV.top_bot : con ? SCR_H - 8 - 36 - 6 : SCR_H - 8;
+	const char *d = SV.top_desc, *st = SV.top_st, *hp = SV.top_help;
+	while (TT > 0.6f && text_width(SV.top_t, TT) > MW) // un título largo se hace un poco más pequeño
+		TT -= 0.02f;
+	int nl = *d ? text_wrap_lines(d, MW, TS_SUB, SV.top_maxd, 0, 0, 0, false) : 0;
+	int nh = hp && *hp ? text_wrap_lines(hp, MW, TS_SUB, 2, 0, 0, 0, false) : 0;
 	float w = fmaxf(text_width(SV.top_cap, TS_CAPS), fminf(text_width(SV.top_t, TT), MW));
 	if (nl)
 		w = fmaxf(w, nl > 1 ? MW : fminf(text_width(d, TS_SUB), MW));
-	int ns = *st ? text_wrap_lines(st, MW, TS_SUB, 2, 0, 0, 0, false) : 0;
+	if (nh)
+		w = fmaxf(w, nh > 1 ? MW : fminf(text_width(hp, TS_SUB), MW));
+	int ns = *st ? text_wrap_lines(st, MW, TS_SUB, SV.top_ns, 0, 0, 0, false) : 0;
 	if (ns)
 		w = fmaxf(w, ns > 1 ? MW : fminf(text_width(st, TS_SUB), MW));
 	w = fminf(w, MW);
-	float th = 13 + text_lineh(TT) + 4 + nl * text_lineh(TS_SUB) + (ns ? 6 + ns * text_lineh(TS_SUB) : 0);
+	float th = 13 + text_lineh(TT) + 4 + nl * text_lineh(TS_SUB) + (nh ? 4 + nh * text_lineh(TS_SUB) : 0) + (ns ? 6 + ns * text_lineh(TS_SUB) : 0);
 	float bh = fmaxf(S, th), top = BODY_Y + 2, y0 = top + (bot - top - bh) / 2, x0 = (TOP_W - (S + 20 + w)) / 2;
 	float ix = x0, iy = y0 + (bh - S) / 2;
-	if (con)
+	if (SV.top_logo)
+		draw_mark(ix + S / 2, iy + S / 2, S, a);
+	else if (SV.top_style >= 0) {
+		draw_shadow(ix, iy + 3, S, S, S * 0.3f, col_alpha(T.shadow, a));
+		ap_icon_body(SV.top_style, AP_SETTINGS, ix, iy, S, a);
+	} else if (con)
 		sv_console(ix, iy, S, SV.top_on, a);
 	else if (SV.top_avatar) {
 		draw_tile_body(ix, iy, S, a);
@@ -18396,15 +17939,30 @@ static void settings_top(float a)
 		ui_tile(SV.top_tex, SV.top_ic, ix, iy, S, a);
 	else
 		cl_tile(SV.top_ic, SV.top_danger ? T.danger : T.text, ix, iy, S, a);
+	if (SV.top_badge) { // en la esquina: cómo va (buscando, al día, un error o una versión nueva)
+		float cx = ix + S - 6, cy = iy + S - 6, r = 13;
+		int b = SV.top_badge;
+		u32 bg = b == 1 ? T.accent : b == 2 ? T.fill_ok : T.fill_danger;
+		draw_circle(cx, cy, r + 2.5f, col_alpha(T.bg, a));
+		draw_circle(cx, cy, r, col_alpha(bg, a));
+		if (b == 1)
+			draw_arc(cx, cy, 7, 2, g_time * 6, g_time * 6 + 4.2f, col_alpha(0xFFFFFFFF, a));
+		else if (b == 2)
+			draw_icon(IC_CHECK, cx, cy, 13, col_alpha(0xFFFFFFFF, a));
+		else
+			text_draw_center(b == 3 ? "!" : "1", cx, cy - text_lineh(0.5f) / 2, 0.5f, col_alpha(0xFFFFFFFF, a));
+	}
 	float tx = x0 + S + 20 + ox, y = y0 + (bh - th) / 2;
 	text_draw_clip(SV.top_cap, tx, y, w, TS_CAPS, col_alpha(T.text3, a));
 	y += 13;
 	text_draw_clip(SV.top_t, tx, y, w, TT, col_alpha(SV.top_danger ? T.danger : T.text, a));
 	y += text_lineh(TT) + 4;
 	if (nl)
-		text_wrap_lines(d, MW, TS_SUB, 5, tx, y, col_alpha(T.text2, a), true), y += nl * text_lineh(TS_SUB);
+		text_wrap_lines(d, MW, TS_SUB, SV.top_maxd, tx, y, col_alpha(T.text2, a), true), y += nl * text_lineh(TS_SUB);
+	if (nh)
+		text_wrap_lines(hp, MW, TS_SUB, 2, tx, y + 4, col_alpha(T.accent, a), true), y += 4 + nh * text_lineh(TS_SUB);
 	if (ns)
-		text_wrap_lines(st, MW, TS_SUB, 2, tx, y + 6, col_alpha(SV.top_stc, a), true);
+		text_wrap_lines(st, MW, TS_SUB, SV.top_ns, tx, y + 6, col_alpha(SV.top_stc, a), true);
 	if (con) { // la consola: el servidor, su nombre en la red y el PIN
 		char nm[64];
 		snprintf(nm, sizeof nm, "%s.local", V.net_name);
@@ -18416,6 +17974,7 @@ static void settings_top(float a)
 		u32 cc[3] = {V.srv_off ? T.text3 : T.ok, T.text, T.text};
 		f_top_cols(SCR_H - 8 - 36, ck, cv, cc, 3, a);
 	}
+	set_top_extra(a, ox);
 }
 
 static const char *on_off(bool on) { return on ? _("Activado") : _("Desactivado"); }
@@ -18880,11 +18439,355 @@ static void set_reset(void)
 	toast_icon(_("Ajustes restablecidos"), IC_UNDO, T.ok);
 }
 
+// una nota al pie de la última tarjeta, centrada (llega con ella)
+static void set_foot(const char *t, int g)
+{
+	float sa = g_fa;
+	g_fa = sa * f_stagger(SV.enter, g);
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	wrap_center(t, BOT_W / 2, SV.end_y + 10, BOT_W - 48, TS_SUB, 3, FA(T.text3));
+	gfx_clip_off();
+	g_fa = sa;
+}
+
+// ---- Idioma: el del sistema o uno fijo
+static void set_lang(bool live)
+{
+	tab_header(_("Idioma"), true);
+	SRow r[4];
+	memset(r, 0, sizeof r);
+	for (int i = 0; i < 4; i++) {
+		bool sys = i == LSET_SYSTEM, cur = V.lang == i;
+		r[i] = (SRow){.cap = i ? NULL : "", .kind = SG_NONE, .ic = sys ? IC_GEAR : IC_GLOBE, .t = lang_setting_name(i),
+		              .s = sys ? _("Usa el idioma de la consola") : NULL, .check = cur, .tcap = _("Idioma"),
+		              .desc = sys ? _("Usa el idioma de la consola") : NULL, .st = cur ? _("En uso") : NULL, .stc = T.ok};
+	}
+	int h = srows(r, 4, live);
+	if (cur_list()->sel == LSET_SYSTEM)
+		util_strlcpy(SV.top_t, _("Sistema"), sizeof SV.top_t);
+	if (h < 0)
+		return;
+	state_lock();
+	G.lang = h;
+	G.dirty_cfg = true;
+	G.rev++;
+	memcpy(&V, &G, sizeof G);
+	state_unlock();
+	i18n_apply(h);
+	U.page = PAGE_MAIN; // vuelve a Ajustes con el idioma ya aplicado
+	U.list[TAB_SETTINGS].sel = SET_LANG;
+}
+
+// ---- Iconos: los cuatro estilos, cada uno con tres iconos de muestra
+static void set_icons(bool live)
+{
+	tab_header(_("Iconos"), true);
+	SRow r[IS_COUNT];
+	memset(r, 0, sizeof r);
+	for (int i = 0; i < IS_COUNT; i++) {
+		bool cur = V.icon_style == i;
+		r[i] = (SRow){.cap = i ? NULL : "", .kind = SG_NONE, .prev = i + 1, .t = icon_style_name(i), .s = icon_style_sub(i), .check = cur,
+		              .tcap = _("Iconos"), .desc = icon_style_desc(i), .st = cur ? _("En uso") : NULL, .stc = T.ok};
+	}
+	int h = srows(r, IS_COUNT, live);
+	SV.top_bot = 150; // (debajo, la muestra del inicio)
+	set_foot(_("Se aplica al momento en el inicio. Arriba ves cómo queda cada estilo."), 1);
+	if (h < 0 || V.icon_style == h)
+		return;
+	state_lock();
+	G.icon_style = h;
+	G.dirty_cfg = true;
+	G.rev++;
+	memcpy(&V, &G, sizeof G);
+	state_unlock();
+}
+
+// ---- Accesibilidad: el texto, la pantalla y el sonido
+static void set_a11y(bool live)
+{
+	tab_header(_("Accesibilidad"), true);
+	SRow r[AX_COUNT];
+	memset(r, 0, sizeof r);
+	char now[64];
+	snprintf(now, sizeof now, _("Ahora: %s"), ax_text_name(V.a11y_text));
+	r[AX_TEXT] = (SRow){.cap = _("Texto"), .kind = SG_NAV, .ic = IC_TEXTSIZE, .t = _("Texto más grande"), .s = _("A para cambiar el tamaño"),
+	                    .val = ax_text_name(V.a11y_text), .st = now,
+	                    .desc = _("Agranda el texto de toda la consola. Lo que no quepa en su sitio se desplaza para leerlo entero o pasa a la línea siguiente.")};
+	r[AX_BOLD] = (SRow){.kind = SG_TOG, .ic = IC_FONT, .t = _("Texto en negrita"), .s = _("Todo el texto más grueso"), .on = V.a11y_bold,
+	                    .st = on_off(V.a11y_bold), .stc = V.a11y_bold ? T.ok : T.text3,
+	                    .desc = _("Dibuja todo el texto más grueso, para leerlo mejor en las pantallas pequeñas.")};
+	r[AX_CONTRAST] = (SRow){.cap = _("Pantalla"), .kind = SG_TOG, .ic = IC_PALETTE, .t = _("Aumentar contraste"), .s = _("Textos y líneas más marcados"),
+	                        .on = V.a11y_contrast, .st = on_off(V.a11y_contrast), .stc = V.a11y_contrast ? T.ok : T.text3,
+	                        .desc = _("Oscurece o aclara los textos secundarios y las líneas para que se distingan mejor del fondo.")};
+	r[AX_MOTION] = (SRow){.kind = SG_TOG, .ic = IC_BOLT, .t = _("Reducir movimiento"), .s = _("Sin giros ni texto que se mueve"), .on = V.a11y_motion,
+	                      .st = on_off(V.a11y_motion), .stc = V.a11y_motion ? T.ok : T.text3,
+	                      .desc = _("Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...».")};
+	r[AX_SHAPES] = (SRow){.kind = SG_TOG, .ic = IC_EDIT, .t = _("Formas de botón"), .s = _("Contornos e interruptores I/O"), .on = V.a11y_shapes,
+	                      .st = on_off(V.a11y_shapes), .stc = V.a11y_shapes ? T.ok : T.text3,
+	                      .desc = _("Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado.")};
+	r[AX_SOUNDS] = (SRow){.cap = _("Sonido"), .kind = SG_TOG, .ic = IC_SPEAKER, .t = _("Sonidos de la interfaz"), .s = _("Clics al moverte y confirmar"),
+	                      .on = V.a11y_sounds, .st = on_off(V.a11y_sounds), .stc = V.a11y_sounds ? T.ok : T.text3,
+	                      .desc = _("Un clic suave al moverte con la cruceta, otro al confirmar y otro al volver. Suenan junto a la música, con el volumen de la consola.")};
+	switch (srows(r, AX_COUNT, live)) {
+	case AX_TEXT: // normal → grande → muy grande → normal
+		state_lock();
+		G.a11y_text = (G.a11y_text + 1) % 3;
+		G.dirty_cfg = true;
+		G.rev++;
+		memcpy(&V, &G, sizeof G);
+		state_unlock();
+		a11y_apply();
+		break;
+	case AX_BOLD: a11y_flag(&G.a11y_bold); break;
+	case AX_CONTRAST: a11y_flag(&G.a11y_contrast); break;
+	case AX_MOTION: a11y_flag(&G.a11y_motion); break;
+	case AX_SHAPES: a11y_flag(&G.a11y_shapes); break;
+	case AX_SOUNDS: a11y_flag(&G.a11y_sounds); break;
+	}
+}
+
+// ---- PIN: uno elegido o uno aleatorio
+static void set_pin(bool live)
+{
+	tab_header(_("PIN"), true);
+	SRow r[PIN_COUNT];
+	memset(r, 0, sizeof r);
+	char now[48];
+	snprintf(now, sizeof now, _("PIN actual: %s"), V.pin);
+	r[PIN_CUSTOM] = (SRow){.cap = "", .kind = SG_NAV, .ic = IC_KEY, .t = _("Definir un PIN"), .s = _("Cuatro cifras fáciles de recordar"), .st = now,
+	                       .tcap = _("PIN"),
+	                       .desc = _("Escribe cuatro cifras que te resulten fáciles de recordar. El código QR se renueva con él y los dispositivos ya vinculados siguen conectados.")};
+	r[PIN_RANDOM] = (SRow){.kind = SG_NAV, .ic = IC_REFRESH, .t = _("PIN aleatorio nuevo"), .s = _("La consola genera uno aleatorio"), .st = now,
+	                       .tcap = _("PIN"),
+	                       .desc = _("La consola genera un PIN aleatorio y un nuevo código QR; los anteriores dejan de ser válidos. Los dispositivos ya vinculados siguen conectados.")};
+	int h = srows(r, PIN_COUNT, live);
+	set_foot(_("Al cambiar el PIN también se renueva el código QR. Los dispositivos vinculados seguirán conectados."), 1);
+	if (h == PIN_CUSTOM)
+		U.want_pin = true;
+	else if (h == PIN_RANDOM)
+		dialog_open(DLG_NEWPIN, _("¿Crear un PIN nuevo?"), _("El PIN y el código QR actuales dejarán de funcionar. Los dispositivos vinculados seguirán conectados."),
+		            _("Cambiar"), false);
+}
+
+// ---- Actualizaciones: buscar e instalar, desde GitHub o desde un archivo de la SD
+static void set_update(bool live)
+{
+	tab_header(_("Actualizaciones"), true);
+	enum { R_MAIN, R_FILE, R_AUTO, R_N };
+	SRow r[R_N];
+	memset(r, 0, sizeof r);
+	int st = U.upd.st;
+	bool busy = st == UPD_DOWNLOADING || st == UPD_INSTALLING || st == UPD_CHECKING, hb = envIsHomebrew();
+	char tb[64], sb[64];
+	if (st == UPD_AVAILABLE && U.upd.has_file) {
+		snprintf(tb, sizeof tb, _("Actualizar a la versión %s"), U.upd.latest);
+		r[R_MAIN] = (SRow){.ic = IC_DOWNLOAD, .t = tb, .s = _("Se descarga, se verifica y se instala")};
+	} else if (st == UPD_DONE && !hb)
+		r[R_MAIN] = (SRow){.ic = IC_REFRESH, .t = _("Reiniciar i3DS"), .s = _("Para usar la nueva versión")};
+	else {
+		snprintf(sb, sizeof sb, _("Versión instalada: v%s"), APP_VERSION);
+		r[R_MAIN] = (SRow){.ic = IC_REFRESH, .t = _("Buscar actualizaciones"), .s = sb};
+	}
+	r[R_MAIN].cap = "", r[R_MAIN].kind = SG_NONE, r[R_MAIN].dim = busy;
+	r[R_FILE] = (SRow){.kind = SG_NAV, .ic = IC_FOLDER, .t = _("Instalar desde un archivo"), .dim = busy,
+	                   .s = hb ? _("Un archivo .3dsx de i3DS copiado en la SD") : _("Un archivo CIA de i3DS copiado en la SD")};
+	r[R_AUTO] = (SRow){.cap = "", .kind = SG_TOG, .ic = IC_CLOCK, .t = _("Buscar al abrir la app"), .s = _("Consulta GitHub en segundo plano"), .on = V.upd_auto};
+	int h = srows(r, R_N, live);
+	// arriba, siempre cómo va: el logo con su marca, qué pasa y las versiones
+	const char *info = _("i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).");
+	const char *d = info;
+	bool notes = st == UPD_AVAILABLE && U.upd.has_file && U.upd.notes[0];
+	if (st == UPD_ERROR)
+		d = upd_err_text(U.upd.err);
+	else if (st == UPD_DONE)
+		d = hb ? _("Cierra i3DS y vuelve a abrirlo para usar la nueva versión.") : _("Reinicia i3DS para usar la nueva versión.");
+	else if (st == UPD_AVAILABLE && !U.upd.has_file)
+		d = _("Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí.");
+	else if (notes || st == UPD_DOWNLOADING || st == UPD_INSTALLING)
+		d = "";
+	char v[96];
+	if (U.upd.latest[0] && st != UPD_LATEST)
+		snprintf(v, sizeof v, _("Instalada: v%s · Última: v%s"), APP_VERSION, U.upd.latest);
+	else
+		snprintf(v, sizeof v, _("Instalada: v%s"), APP_VERSION);
+	SV.top_kind = SG_NONE, SV.top_logo = true, SV.top_style = -1, SV.top_danger = false;
+	SV.top_badge = busy ? 1 : st == UPD_LATEST || st == UPD_DONE ? 2 : st == UPD_ERROR ? 3 : st == UPD_AVAILABLE ? 4 : 0;
+	util_strlcpy(SV.top_cap, _("Actualizaciones"), sizeof SV.top_cap);
+	f_upper(SV.top_cap);
+	util_strlcpy(SV.top_t, upd_title(), sizeof SV.top_t);
+	util_strlcpy(SV.top_desc, d, sizeof SV.top_desc);
+	util_strlcpy(SV.top_st, v, sizeof SV.top_st);
+	SV.top_stc = T.text3;
+	SV.top_bot = notes ? 128 : st == UPD_DOWNLOADING || st == UPD_INSTALLING ? 150 : 0;
+	if (h == R_AUTO) {
+		set_flag(&G.upd_auto);
+	} else if (h == R_FILE) {
+		UL.n = upd_find_local(UL.f, 6);
+		if (!UL.n)
+			toast_icon(hb ? _("No hay ningún i3DS .3dsx en la SD") : _("No se encontró ningún CIA de i3DS en /cias, /Downloads ni en la raíz de la SD"), IC_INFO, T.warn);
+		else
+			UL.open = UL.just = true, UL.sel = 0;
+	} else if (h == R_MAIN) {
+		if (st == UPD_AVAILABLE && U.upd.has_file) {
+			char msg[200];
+			snprintf(msg, sizeof msg, _("Se descargará la versión %s desde GitHub, se verificará y se instalará. No apagues la consola durante el proceso."),
+			         U.upd.latest);
+			dialog_open(DLG_UPDATE, _("¿Actualizar i3DS?"), msg, _("Actualizar"), false);
+		} else if (st == UPD_DONE) {
+			if (!hb) {
+				aptSetChainloaderToSelf(); // vuelve a abrir i3DS, ya con la versión nueva
+				U.quit = true;
+			}
+		} else
+			upd_check();
+	}
+}
+
+// ---- Acerca de: i3DS, la ayuda y los enlaces (arriba, su QR)
+static void set_about(bool live)
+{
+	tab_header(_("Acerca de i3DS"), true);
+	SRow r[AB_COUNT];
+	memset(r, 0, sizeof r);
+	r[AB_APP] = (SRow){.cap = "", .kind = SG_CON, .logo = true, .t = "i3DS " APP_VERSION, .s = _("Gracias por usar i3DS"), .tcap = _("Acerca de"),
+	                   .desc = _(ABOUT_TEXT)};
+	r[AB_REPORT] = (SRow){.cap = _("Ayuda"), .kind = SG_NONE, .qr = true, .ic = IC_EDIT, .t = _("Informar de un problema"),
+	                      .s = _("Con tu versión y consola ya puestas")};
+	r[AB_GITHUB] = (SRow){.cap = _("Enlaces"), .kind = SG_NONE, .qr = true, .ic = IC_CODE, .t = "GitHub", .s = _("Código fuente e informes de errores")};
+	r[AB_DISCORD] = (SRow){.kind = SG_NONE, .qr = true, .ic = IC_CHAT, .t = "Discord", .s = _("Comunidad y ayuda")};
+	r[AB_KOFI] = (SRow){.kind = SG_NONE, .qr = true, .ic = IC_HEART, .t = "Ko-fi", .s = _("Apoyar el desarrollo")};
+	srows(r, AB_COUNT, live);
+	if (cur_list()->sel == AB_APP) {
+		static char st[160];
+		snprintf(st, sizeof st, _("v%s · desarrollado por %s"), APP_VERSION, "VENOMSHiNE");
+		size_t n = strlen(st);
+		snprintf(st + n, sizeof st - n, "\n%s", _("Software libre · licencia GPL-3.0"));
+		util_strlcpy(SV.top_t, "i3DS", sizeof SV.top_t);
+		util_strlcpy(SV.top_st, st, sizeof SV.top_st);
+		SV.top_mw = 250, SV.top_maxd = 9, SV.top_help = _("Para obtener ayuda, contacta por GitHub o Discord.");
+	}
+}
+
+// arriba, en Acerca de: el QR del enlace elegido y, a su lado, qué es (el informe lleva los datos de la consola)
+static bool about_qr_top(float a, float k)
+{
+	if (U.page != PAGE_ABOUT)
+		return false;
+	int sel = set_list(PAGE_ABOUT)->sel;
+	if (sel <= AB_APP || sel >= AB_COUNT)
+		return false;
+	bool rep = sel == AB_REPORT;
+	int lk = sel - AB_GITHUB;
+	const char *url = rep ? rp_url() : LINKS[lk];
+	const float Q = 168, G = 22, W = 168, TT = 0.62f;
+	float x0 = (TOP_W - (Q + G + W)) / 2, y0 = BODY_Y + (SCR_H - 8 - BODY_Y - Q) / 2, ox = (1 - k) * 12;
+	draw_qr(url, x0, y0, Q, a);
+	char cap[32];
+	util_strlcpy(cap, rep ? _("Ayuda") : _("Enlaces"), sizeof cap);
+	f_upper(cap);
+	static const char *const NAMES[3] = {"GitHub", "Discord", "Ko-fi"};
+	const char *title = rep ? _("Informar de un problema") : NAMES[lk];
+	const char *desc[3] = {_("Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue)."),
+	                       _("Únete a la comunidad: soporte, ideas y novedades de cada versión."),
+	                       _("Si i3DS te resulta útil, puedes apoyar su desarrollo con una donación.")};
+	const char *d = rep ? _("Escanéalo con tu móvil: se abre un informe en GitHub con estos datos ya puestos. Solo tienes que contar qué pasó.") : desc[lk];
+	const float L = text_lineh(TS_SUB);
+	int nd = text_wrap_lines(d, W, TS_SUB, 5, 0, 0, 0, false);
+	// el enlace: si no cabe, se corta en la última «/» y no a mitad del código
+	const char *link = rep ? NULL : url + 8, *cut = link ? strrchr(link, '/') : NULL;
+	bool two = link && cut && text_width(link, TS_SUB) > W;
+	float extra = rep ? 8 + 2 * (12 + L) + 6 : 8 + L + (two ? 2 : 1) * L;
+	float th = 13 + text_lineh(TT) + 4 + nd * L + extra, x = x0 + Q + G + ox, y = y0 + (Q - th) / 2;
+	text_draw_clip(cap, x, y, W, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(title, x, y, W, TT, col_alpha(T.text, a));
+	y += text_lineh(TT) + 4;
+	text_wrap_lines(d, W, TS_SUB, 5, x, y, col_alpha(T.text2, a), true);
+	y += nd * L + 8;
+	if (rep) { // los datos que van en el informe, de dos en dos
+		const char *lab[4] = {_("Versión"), _("Tipo"), _("Consola"), _("Sistema")};
+		const char *val[4] = {APP_VERSION, RP.kind, RP.model, RP.sys};
+		for (int i = 0; i < 4; i++) {
+			float cx = x + (i % 2) * (W / 2), cy = y + (i / 2) * (12 + L + 6);
+			char c[32];
+			util_strlcpy(c, lab[i], sizeof c);
+			f_upper(c);
+			text_draw_clip(c, cx, cy, W / 2 - 6, TS_CAPS, col_alpha(T.text3, a));
+			text_draw_clip(val[i], cx, cy + 12, W / 2 - 6, TS_SUB, col_alpha(T.text, a));
+		}
+	} else {
+		text_draw_clip(_("Escanéalo con tu móvil"), x, y, W, TS_SUB, col_alpha(T.text3, a));
+		y += L;
+		if (two) {
+			char first[64];
+			snprintf(first, sizeof first, "%.*s", (int)(cut - link + 1), link);
+			text_draw_clip(first, x, y, W, TS_SUB, col_alpha(T.accent, a));
+			text_draw_clip(cut + 1, x, y + L, W, TS_SUB, col_alpha(T.accent, a));
+		} else
+			text_draw_clip(link, x, y, W, TS_SUB, col_alpha(T.accent, a));
+	}
+	return true;
+}
+
+// arriba, debajo de la fila elegida: la muestra del inicio (Iconos), y las novedades o el progreso (Actualizaciones)
+static void set_top_extra(float a, float ox)
+{
+	if (U.page == PAGE_ICONS) {
+		static const int APPS[5] = {AP_FILES, AP_TITLES, AP_DL, AP_CLOUD, AP_SETTINGS};
+		int st = SV.top_style >= 0 ? SV.top_style : V.icon_style;
+		const float S = 40, G = 22, w = 5 * S + 4 * G;
+		icon_preview(st, APPS, 5, (TOP_W - w) / 2 + ox, 158, S, G, true, a);
+		return;
+	}
+	if (U.page != PAGE_UPDATE)
+		return;
+	int st = U.upd.st;
+	if (st == UPD_DOWNLOADING || st == UPD_INSTALLING) {
+		const float X = 70 + ox, W = 260;
+		float frac = U.upd.total ? (float)((double)U.upd.done / U.upd.total) : 0;
+		brand_bar(X, 168, W, 8, frac);
+		char s1[24], s2[24], line[80], pc[16];
+		util_fmt_size(s1, sizeof s1, U.upd.done);
+		util_fmt_size(s2, sizeof s2, U.upd.total);
+		snprintf(line, sizeof line, _("%s de %s"), s1, s2);
+		snprintf(pc, sizeof pc, "%d %%", (int)(frac * 100 + 0.5f));
+		text_draw_clip(line, X, 182, W - 50, TS_SUB, col_alpha(T.text2, a));
+		text_draw(pc, X + W - text_width(pc, TS_SUB), 182, TS_SUB, col_alpha(T.text2, a));
+		wrap_center(_("No apagues la consola ni cierres i3DS hasta que termine."), TOP_W / 2 + ox, 206, 300, TS_SUB, 2, col_alpha(T.text3, a));
+		return;
+	}
+	if (st != UPD_AVAILABLE || !U.upd.has_file || !U.upd.notes[0])
+		return;
+	// las novedades de la versión, sin los símbolos de Markdown
+	static char notes[1500];
+	int o = 0;
+	for (const char *p = U.upd.notes; *p && o < (int)sizeof notes - 1; p++) {
+		if (*p == '#' || *p == '*' || *p == '`' || *p == '\r' || *p == '_')
+			continue;
+		notes[o++] = *p;
+	}
+	notes[o] = 0;
+	const float X = 26 + ox, Y = 136, W = TOP_W - 52, H = 96;
+	draw_shadow(X, Y + 3, W, H, 14, col_alpha(T.shadow, a));
+	draw_surface(X, Y, W, H, 14, a);
+	char cap[32];
+	util_strlcpy(cap, _("Novedades"), sizeof cap);
+	f_upper(cap);
+	text_draw_clip(cap, X + 14, Y + 10, W - 28, TS_CAPS, col_alpha(T.text3, a));
+	text_wrap_lines(notes, W - 28, 0.42f, 5, X + 14, Y + 26, col_alpha(T.text2, a), true);
+}
+
 // la pantalla de abajo de las páginas de Ajustes por secciones
 static void settings_engine(void)
 {
-	bool live = !g_dialog.open && !SV.sh_open && !EQB.open;
+	bool live = !g_dialog.open && !SV.sh_open && !EQB.open && !UL.open;
 	switch (U.page) {
+	case PAGE_LANG: set_lang(live); break;
+	case PAGE_ICONS: set_icons(live); break;
+	case PAGE_A11Y: set_a11y(live); break;
+	case PAGE_PIN: set_pin(live); break;
+	case PAGE_UPDATE: set_update(live); break;
+	case PAGE_ABOUT: set_about(live); break;
 	case PAGE_CONN: set_conn(live); break;
 	case PAGE_FSET: set_files(live); break;
 	case PAGE_MSET: set_music(live); break;
@@ -23029,20 +22932,10 @@ static void draw_bottom(void)
 		tab_activity();
 	else if (U.tab == TAB_DEVICES)
 		tab_devices();
-	else if (set_frame(), U.page == PAGE_LANG)
-		settings_lang();
-	else if (U.page == PAGE_ABOUT)
-		settings_about();
-	else if (U.page == PAGE_PIN)
-		settings_pin();
-	else if (U.page == PAGE_UPDATE)
-		settings_update();
-	else if (U.page == PAGE_A11Y)
-		settings_a11y();
-	else if (U.page == PAGE_ICONS)
-		settings_icons();
-	else
+	else {
+		set_frame();
 		settings_engine();
+	}
 	bool lf = g_touch.long_fired; // una pulsación larga ya usada no vuelve a contar al soltar
 	g_kdown = kd, g_krepeat = kr, g_touch = tc, g_touch.long_fired |= lf;
 	if (U.nav_eat) { // lo que llevó a otra carpeta no sigue en las hojas y barras de después

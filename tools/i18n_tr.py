@@ -4526,4 +4526,9 @@ TR = {
     'No sale': ('Hidden', '非表示'),
     'Si lo quitas, no sale en el centro de control y su sitio se queda vacío.': ("If you remove it, it won't show in Control Center and its space stays empty.", '外すとコントロールセンターに表示されず、その場所は空きます。'),
     'Ajustes restablecidos': ('Settings reset', '設定をリセットしました'),
+    'Texto': ('Text', 'テキスト'),
+    'Pantalla': ('Display', 'ディスプレイ'),
+    'Ayuda': ('Help', 'ヘルプ'),
+    'Enlaces': ('Links', 'リンク'),
+    'Acerca de': ('About', '情報'),
 }
