@@ -311,6 +311,12 @@ void draw_icon(IconId id, float cx, float cy, float s, u32 c) {
         L(-9, 10, 6, -7);
         break;
     }
+    case IC_3DS: { // la consola, con el logo de la app: un cuadrado redondeado con dos huecos, uno encima de otro
+        float f = 18.0f / 14.0f, o = -9;
+        draw_rrect_outline(cx + o * k, cy + o * k, 18 * k, 18 * k, 4 * f * k, 2.5f * f * k, c);
+        draw_rect(cx + (o + 2.5f * f) * k, cy + (o + 6.5f * f) * k, 9 * f * k, 1 * f * k, c);
+        break;
+    }
     case IC_DOTS: // tres puntos en vertical
         for (int i = -1; i <= 1; i++)
             draw_circle(cx, cy + i * 6 * k, 1.9f * k, c);

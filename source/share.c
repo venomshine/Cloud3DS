@@ -48,6 +48,13 @@ typedef struct {
 	char path[256], name[64];
 	u64 size, tid; // tid: una app instalada (se arma su CIA al aceptarlo)
 	bool asked;    // (ya se le preguntó a la consola)
+	u32 hid;       // su entrada en el historial
+	// archivos que ofrece (SP_FILES): su lote, cuántos son y, aceptado, cómo va su descarga
+	char oid[17];
+	int count, dirs, files, fst;
+	u64 fdone;
+	char fcur[64];
+	volatile bool fcancel;
 } Req;
 
 static struct {
@@ -85,6 +92,57 @@ static struct {
 
 static void lock(void) { LightLock_Lock(&S.lock); }
 static void unlock(void) { LightLock_Unlock(&S.lock); }
+
+static u32 hist_add(const char *peer, bool out, int kind, const char *name, int count, int dirs, u64 size, int st, const char *path);
+static void hist_set(u32 id, int st, const char *path);
+static void recv_queue(Req *r);
+// el id de una consola (con el cerrojo de Compartir tomado)
+static const char *peer_id(int peer)
+{
+	return peer >= 0 && peer < S.np ? S.p[peer].id : "";
+}
+
+/* lo pedido a otras consolas que se está bajando: se sigue hasta que acaba (aunque se cierre su lista) */
+static struct {
+	u32 did, hid;
+	u64 tid;
+	u16 ver;
+	int st;
+	bool cia;
+} TR[16];
+
+/* enviar archivos (uno cada vez) */
+#define SF_MAX 1000 /* archivos de un envío */
+
+typedef struct {
+	char rel[256]; // dentro de lo enviado: «Fotos/2026/a.png»
+	char abs[300]; // en la SD
+	u64 size;
+} SendF;
+
+static struct {
+	Thread thr;
+	LightEvent ev;
+	ShareXfer x;
+	char oid[17];
+	char **sel; // lo elegido (rutas), hasta que el hilo lo recorre
+	int nsel;
+	SendF *f;
+	int nf;
+	volatile bool cancel;
+	u32 hid;
+} O;
+
+/* recibirlos */
+static struct {
+	Thread thr;
+	LightEvent ev;
+	int q[8], nq;
+	ShareXfer x;
+	int rid;
+	FILE *fp;
+	volatile bool cancel;
+} RV = {.rid = -1};
 
 static void rand_hex(char *out, int n) // n caracteres hexadecimales
 {
@@ -608,6 +666,8 @@ static void do_req(int peer, int item)
 	if (!ok)
 		return;
 	set_item_st(peer, item, SHR_WAIT);
+	bool cia = it.kind == SK_CIA || it.kind == SK_TITLE;
+	u32 hid = hist_add(p.id, false, SH_APP, it.name[0] ? it.name : "app", 1, 0, it.size, HS_RUN, cia ? DL_DIR : "/3ds");
 	char q[96];
 	snprintf(q, sizeof q, "t=%s&i=%d", p.tok_out, item);
 	Mem m = {NULL, 0, 4096};
@@ -641,6 +701,7 @@ static void do_req(int peer, int item)
 	free(m.p);
 	if (v != 1) {
 		set_item_st(peer, item, v == 2 ? SHR_REFUSED : SHR_FAIL);
+		hist_set(hid, v == 2 ? HS_REFUSED : HS_FAIL, NULL);
 		return;
 	}
 	// aceptado: se baja como cualquier descarga (un .3dsx, a /3ds; un CIA, a /Downloads y a instalar)
@@ -648,7 +709,6 @@ static void do_req(int peer, int item)
 	struct in_addr ia = {p.ip};
 	snprintf(url, sizeof url, "http://%s:%d/api/share/file?t=%s&rid=%d", inet_ntoa(ia), p.port ? p.port : 80, p.tok_out, rid);
 	char fname[80];
-	bool cia = it.kind == SK_CIA || it.kind == SK_TITLE;
 	snprintf(fname, sizeof fname, "%s.%s", it.name[0] ? it.name : "app", cia ? "cia" : "3dsx");
 	for (char *c = fname; *c; c++)
 		if (strchr("\\/:*?\"<>|", *c))
@@ -663,10 +723,18 @@ static void do_req(int peer, int item)
 			for (int k = 0; k < S.ncat; k++)
 				if (S.cat[k].id == item)
 					S.cat[k].did = did;
+		int t = 0; // (para seguirla aunque se cierre su lista: la que más tiempo lleve acabada deja su sitio)
+		while (t < 16 && TR[t].did && TR[t].st != SHR_DONE && TR[t].st < SHR_REFUSED)
+			t++;
+		if (t == 16)
+			t = 0;
+		TR[t].did = did, TR[t].hid = hid, TR[t].tid = it.tid, TR[t].ver = it.ver, TR[t].st = SHR_DOWNLOADING, TR[t].cia = cia;
 		unlock();
 		set_item_st(peer, item, SHR_DOWNLOADING);
-	} else
+	} else {
 		set_item_st(peer, item, SHR_FAIL);
+		hist_set(hid, HS_FAIL, NULL);
+	}
 }
 
 // lo pedido que se está bajando: se sigue su descarga y, al llegar, su instalación (para decir cómo acabó)
@@ -684,16 +752,19 @@ static bool installed_ok(u64 tid, u16 ver)
 	return ok;
 }
 
+static bool tr_live(int st) { return st == SHR_DOWNLOADING || st == SHR_ASK || st == SHR_INSTALLING; }
+
 static void track_received(void)
 {
-	u32 ids[SHARE_ITEMS];
-	int st[SHARE_ITEMS], n = 0;
-	u64 tids[SHARE_ITEMS];
-	u16 vers[SHARE_ITEMS];
+	u32 ids[16];
+	int st[16], n = 0;
+	u64 tids[16];
+	u16 vers[16];
+	bool cias[16];
 	lock();
-	for (int k = 0; k < S.ncat && n < SHARE_ITEMS; k++)
-		if (S.cat[k].did && (S.cat[k].st == SHR_DOWNLOADING || S.cat[k].st == SHR_ASK || S.cat[k].st == SHR_INSTALLING))
-			ids[n] = S.cat[k].did, tids[n] = S.cat[k].tid, vers[n] = S.cat[k].ver, st[n++] = S.cat[k].st;
+	for (int k = 0; k < 16; k++)
+		if (TR[k].did && tr_live(TR[k].st))
+			ids[n] = TR[k].did, tids[n] = TR[k].tid, vers[n] = TR[k].ver, cias[n] = TR[k].cia, st[n++] = TR[k].st;
 	unlock();
 	if (!n)
 		return;
@@ -706,14 +777,18 @@ static void track_received(void)
 	int nd = dl_list(dl, 16), ni = ins_snapshot(iq, MAX_INS);
 	for (int i = 0; i < n; i++) {
 		int ns = st[i];
+		bool found = false;
 		for (int d = 0; d < nd; d++) {
 			if (dl[d].id != ids[i])
 				continue;
+			found = true;
 			if (dl[d].st == DL_FAIL)
 				ns = SHR_FAIL;
 			else if (dl[d].st == DL_CANCELED)
 				ns = SHR_CANCELED;
 			else if (dl[d].st == DL_DONE && dl[d].installed)
+				ns = SHR_DONE;
+			else if (dl[d].st == DL_DONE && !cias[i]) // (un .3dsx: guardado y ya está)
 				ns = SHR_DONE;
 			else if (dl[d].st == DL_DONE && dl[d].path[0])
 				for (int q = ni - 1; q >= 0; q--) { // (la más reciente con ese archivo)
@@ -724,16 +799,24 @@ static void track_received(void)
 					break;
 				}
 		}
+		if (!found) // (quitada de la lista de descargas)
+			ns = SHR_CANCELED;
 		// instalada, según el instalador: se comprueba en la consola que la app esté y con la versión que se envió
 		if (ns == SHR_DONE && tids[i] && !installed_ok(tids[i], vers[i]))
 			ns = SHR_NOTFOUND;
 		if (ns != st[i]) {
+			u32 hid = 0;
 			lock();
 			for (int k = 0; k < S.ncat; k++)
 				if (S.cat[k].did == ids[i])
 					S.cat[k].st = ns;
+			for (int k = 0; k < 16; k++)
+				if (TR[k].did == ids[i])
+					TR[k].st = ns, hid = TR[k].hid;
 			S.rev++;
 			unlock();
+			if (!tr_live(ns))
+				hist_set(hid, ns == SHR_DONE || ns == SHR_KEPT ? HS_OK : ns == SHR_CANCELED ? HS_CANCELED : HS_FAIL, NULL);
 		}
 	}
 	free(dl), free(iq);
@@ -886,10 +969,12 @@ static void build_thread(void *arg)
 			int r = cb_build(tid, path, &B.done, &B.total, &B.cancel, err, sizeof err);
 			lock();
 			Req *q = find_req(rid);
+			u32 hid = 0;
 			if (q && q->st == 3) {
 				q->st = r == 0 ? 1 : 4;
 				if (r == 0)
 					util_strlcpy(q->path, path, sizeof q->path);
+				hid = q->hid;
 			}
 			if (r) {
 				snprintf(B.err, sizeof B.err, "%s: %s", B.name, err);
@@ -898,6 +983,7 @@ static void build_thread(void *arg)
 			B.busy = false;
 			S.rev++;
 			unlock();
+			hist_set(hid, r == 0 ? HS_OK : HS_FAIL, NULL); // (armado: enviado a quien lo pidió)
 		}
 	}
 }
@@ -949,10 +1035,24 @@ void share_init(void)
 	S.thr = threadCreate(thread_main, NULL, 32 * 1024, prio + 1, -2, false);
 }
 
+static void join(Thread *t, LightEvent *ev)
+{
+	if (!*t)
+		return;
+	LightEvent_Signal(ev);
+	threadJoin(*t, 5000000000ull);
+	threadFree(*t);
+	*t = NULL;
+}
+
 void share_exit(void)
 {
 	S.quit = true;
 	B.cancel = true;
+	O.cancel = true;
+	RV.cancel = true;
+	join(&O.thr, &O.ev);
+	join(&RV.thr, &RV.ev);
 	if (B.thr) {
 		LightEvent_Signal(&B.ev);
 		threadJoin(B.thr, 5000000000ull);
@@ -1138,6 +1238,7 @@ bool share_prompt(SharePrompt *out)
 		util_strlcpy(out->who, r->kind == SP_PAIR ? r->pname : r->peer >= 0 && r->peer < S.np ? S.p[r->peer].name : "3DS", sizeof out->who);
 		util_strlcpy(out->code, r->code, sizeof out->code);
 		util_strlcpy(out->item, r->name, sizeof out->item);
+		out->count = r->count;
 		got = true;
 	}
 	unlock();
@@ -1147,6 +1248,8 @@ bool share_prompt(SharePrompt *out)
 void share_answer(int rid, bool yes)
 {
 	bool saved = false;
+	// lo que queda en el historial (se apunta sin el cerrojo de Compartir)
+	struct { bool on, out; int kind, count, dirs, st; char pid[17], name[64]; u64 size; const char *path; } hz = {0};
 	lock();
 	for (int i = 0; i < S.nrq; i++) {
 		Req *r = &S.rq[i];
@@ -1155,6 +1258,16 @@ void share_answer(int rid, bool yes)
 		r->st = yes ? 1 : 2;
 		if (yes && r->kind == SP_SEND && r->tid)
 			build_queue(r);
+		if (yes && r->kind == SP_FILES)
+			recv_queue(r);
+		if (r->kind != SP_PAIR) {
+			hz.on = true, hz.out = r->kind == SP_SEND, hz.kind = r->kind == SP_SEND ? SH_APP : SH_FILES;
+			hz.count = r->kind == SP_FILES ? r->count : 1, hz.dirs = r->dirs, hz.size = r->size;
+			hz.st = !yes ? HS_REFUSED : r->kind == SP_FILES || r->st == 3 ? HS_RUN : HS_OK;
+			hz.path = r->kind == SP_FILES ? SHARE_RECV_DIR : NULL;
+			util_strlcpy(hz.pid, peer_id(r->peer), sizeof hz.pid);
+			util_strlcpy(hz.name, r->name, sizeof hz.name);
+		}
 		if (yes && r->kind == SP_PAIR) { // vinculada: entra en la lista con los dos tokens
 			rand_hex(r->tok_mine, 32);
 			int k = 0;
@@ -1178,14 +1291,35 @@ void share_answer(int rid, bool yes)
 	unlock();
 	if (saved)
 		save();
+	if (hz.on) {
+		u32 hid = hist_add(hz.pid, hz.out, hz.kind, hz.name, hz.count, hz.dirs, hz.size, hz.st, hz.path);
+		lock();
+		Req *r = find_req(rid);
+		if (r)
+			r->hid = hid;
+		int fst = r ? r->fst : SF_FAIL;
+		bool build_failed = r && r->st == 4, built = r && r->st == 1 && hz.kind == SH_APP;
+		unlock();
+		if (built && hz.st == HS_RUN)
+			hist_set(hid, HS_OK, NULL);
+		if (hz.kind == SH_FILES && hz.st == HS_RUN && fst >= SF_DONE) // (ya acabó mientras se apuntaba)
+			hist_set(hid, fst == SF_DONE ? HS_OK : fst == SF_CANCELED ? HS_CANCELED : HS_FAIL, NULL);
+		if (build_failed)
+			hist_set(hid, HS_FAIL, NULL);
+	}
 }
 
 /* ---------------------------------------------------------------- servidor */
 
 static Req *new_req(void)
 {
-	if (S.nrq == SH_REQS) // la más vieja sale
-		memmove(S.rq, S.rq + 1, sizeof S.rq[0] * --S.nrq);
+	if (S.nrq == SH_REQS) { // la más vieja sale (salvo unos archivos que se están recibiendo)
+		int k = 0;
+		while (k < S.nrq - 1 && S.rq[k].kind == SP_FILES && S.rq[k].st == 1 && (S.rq[k].fst == SF_RUN || S.rq[k].fst == SF_WAIT))
+			k++;
+		memmove(S.rq + k, S.rq + k + 1, sizeof S.rq[0] * (S.nrq - k - 1));
+		S.nrq--;
+	}
 	Req *r = &S.rq[S.nrq++];
 	memset(r, 0, sizeof *r);
 	r->rid = ++S.next_rid;
@@ -1316,13 +1450,32 @@ int share_srv_req(int peer, int item)
 		util_strlcpy(r->name, it->name, sizeof r->name);
 		r->size = it->size;
 		r->tid = it->kind == SK_TITLE ? strtoull(it->path + 2, NULL, 16) : 0;
-		if (S.p[peer].trusted) { // de confianza: sin preguntar
+		bool trusted = S.p[peer].trusted;
+		if (trusted) { // de confianza: sin preguntar
 			r->st = 1, r->asked = true;
 			if (r->tid)
 				build_queue(r);
 		}
 		rid = r->rid;
 		S.rev++;
+		if (trusted) { // (en el historial: se envía)
+			char pid[17], nm[64];
+			u64 sz = r->size;
+			bool building = r->st == 3;
+			util_strlcpy(pid, S.p[peer].id, sizeof pid);
+			util_strlcpy(nm, r->name, sizeof nm);
+			unlock();
+			u32 hid = hist_add(pid, true, SH_APP, nm, 1, 0, sz, building ? HS_RUN : HS_OK, NULL);
+			lock();
+			Req *q = find_req(rid);
+			if (q) {
+				q->hid = hid;
+				if (q->st == 4)
+					hist_set(hid, HS_FAIL, NULL);
+				else if (q->st == 1 && building)
+					hist_set(hid, HS_OK, NULL);
+			}
+		}
 	}
 	unlock();
 	return rid;
@@ -1354,4 +1507,792 @@ bool share_srv_file(int peer, int rid, char *path, size_t n, char *who, size_t w
 		return cb_is_homebrew(strtoull(path + sizeof SH_BUILD_DIR, NULL, 16));
 	const char *x = strrchr(path, '.');
 	return x && (!strcasecmp(x, ".3dsx") || (!strcasecmp(x, ".cia") && share_cia_homebrew(path)));
+}
+
+/* ---------------------------------------------------------------- historial */
+
+#define SH_HIST_FILE APP_DIR "/compartir_historial.json"
+
+static struct {
+	LightLock lock;
+	bool ok, loaded;
+	ShareHist e[SHARE_HIST];
+	int n;
+	u32 next;
+} H;
+
+static void hist_lock(void)
+{
+	if (!H.ok)
+		LightLock_Init(&H.lock), H.ok = true;
+	LightLock_Lock(&H.lock);
+}
+static void hist_unlock(void) { LightLock_Unlock(&H.lock); }
+
+// (con el cerrojo del historial)
+static void hist_load(void)
+{
+	if (H.loaded)
+		return;
+	H.loaded = true;
+	FILE *f = fopen(SH_HIST_FILE, "rb");
+	if (!f)
+		return;
+	fseek(f, 0, SEEK_END);
+	long sz = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	char *b = sz > 0 && sz < 512 * 1024 ? malloc(sz + 1) : NULL;
+	size_t n = b ? fread(b, 1, sz, f) : 0;
+	fclose(f);
+	if (!b)
+		return;
+	b[n] = 0;
+	cJSON *j = cJSON_Parse(b), *e;
+	free(b);
+	cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(j, "h"))
+	{
+		if (H.n >= SHARE_HIST)
+			break;
+		ShareHist *h = &H.e[H.n];
+		memset(h, 0, sizeof *h);
+		const cJSON *p = cJSON_GetObjectItemCaseSensitive(e, "p"), *nm = cJSON_GetObjectItemCaseSensitive(e, "n");
+		if (!cJSON_IsString(p) || !cJSON_IsString(nm))
+			continue;
+		util_strlcpy(h->peer, p->valuestring, sizeof h->peer);
+		util_strlcpy(h->name, nm->valuestring, sizeof h->name);
+		const cJSON *o = cJSON_GetObjectItemCaseSensitive(e, "o"), *k = cJSON_GetObjectItemCaseSensitive(e, "k"), *c = cJSON_GetObjectItemCaseSensitive(e, "c"),
+		            *d = cJSON_GetObjectItemCaseSensitive(e, "d"), *s = cJSON_GetObjectItemCaseSensitive(e, "s"), *st = cJSON_GetObjectItemCaseSensitive(e, "st"),
+		            *w = cJSON_GetObjectItemCaseSensitive(e, "w"), *pa = cJSON_GetObjectItemCaseSensitive(e, "pa");
+		h->out = cJSON_IsTrue(o);
+		h->kind = cJSON_IsNumber(k) ? k->valueint : SH_APP;
+		h->count = cJSON_IsNumber(c) ? c->valueint : 1;
+		h->dirs = cJSON_IsNumber(d) ? d->valueint : 0;
+		h->size = cJSON_IsNumber(s) ? (u64)s->valuedouble : 0;
+		h->st = cJSON_IsNumber(st) ? st->valueint : HS_OK;
+		if (h->st == HS_RUN) // (se cerró la app a medias)
+			h->st = HS_FAIL;
+		h->when = cJSON_IsNumber(w) ? (u64)w->valuedouble : 0;
+		if (cJSON_IsString(pa))
+			util_strlcpy(h->path, pa->valuestring, sizeof h->path);
+		h->id = ++H.next;
+		H.n++;
+	}
+	cJSON_Delete(j);
+}
+
+// (con el cerrojo del historial)
+static void hist_save(void)
+{
+	cJSON *j = cJSON_CreateObject(), *a = cJSON_CreateArray();
+	for (int i = 0; i < H.n; i++) {
+		const ShareHist *h = &H.e[i];
+		cJSON *e = cJSON_CreateObject();
+		cJSON_AddStringToObject(e, "p", h->peer);
+		cJSON_AddStringToObject(e, "n", h->name);
+		cJSON_AddBoolToObject(e, "o", h->out);
+		cJSON_AddNumberToObject(e, "k", h->kind);
+		cJSON_AddNumberToObject(e, "c", h->count);
+		cJSON_AddNumberToObject(e, "d", h->dirs);
+		cJSON_AddNumberToObject(e, "s", (double)h->size);
+		cJSON_AddNumberToObject(e, "st", h->st);
+		cJSON_AddNumberToObject(e, "w", (double)h->when);
+		cJSON_AddStringToObject(e, "pa", h->path);
+		cJSON_AddItemToArray(a, e);
+	}
+	cJSON_AddItemToObject(j, "h", a);
+	char *s = cJSON_PrintUnformatted(j);
+	cJSON_Delete(j);
+	if (!s)
+		return;
+	FILE *f = fopen(SH_HIST_FILE ".tmp", "wb");
+	if (f) {
+		bool ok = fwrite(s, 1, strlen(s), f) == strlen(s);
+		ok = fclose(f) == 0 && ok;
+		if (ok) {
+			remove(SH_HIST_FILE);
+			rename(SH_HIST_FILE ".tmp", SH_HIST_FILE);
+		}
+	}
+	free(s);
+}
+
+static u32 hist_add(const char *peer, bool out, int kind, const char *name, int count, int dirs, u64 size, int st, const char *path)
+{
+	hist_lock();
+	hist_load();
+	if (H.n == SHARE_HIST) // lo más viejo sale
+		memmove(H.e, H.e + 1, sizeof H.e[0] * --H.n);
+	ShareHist *h = &H.e[H.n++];
+	memset(h, 0, sizeof *h);
+	h->id = ++H.next;
+	util_strlcpy(h->peer, peer, sizeof h->peer);
+	h->out = out, h->kind = kind, h->count = count, h->dirs = dirs, h->size = size, h->st = st;
+	util_strlcpy(h->name, name, sizeof h->name);
+	if (path)
+		util_strlcpy(h->path, path, sizeof h->path);
+	h->when = (u64)time(NULL);
+	u32 id = h->id;
+	hist_save();
+	hist_unlock();
+	S.rev++;
+	return id;
+}
+
+static void hist_set(u32 id, int st, const char *path)
+{
+	if (!id)
+		return;
+	hist_lock();
+	for (int i = 0; i < H.n; i++)
+		if (H.e[i].id == id) {
+			H.e[i].st = st;
+			if (path)
+				util_strlcpy(H.e[i].path, path, sizeof H.e[i].path);
+			hist_save();
+			break;
+		}
+	hist_unlock();
+	S.rev++;
+}
+
+int share_history(const char *peer, ShareHist *out, int max)
+{
+	hist_lock();
+	hist_load();
+	int n = 0;
+	for (int i = 0; i < H.n && n < max; i++)
+		if (!peer || !strcmp(H.e[i].peer, peer))
+			out[n++] = H.e[i];
+	hist_unlock();
+	return n;
+}
+
+bool share_hist_last(const char *peer, ShareHist *out)
+{
+	hist_lock();
+	hist_load();
+	bool got = false;
+	for (int i = H.n - 1; i >= 0 && !got; i--)
+		if (!strcmp(H.e[i].peer, peer))
+			*out = H.e[i], got = true;
+	hist_unlock();
+	return got;
+}
+
+void share_hist_del(u32 id)
+{
+	hist_lock();
+	for (int i = 0; i < H.n; i++)
+		if (H.e[i].id == id) {
+			memmove(H.e + i, H.e + i + 1, sizeof H.e[0] * (H.n - i - 1));
+			H.n--;
+			hist_save();
+			break;
+		}
+	hist_unlock();
+	S.rev++;
+}
+
+void share_hist_clear(const char *peer)
+{
+	hist_lock();
+	hist_load();
+	int k = 0;
+	for (int i = 0; i < H.n; i++)
+		if (strcmp(H.e[i].peer, peer))
+			H.e[k++] = H.e[i];
+	H.n = k;
+	hist_save();
+	hist_unlock();
+	S.rev++;
+}
+
+
+/* ---------------------------------------------------------------- enviar archivos */
+
+
+static bool send_walk(const char *abs, const char *rel);
+
+typedef struct {
+	char abs[300], rel[256];
+	bool ok;
+} Walk;
+
+static bool walk_cb(const FsxEntry *e, void *u)
+{
+	Walk *w = u;
+	char a[300], r[256];
+	if (snprintf(a, sizeof a, "%s/%s", w->abs, e->name) >= (int)sizeof a || snprintf(r, sizeof r, "%s/%s", w->rel, e->name) >= (int)sizeof r)
+		return w->ok = false; // (una ruta demasiado larga)
+	if (e->dir) {
+		if (!send_walk(a, r))
+			return w->ok = false;
+	} else {
+		if (O.nf >= SF_MAX)
+			return w->ok = false;
+		SendF *f = &O.f[O.nf++];
+		util_strlcpy(f->abs, a, sizeof f->abs);
+		util_strlcpy(f->rel, r, sizeof f->rel);
+		f->size = e->size;
+		O.x.total += e->size;
+	}
+	return !O.cancel;
+}
+
+// una carpeta y lo que tiene dentro (sus archivos, a la lista)
+static bool send_walk(const char *abs, const char *rel)
+{
+	Walk w;
+	util_strlcpy(w.abs, abs, sizeof w.abs);
+	util_strlcpy(w.rel, rel, sizeof w.rel);
+	w.ok = true;
+	if (fsx_list(abs, false, walk_cb, &w) < 0)
+		return false;
+	return w.ok && !O.cancel;
+}
+
+static void send_set(int st)
+{
+	lock();
+	O.x.st = st;
+	S.rev++;
+	unlock();
+}
+
+static void send_run(void)
+{
+	SharePeer p;
+	lock();
+	int peer = O.x.peer;
+	bool ok = peer >= 0 && peer < S.np && S.p[peer].paired;
+	if (ok)
+		p = S.p[peer];
+	char **sel = O.sel;
+	int nsel = O.nsel;
+	O.sel = NULL, O.nsel = 0;
+	unlock();
+	O.nf = 0, O.x.total = 0;
+	int dirs = 0;
+	bool walk = ok;
+	for (int i = 0; i < nsel && walk; i++) {
+		const char *b = strrchr(sel[i], '/');
+		b = b ? b + 1 : sel[i];
+		bool d = false;
+		u64 sz = 0;
+		if (fsx_stat(sel[i], &d, &sz) != 0)
+			continue;
+		if (d)
+			walk = send_walk(sel[i], b), dirs++;
+		else if (O.nf < SF_MAX) {
+			SendF *f = &O.f[O.nf++];
+			util_strlcpy(f->abs, sel[i], sizeof f->abs);
+			util_strlcpy(f->rel, b, sizeof f->rel);
+			f->size = sz;
+			O.x.total += sz;
+		} else
+			walk = false;
+	}
+	char where[160] = "/"; // (para abrirlo luego en Archivos: la carpeta de lo elegido)
+	if (nsel) {
+		util_strlcpy(where, sel[0], sizeof where);
+		char *s = strrchr(where, '/');
+		if (s && s != where)
+			*s = 0;
+		else
+			strcpy(where, "/");
+	}
+	for (int i = 0; i < nsel; i++)
+		free(sel[i]);
+	free(sel);
+	lock();
+	O.x.files = O.nf;
+	S.rev++;
+	unlock();
+	O.hid = hist_add(p.id, true, SH_FILES, O.x.first, O.x.count, dirs, O.x.total, HS_RUN, where);
+	if (!ok || !walk || !O.nf || O.cancel) {
+		send_set(O.cancel ? SF_CANCELED : SF_FAIL);
+		hist_set(O.hid, O.cancel ? HS_CANCELED : HS_FAIL, NULL);
+		return;
+	}
+	// a la otra: lo que se le ofrece (la lista se la baja ella, con el número del lote)
+	rand_hex(O.oid, 16);
+	char efirst[200], q[400];
+	pct(O.x.first, efirst, sizeof efirst);
+	snprintf(q, sizeof q, "t=%s&oid=%s&c=%d&d=%d&f=%d&s=%llu&n=%s", p.tok_out, O.oid, O.x.count, dirs, O.nf, (unsigned long long)O.x.total, efirst);
+	Mem m = {NULL, 0, 4096};
+	long hc;
+	int rid = -1;
+	send_set(SF_WAIT);
+	if (peer_http(&p, HTTPC_METHOD_POST, "offer", q, &m, &hc) == DLF_OK && hc == 200 && m.p) {
+		cJSON *j = cJSON_Parse(m.p);
+		const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "rid");
+		rid = cJSON_IsNumber(r) ? r->valueint : -1;
+		cJSON_Delete(j);
+	}
+	int st = rid >= 0 ? SF_WAIT : SF_FAIL, fails = 0;
+	// lo que dice ella: esperando a que lo acepte y, luego, lo que lleva bajado
+	while ((st == SF_WAIT || st == SF_RUN) && !S.quit) {
+		svcSleepThread(1000000000ll);
+		char q2[96];
+		if (O.cancel) {
+			snprintf(q2, sizeof q2, "t=%s&rid=%d", p.tok_out, rid);
+			free(m.p), m.p = NULL, m.n = 0;
+			peer_http(&p, HTTPC_METHOD_POST, "offer_cancel", q2, &m, &hc);
+			st = SF_CANCELED;
+			break;
+		}
+		snprintf(q2, sizeof q2, "t=%s&rid=%d", p.tok_out, rid);
+		free(m.p), m.p = NULL, m.n = 0;
+		if (peer_http(&p, HTTPC_METHOD_GET, "offer_st", q2, &m, &hc) != DLF_OK || hc != 200 || !m.p) {
+			if (++fails > 30) // (medio minuto sin contestar)
+				st = SF_FAIL;
+			continue;
+		}
+		fails = 0;
+		cJSON *j = cJSON_Parse(m.p);
+		const cJSON *ss = cJSON_GetObjectItemCaseSensitive(j, "st"), *dd = cJSON_GetObjectItemCaseSensitive(j, "d"),
+		            *cc = cJSON_GetObjectItemCaseSensitive(j, "c");
+		int v = cJSON_IsNumber(ss) ? ss->valueint : SF_FAIL;
+		lock();
+		if (cJSON_IsNumber(dd))
+			O.x.done = (u64)dd->valuedouble;
+		if (cJSON_IsString(cc))
+			util_strlcpy(O.x.name, cc->valuestring, sizeof O.x.name);
+		if (v != O.x.st)
+			O.x.st = v;
+		S.rev++;
+		unlock();
+		cJSON_Delete(j);
+		st = v;
+	}
+	free(m.p);
+	send_set(st);
+	hist_set(O.hid, st == SF_DONE ? HS_OK : st == SF_REFUSED ? HS_REFUSED : st == SF_CANCELED ? HS_CANCELED : HS_FAIL, NULL);
+}
+
+static void send_thread(void *arg)
+{
+	(void)arg;
+	while (!S.quit) {
+		LightEvent_WaitTimeout(&O.ev, 500 * 1000000ll);
+		lock();
+		bool go = O.x.st == SF_PREP;
+		unlock();
+		if (go && !S.quit)
+			send_run();
+	}
+}
+
+bool share_send_files(int peer, const char *const *paths, int n)
+{
+	if (n <= 0)
+		return false;
+	lock();
+	bool busy = O.x.st == SF_PREP || O.x.st == SF_WAIT || O.x.st == SF_RUN;
+	bool ok = !busy && peer >= 0 && peer < S.np && S.p[peer].paired;
+	if (ok) {
+		if (!O.f)
+			O.f = malloc(sizeof(SendF) * SF_MAX);
+		O.sel = calloc(n, sizeof *O.sel);
+		if (!O.f || !O.sel)
+			ok = false;
+	}
+	if (ok) {
+		for (int i = 0; i < n; i++)
+			O.sel[i] = strdup(paths[i]);
+		O.nsel = n;
+		u32 rev = O.x.rev + 1;
+		memset(&O.x, 0, sizeof O.x);
+		O.x.rev = rev, O.x.st = SF_PREP, O.x.peer = peer, O.x.count = n;
+		util_strlcpy(O.x.who, S.p[peer].name, sizeof O.x.who);
+		const char *b = strrchr(paths[0], '/');
+		util_strlcpy(O.x.first, b ? b + 1 : paths[0], sizeof O.x.first);
+		O.cancel = false;
+		S.rev++;
+	}
+	unlock();
+	if (!ok)
+		return false;
+	if (!O.thr) {
+		LightEvent_Init(&O.ev, RESET_ONESHOT);
+		s32 prio = 0x30;
+		svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+		O.thr = threadCreate(send_thread, NULL, 32 * 1024, prio + 1, -2, false);
+		if (!O.thr) {
+			send_set(SF_FAIL);
+			return false;
+		}
+	}
+	LightEvent_Signal(&O.ev);
+	return true;
+}
+
+void share_send_state(ShareXfer *out)
+{
+	lock();
+	*out = O.x;
+	unlock();
+}
+
+void share_send_cancel(void)
+{
+	O.cancel = true;
+}
+
+void share_send_clear(void)
+{
+	lock();
+	if (O.x.st >= SF_DONE)
+		O.x.st = SF_NONE, S.rev++;
+	unlock();
+}
+
+/* ---------------------------------------------------------------- recibir archivos */
+
+
+// (con el cerrojo) el pedido que se está bajando
+static Req *rv_req(void)
+{
+	Req *r = RV.rid >= 0 ? find_req(RV.rid) : NULL;
+	return r && r->kind == SP_FILES ? r : NULL;
+}
+
+static size_t rv_wr(char *d, size_t s, size_t m, void *u)
+{
+	(void)u;
+	size_t k = s * m;
+	if (RV.cancel || !RV.fp || fwrite(d, 1, k, RV.fp) != k)
+		return 0;
+	lock();
+	RV.x.done += k;
+	Req *r = rv_req();
+	if (r)
+		r->fdone = RV.x.done;
+	unlock();
+	return k;
+}
+
+// una parte de la ruta que llega de la otra consola: un nombre de verdad (sin «..» ni caracteres que FAT no admite)
+static bool rel_ok(const char *rel)
+{
+	if (!rel[0] || rel[0] == '/' || strlen(rel) > 200)
+		return false;
+	char part[256];
+	for (const char *p = rel; *p;) {
+		size_t l = strcspn(p, "/");
+		if (!l || l >= sizeof part)
+			return false;
+		memcpy(part, p, l), part[l] = 0;
+		if (!strcmp(part, ".") || !strcmp(part, "..") || !fsx_name_ok(part))
+			return false;
+		p += l;
+		if (*p == '/')
+			p++;
+	}
+	return true;
+}
+
+// el nombre con el que se guarda lo de arriba de lo recibido: si ya hay uno igual, «nombre (2)»
+static void rv_unique(const char *top, char *out, size_t n)
+{
+	char p[300];
+	snprintf(p, sizeof p, SHARE_RECV_DIR "/%s", top);
+	bool d;
+	u64 sz;
+	if (fsx_stat(p, &d, &sz) != 0) {
+		util_strlcpy(out, top, n);
+		return;
+	}
+	const char *dot = strrchr(top, '.');
+	int base = dot && dot != top ? (int)(dot - top) : (int)strlen(top);
+	for (int k = 2; k < 1000; k++) {
+		snprintf(out, n, "%.*s (%d)%s", base, top, k, top + base);
+		snprintf(p, sizeof p, SHARE_RECV_DIR "/%s", out);
+		if (fsx_stat(p, &d, &sz) != 0)
+			return;
+	}
+}
+
+static void rv_run(int rid)
+{
+	SharePeer p;
+	char oid[17];
+	lock();
+	Req *r = find_req(rid);
+	bool ok = r && r->kind == SP_FILES && r->st == 1 && r->peer >= 0 && r->peer < S.np && S.p[r->peer].paired;
+	u32 hid = 0;
+	if (ok) {
+		p = S.p[r->peer];
+		util_strlcpy(oid, r->oid, sizeof oid);
+		u32 rev = RV.x.rev + 1;
+		memset(&RV.x, 0, sizeof RV.x);
+		RV.x.rev = rev, RV.x.st = SF_RUN, RV.x.peer = r->peer, RV.x.count = r->count, RV.x.files = r->files, RV.x.total = r->size;
+		util_strlcpy(RV.x.who, p.name, sizeof RV.x.who);
+		util_strlcpy(RV.x.first, r->name, sizeof RV.x.first);
+		util_strlcpy(RV.x.dir, SHARE_RECV_DIR, sizeof RV.x.dir);
+		r->fst = SF_RUN;
+		RV.rid = rid, RV.cancel = r->fcancel;
+		hid = r->hid;
+		S.rev++;
+	}
+	unlock();
+	if (!ok)
+		return;
+	int st = SF_FAIL;
+	// la lista de lo que manda
+	Mem m = {NULL, 0, 1024 * 1024};
+	long hc;
+	char q[96];
+	snprintf(q, sizeof q, "t=%s&oid=%s", p.tok_out, oid);
+	cJSON *j = NULL;
+	if (peer_http(&p, HTTPC_METHOD_GET, "olist", q, &m, &hc) == DLF_OK && hc == 200 && m.p)
+		j = cJSON_Parse(m.p);
+	free(m.p);
+	const cJSON *fl = cJSON_GetObjectItemCaseSensitive(j, "f"), *e;
+	int nf = cJSON_GetArraySize(fl);
+	u64 need = 0;
+	bool good = j && nf > 0;
+	cJSON_ArrayForEach(e, fl)
+	{
+		const cJSON *rp = cJSON_GetObjectItemCaseSensitive(e, "p"), *sz = cJSON_GetObjectItemCaseSensitive(e, "s");
+		if (!cJSON_IsString(rp) || !cJSON_IsNumber(sz) || !rel_ok(rp->valuestring) || sz->valuedouble >= (double)DL_MAX_FILE)
+			good = false;
+		else
+			need += (u64)sz->valuedouble;
+	}
+	u64 fr = 0, tot = 0;
+	if (good && fsx_space(&fr, &tot) && need + 1024 * 1024 > fr)
+		st = SF_NOSPACE, good = false;
+	lock();
+	RV.x.files = nf, RV.x.total = need;
+	unlock();
+	// cada uno, a /i3DS/Recibidos (con sus carpetas); lo de arriba, con otro nombre si ya hay uno igual
+	char (*tops)[2][128] = good ? calloc(nf, sizeof *tops) : NULL;
+	int ntop = 0;
+	if (good && !tops)
+		good = false;
+	fsx_mkdirs(SHARE_RECV_DIR);
+	int i = 0;
+	struct in_addr ia = {p.ip};
+	dl_set_thread_stop(&RV.cancel, &S.quit);
+	cJSON_ArrayForEach(e, fl)
+	{
+		if (!good || RV.cancel || S.quit)
+			break;
+		const char *rel = cJSON_GetObjectItemCaseSensitive(e, "p")->valuestring;
+		size_t tl = strcspn(rel, "/");
+		char top[128], utop[128];
+		snprintf(top, sizeof top, "%.*s", (int)(tl < sizeof top ? tl : sizeof top - 1), rel);
+		int t = 0;
+		while (t < ntop && strcmp(tops[t][0], top))
+			t++;
+		if (t == ntop) {
+			rv_unique(top, utop, sizeof utop);
+			util_strlcpy(tops[t][0], top, sizeof tops[t][0]);
+			util_strlcpy(tops[t][1], utop, sizeof tops[t][1]);
+			ntop++;
+		}
+		char dst[300];
+		snprintf(dst, sizeof dst, SHARE_RECV_DIR "/%s%s", tops[t][1], rel + tl);
+		char dir[300];
+		util_strlcpy(dir, dst, sizeof dir);
+		char *sl = strrchr(dir, '/');
+		if (sl)
+			*sl = 0;
+		fsx_mkdirs(dir);
+		const char *b = strrchr(rel, '/');
+		lock();
+		RV.x.cur = i;
+		util_strlcpy(RV.x.name, b ? b + 1 : rel, sizeof RV.x.name);
+		Req *rq = rv_req();
+		if (rq)
+			util_strlcpy(rq->fcur, RV.x.name, sizeof rq->fcur);
+		S.rev++;
+		unlock();
+		char sp[310], url[400];
+		snprintf(sp, sizeof sp, "sdmc:%s", dst);
+		RV.fp = fopen(sp, "wb");
+		if (!RV.fp) {
+			good = false;
+			break;
+		}
+		snprintf(url, sizeof url, "http://%s:%d/api/share/ofile?t=%s&oid=%s&i=%d", inet_ntoa(ia), p.port ? p.port : 80, p.tok_out, oid, i);
+		u64 before = RV.x.done;
+		int res = dl_fetch(url, NULL, rv_wr, NULL, NULL, &hc);
+		bool fok = fclose(RV.fp) == 0;
+		RV.fp = NULL;
+		u64 want = (u64)cJSON_GetObjectItemCaseSensitive(e, "s")->valuedouble;
+		if (res != DLF_OK || hc != 200 || !fok || RV.x.done - before != want) {
+			remove(sp); // (a medias no sirve)
+			good = false;
+			break;
+		}
+		i++;
+	}
+	dl_set_thread_stop(NULL, NULL);
+	if (good && i == nf)
+		st = SF_DONE;
+	else if (RV.cancel)
+		st = SF_CANCELED;
+	// dónde quedó: lo de arriba si es uno solo; si no, la carpeta de lo recibido
+	char where[160];
+	if (ntop == 1 && tops) {
+		snprintf(where, sizeof where, SHARE_RECV_DIR "/%s", tops[0][1]);
+	} else
+		util_strlcpy(where, SHARE_RECV_DIR, sizeof where);
+	free(tops);
+	cJSON_Delete(j);
+	lock();
+	RV.x.st = st;
+	Req *rq = find_req(rid);
+	if (rq)
+		rq->fst = st;
+	RV.rid = -1, RV.cancel = false;
+	S.rev++;
+	unlock();
+	hist_set(hid, st == SF_DONE ? HS_OK : st == SF_CANCELED ? HS_CANCELED : HS_FAIL, where);
+}
+
+static void recv_thread(void *arg)
+{
+	(void)arg;
+	while (!S.quit) {
+		LightEvent_WaitTimeout(&RV.ev, 500 * 1000000ll);
+		for (;;) {
+			lock();
+			int rid = -1;
+			if (RV.nq) {
+				rid = RV.q[0];
+				memmove(RV.q, RV.q + 1, sizeof RV.q[0] * --RV.nq);
+			}
+			unlock();
+			if (rid < 0 || S.quit)
+				break;
+			rv_run(rid);
+		}
+	}
+}
+
+// (con el cerrojo tomado) aceptados unos archivos: a bajarlos
+static void recv_queue(Req *r)
+{
+	r->fst = SF_WAIT;
+	if (RV.nq < 8)
+		RV.q[RV.nq++] = r->rid;
+	else
+		r->fst = SF_FAIL;
+	if (!RV.thr) {
+		LightEvent_Init(&RV.ev, RESET_ONESHOT);
+		s32 prio = 0x30;
+		svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+		RV.thr = threadCreate(recv_thread, NULL, 32 * 1024, prio + 1, -2, false);
+		if (!RV.thr)
+			r->fst = SF_FAIL, RV.nq = 0;
+	}
+	LightEvent_Signal(&RV.ev);
+}
+
+void share_recv_state(ShareXfer *out)
+{
+	lock();
+	*out = RV.x;
+	unlock();
+}
+
+void share_recv_cancel(void)
+{
+	lock();
+	if (RV.rid >= 0)
+		RV.cancel = true;
+	unlock();
+}
+
+/* ---------------------------------------------------------------- servidor: archivos */
+
+int share_srv_offer(int peer, const char *oid, int count, int dirs, int files, u64 size, const char *first)
+{
+	if (strlen(oid) != 16 || count <= 0 || files <= 0)
+		return -1;
+	lock();
+	int rid = -1;
+	if (peer >= 0 && peer < S.np) {
+		Req *r = new_req();
+		r->kind = SP_FILES, r->peer = peer;
+		util_strlcpy(r->oid, oid, sizeof r->oid);
+		util_strlcpy(r->name, first && first[0] ? first : "?", sizeof r->name);
+		r->count = count, r->files = files, r->size = size, r->fst = SF_WAIT;
+		r->dirs = dirs < 0 ? 0 : dirs;
+		rid = r->rid;
+		S.rev++;
+	}
+	unlock();
+	return rid;
+}
+
+int share_srv_offer_st(int peer, int rid, u64 *done, char *cur, size_t cn)
+{
+	lock();
+	Req *r = find_req(rid);
+	int st = SF_FAIL;
+	*done = 0, cur[0] = 0;
+	if (r && r->kind == SP_FILES && r->peer == peer) {
+		if (r->st == 0)
+			st = util_ms() - r->t > 180000 ? SF_REFUSED : SF_WAIT;
+		else if (r->st == 2)
+			st = SF_REFUSED;
+		else
+			st = r->fst == SF_WAIT ? SF_RUN : r->fst;
+		*done = r->fdone;
+		util_strlcpy(cur, r->fcur, cn);
+	}
+	unlock();
+	return st;
+}
+
+void share_srv_offer_cancel(int peer, int rid)
+{
+	lock();
+	Req *r = find_req(rid);
+	if (r && r->kind == SP_FILES && r->peer == peer) {
+		r->fcancel = true;
+		if (RV.rid == rid)
+			RV.cancel = true;
+		if (r->st == 0) // (aún sin contestar: el aviso ya no hace falta)
+			r->st = 2, r->asked = true, r->fst = SF_CANCELED;
+		S.rev++;
+	}
+	unlock();
+}
+
+char *share_srv_olist(int peer, const char *oid)
+{
+	lock();
+	bool ok = O.x.peer == peer && (O.x.st == SF_WAIT || O.x.st == SF_RUN) && !strcmp(O.oid, oid) && O.f;
+	char *s = NULL;
+	if (ok) {
+		cJSON *j = cJSON_CreateObject(), *a = cJSON_CreateArray();
+		for (int i = 0; i < O.nf; i++) {
+			cJSON *e = cJSON_CreateObject();
+			cJSON_AddStringToObject(e, "p", O.f[i].rel);
+			cJSON_AddNumberToObject(e, "s", (double)O.f[i].size);
+			cJSON_AddItemToArray(a, e);
+		}
+		cJSON_AddItemToObject(j, "f", a);
+		s = cJSON_PrintUnformatted(j);
+		cJSON_Delete(j);
+	}
+	unlock();
+	return s;
+}
+
+bool share_srv_ofile(int peer, const char *oid, int i, char *path, size_t n, char *who, size_t wn)
+{
+	lock();
+	bool ok = O.x.peer == peer && (O.x.st == SF_WAIT || O.x.st == SF_RUN) && !strcmp(O.oid, oid) && O.f && i >= 0 && i < O.nf && !O.cancel;
+	if (ok) {
+		util_strlcpy(path, O.f[i].abs, n);
+		util_strlcpy(who, O.x.who, wn);
+	}
+	unlock();
+	return ok;
 }

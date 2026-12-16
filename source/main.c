@@ -120,7 +120,7 @@ enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
 enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_ICONS, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
-enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE };
+enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE, DLG_SHTRUST };
 
 typedef struct {
 	float off, target;
@@ -4495,7 +4495,7 @@ static struct {
 static int sr_nkinds(void);
 
 // acciones sobre archivos (menú de un elemento y selección múltiple)
-enum { FA_INSTALL, FA_RENAME, FA_MOVE, FA_COPY, FA_DELETE, FA_COLORS, FA_ASTEXT, FA_TYPE, FA_SELECT, FA_HASH, FA_ZIP, FA_CLOUD, FA_READ };
+enum { FA_INSTALL, FA_RENAME, FA_MOVE, FA_COPY, FA_DELETE, FA_COLORS, FA_ASTEXT, FA_TYPE, FA_SELECT, FA_HASH, FA_ZIP, FA_CLOUD, FA_READ, FA_SEND };
 
 static const char *chip_name(int i)
 {
@@ -7314,8 +7314,13 @@ static struct {
 	int sel;
 } MA, MC;
 
+static void sx_open(void);
 static void ms_do(int act)
 {
+	if (act == FA_SEND) {
+		sx_open();
+		return;
+	}
 	if (act == FA_COPY || act == FA_MOVE)
 		ms_copy_move(act);
 	else if (act == FA_COLORS)
@@ -8547,15 +8552,16 @@ static void cl_options(void)
 
 static void ma_draw(void)
 {
-	int acts[6], n = 0;
-	IconId ic[6];
-	const char *lab[6];
-	u32 col[6];
+	int acts[8], n = 0;
+	IconId ic[8];
+	const char *lab[8];
+	u32 col[8];
 	bool lock = ms_locked();
 	if (MS.n) {
 		acts[n] = FA_COPY, ic[n] = IC_DUP, lab[n] = _("Copiar"), col[n++] = T.text;
 		if (!lock)
 			acts[n] = FA_MOVE, ic[n] = IC_FOLDER, lab[n] = _("Cortar"), col[n++] = T.text;
+		acts[n] = FA_SEND, ic[n] = IC_3DS, lab[n] = _("Enviar a otra 3DS"), col[n++] = T.accent;
 		acts[n] = FA_COLORS, ic[n] = IC_STAR, lab[n] = _("Destacar"), col[n++] = T.text;
 		if (!lock)
 			acts[n] = FA_DELETE, ic[n] = IC_TRASH, lab[n] = _("Eliminar"), col[n++] = T.danger;
@@ -15938,23 +15944,46 @@ static void qa_card_text(int i, const char **lab, const char **sb)
 static const char *dl_dest_dir(const char *url);
 
 // ---- Compartir: las consolas (vinculadas y las que se ven en la red) y lo que ofrece esta. Dentro de una vinculada,
-// sus apps: A la pide. Lo que piden las demás se pregunta con un diálogo, en cualquier aplicación (sh_prompts)
+// tres pestañas: sus apps (A la pide), Archivos (un explorador sencillo de la SD para elegir qué enviarle) e Historial
+// (lo que se ha pasado con ella, como un chat). Lo que piden las demás se pregunta con un diálogo, en cualquier
+// aplicación (sh_prompts)
+#define SH_SEL 100 // lo que se puede elegir para enviar
+#define SH_FE 400  // lo que se lista de una carpeta
+enum { SHT_APPS, SHT_FILES, SHT_HIST };
 static struct {
-	int view, level;       // view 0 consolas, 1 mis apps; level 1: las apps de una consola
-	List l[3];
+	int view, level, tab;  // view 0 consolas, 1 mis apps; level 1: dentro de una consola (tab: sus pestañas)
+	List l[3], fl, hl;     // consolas, mis apps, sus apps; los archivos; el historial
 	SharePeer peers[SHARE_PEERS];
-	int np, order[SHARE_PEERS];
+	int npeers, np, npaired, order[SHARE_PEERS]; // order: primero las vinculadas, luego las que se ven
+	ShareHist last[SHARE_PEERS];                  // lo último que se pasó con cada una (por su índice)
+	bool has_last[SHARE_PEERS];
 	ShareItem *items;      // de la consola abierta o las propias
-	int ni, cat_peer;
+	int ni, cat_peer, nshared;
 	bool loading, failed;
 	Texture tex[SHARE_ITEMS];
-	u32 rev, tex_rev;
-	bool om, om_just;
+	u32 rev;
+	bool om, om_just;      // la hoja de opciones (om_kind: 0 una consola, 1 una app, 2 algo del historial)
 	float om_anim;
-	int om_sel, om_i;
+	int om_sel, om_i, om_kind;
 	bool want_ip;
 	int pair_seen;         // (para avisar una vez al terminar de vincular)
-} SH;
+	float enter, seg0, seg1, hl_y, pill, top_k;
+	int push, hl_for;
+	u32 top_key;
+	int trust_peer;        // el aviso del escudo: a cuál y si se marca o se quita
+	bool trust_on;
+	ShareHist *hist;       // el historial de la consola abierta (lo más viejo primero)
+	int nh;
+	bool hist_bottom;      // al entrar en el historial: abajo del todo, en lo último
+	FsxEntry *fe;          // la carpeta abierta en Archivos
+	int nfe;
+	bool fe_err, fe_ok;
+	char dir[256];
+	char (*sel)[256];      // lo elegido para enviar (rutas enteras: se mantiene al cambiar de carpeta)
+	u64 selsz[SH_SEL];
+	bool seldir[SH_SEL], selcap[SH_SEL];
+	int nsel;
+} SH = {.seg0 = -1, .seg1 = -1, .hl_for = -1, .dir = "/"};
 
 static void sh_refresh(void)
 {
@@ -15962,20 +15991,32 @@ static void sh_refresh(void)
 	if (r == SH.rev && SH.items)
 		return;
 	SH.rev = r;
-	SH.np = share_peers(SH.peers, SHARE_PEERS);
+	SH.npeers = share_peers(SH.peers, SHARE_PEERS);
 	int k = 0; // primero las vinculadas, luego las que se ven
 	for (int pass = 0; pass < 2; pass++)
-		for (int i = 0; i < SH.np; i++)
+		for (int i = 0; i < SH.npeers; i++)
 			if (SH.peers[i].paired == !pass && (SH.peers[i].paired || SH.peers[i].online))
 				SH.order[k++] = i;
 	SH.np = k;
+	SH.npaired = 0;
+	for (int i = 0; i < SH.np; i++)
+		SH.npaired += SH.peers[SH.order[i]].paired;
+	for (int i = 0; i < SH.npeers; i++)
+		SH.has_last[i] = SH.peers[i].paired && share_hist_last(SH.peers[i].id, &SH.last[i]);
 	if (!SH.items && !(SH.items = malloc(sizeof(ShareItem) * SHARE_ITEMS)))
 		return;
+	if (!SH.hist)
+		SH.hist = malloc(sizeof(ShareHist) * SHARE_HIST);
+	SH.nh = SH.hist && SH.level == 1 && SH.cat_peer >= 0 && SH.cat_peer < SH.npeers ? share_history(SH.peers[SH.cat_peer].id, SH.hist, SHARE_HIST) : 0;
+	SH.loading = SH.failed = false;
 	if (SH.level == 1)
 		SH.ni = share_catalog(SH.items, SHARE_ITEMS, &SH.cat_peer, &SH.loading, &SH.failed);
-	else if (SH.view == 1)
-		SH.ni = share_mine(SH.items, SHARE_ITEMS), SH.loading = SH.failed = false;
 	else
+		SH.ni = share_mine(SH.items, SHARE_ITEMS);
+	SH.nshared = 0;
+	for (int i = 0; i < SH.ni; i++)
+		SH.nshared += !SH.items[i].hidden;
+	if (SH.level == 0 && SH.view == 0) // (en Consolas, las propias solo se cuentan)
 		SH.ni = 0;
 	for (int i = 0; i < SHARE_ITEMS; i++) // los iconos, otra vez
 		tex_free(&SH.tex[i]);
@@ -15984,10 +16025,510 @@ static void sh_refresh(void)
 			tex_from_rgb565(&SH.tex[i], SH.items[i].icon, 48, 48);
 }
 
-// lo que preguntan otras consolas: un diálogo (si no hay otro abierto ni nada delicado en marcha)
+static const SharePeer *sh_peer(int pi) { return pi >= 0 && pi < SH.npeers ? &SH.peers[pi] : NULL; }
+static const char *sh_name(int pi)
+{
+	const SharePeer *p = sh_peer(pi);
+	return p && p->name[0] ? p->name : "3DS";
+}
+
+// ---- el historial: cómo se dice lo que pasó con cada cosa
+static void sh_hist_title(const ShareHist *h, char *out, size_t n)
+{
+	if (h->kind == SH_FILES && h->count > 1)
+		snprintf(out, n, _("%d elementos"), h->count);
+	else
+		util_strlcpy(out, h->name, n);
+}
+
+static const char *sh_hist_word(const ShareHist *h)
+{
+	bool fem = h->kind == SH_APP || (h->count == 1 && h->dirs == 1), pl = h->kind == SH_FILES && h->count > 1;
+	switch (h->st) {
+	case HS_RUN: return h->out ? _("Enviando…") : _("Recibiendo…");
+	case HS_OK: return h->out ? (fem ? _("Enviada") : pl ? _("Enviados") : _("Enviado")) : (fem ? _("Recibida") : pl ? _("Recibidos") : _("Recibido"));
+	case HS_REFUSED: return fem ? _("Rechazada") : pl ? _("Rechazados") : _("Rechazado");
+	case HS_CANCELED: return fem ? _("Cancelada") : pl ? _("Cancelados") : _("Cancelado");
+	default: return _("No se pudo completar");
+	}
+}
+
+static u32 sh_hist_col(const ShareHist *h)
+{
+	return h->st == HS_OK ? T.ok : h->st == HS_REFUSED || h->st == HS_FAIL ? T.danger : T.text;
+}
+
+// la hora de algo: «Ahora», la hora si fue hoy, «Ayer» o la fecha
+static void sh_when_short(u64 when, char *out, size_t n)
+{
+	time_t now = time(NULL);
+	long day = (long)(when / 86400), today = (long)(now / 86400);
+	if ((u64)now >= when && (u64)now - when < 60)
+		util_strlcpy(out, _("Ahora"), n);
+	else if (day == today) {
+		time_t ts = (time_t)when;
+		struct tm tm;
+		gmtime_r(&ts, &tm);
+		snprintf(out, n, "%02d:%02d", tm.tm_hour, tm.tm_min);
+	} else if (day == today - 1)
+		util_strlcpy(out, _("Ayer"), n);
+	else
+		util_fmt_when(out, n, when);
+}
+
+// el icono de algo del historial: el de la app (si está en la lista que se ve) o el de su tipo
+static void sh_hist_icon(const ShareHist *h, Texture **tex, IconId *ic, u32 *col)
+{
+	*tex = NULL;
+	if (h->kind == SH_APP) {
+		*ic = IC_GEM, *col = T.ok;
+		for (int i = 0; i < SH.ni; i++)
+			if (!strcmp(SH.items[i].name, h->name) && SH.tex[i].ok)
+				*tex = &SH.tex[i];
+		return;
+	}
+	if (h->count > 1) {
+		*ic = IC_DUP, *col = T.accent;
+		return;
+	}
+	bool tt = F.titles;
+	F.titles = false;
+	f_kind(f_fake(h->name, h->dirs > 0), ic, col);
+	F.titles = tt;
+}
+
+// ---- piezas
+// la consola: una baldosa con el logo de la app
+static void sh_console_tile(float x, float y, float s, float a)
+{
+	draw_tile_body(x, y, s, a);
+	draw_icon(IC_3DS, x + s / 2, y + s / 2, s * 0.46f, col_alpha(T.text, a));
+}
+
+// una pastilla redonda en la esquina de una baldosa
+static void sh_badge(float cx, float cy, float r, IconId ic, u32 bg, float a)
+{
+	draw_circle(cx, cy, r + 2, col_alpha(T.bg, a));
+	draw_circle(cx, cy, r, col_alpha(bg, a));
+	draw_icon(ic, cx, cy, r * 1.1f, col_alpha(0xFFFFFFFF, a));
+}
+
+// el icono de un tipo de archivo en su baldosa grande
+static void sh_kind_tile(const char *name, bool dir, float x, float y, float s, float a)
+{
+	IconId ic;
+	u32 col;
+	bool tt = F.titles;
+	F.titles = false;
+	f_kind(f_fake(name, dir), &ic, &col);
+	F.titles = tt;
+	cl_tile(ic, col, x, y, s, a);
+}
+
+// arriba, cada vez que cambia lo que se enseña, entra con un pequeño desliz
+static float sh_top_in(u32 key, float *ox)
+{
+	if (key != SH.top_key)
+		SH.top_key = key, SH.top_k = 0;
+	SH.top_k = g_a11y.reduce_motion ? 1 : approach(SH.top_k, 1, 10);
+	float k = ease_out_cubic(SH.top_k);
+	*ox = (1 - k) * 12;
+	return 0.25f + 0.75f * k;
+}
+
+// arriba, a la derecha de la baldosa: qué es (en mayúsculas), el nombre y una línea. Devuelve dónde siguen las pastillas
+static float sh_head_text(const char *caps, const char *title, const char *line, float ox, float a)
+{
+	const float tx = 150 + ox, tw = TOP_W - 26 - tx;
+	float y = BODY_Y + 10;
+	char c[128];
+	util_strlcpy(c, caps, sizeof c);
+	f_upper(c);
+	text_draw_clip(c, tx, y, tw, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(title, tx, y, tw, 0.72f, col_alpha(T.text, a));
+	y += text_lineh(0.72f) + 1;
+	if (line && *line) {
+		text_draw_clip(line, tx, y, tw, TS_BODY, col_alpha(T.text2, a));
+		y += text_lineh(TS_BODY);
+	}
+	return y + 8;
+}
+
+// abajo, arriba: esta consola, con su nombre y si las demás la ven
+static void sh_me_bar(float a)
+{
+	const float x = CARD_X, h = 40, y = SCR_H - 8 - h, w = CARD_W;
+	draw_shadow(x, y + 3, w, h, 14, col_alpha(T.shadow, a));
+	draw_surface(x, y, w, h, 14, a);
+	sh_console_tile(x + 10, y + 8, 24, a);
+	bool vis = V.ip && !V.srv_off;
+	const char *st = vis ? _("Visible en tu Wi-Fi") : !V.ip ? _("Sin Wi-Fi") : _("Servidor apagado");
+	float sw = text_width(st, TS_SUB);
+	char cap[48];
+	util_strlcpy(cap, _("Esta consola"), sizeof cap);
+	f_upper(cap);
+	text_draw(cap, x + 44, y + 7, TS_CAPS, col_alpha(T.text3, a));
+	text_draw_clip(share_my_name(), x + 44, y + 18, w - 44 - sw - 40, TS_BODY, col_alpha(T.text, a));
+	text_draw_right(st, x + w - 14, y + 20 - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(T.text2, a));
+	draw_circle(x + w - 14 - sw - 8, y + 20, 3.5f, col_alpha(vis ? T.ok : T.text3, a));
+}
+
+// arriba, algo en curso: una tarjeta con la barra, qué va a la izquierda y cuánto a la derecha
+static void sh_prog_card(float y, const char *left, const char *right, float f, float a)
+{
+	const float x = 26, w = TOP_W - 52, h = 36;
+	draw_shadow(x, y + 3, w, h, 14, col_alpha(T.shadow, a));
+	draw_surface(x, y, w, h, 14, a);
+	draw_metal_bar(x + 14, y + 9, w - 28, 6, clampf(f, 0, 1), a);
+	float rw = right && *right ? text_width(right, TS_SUB) + 10 : 0;
+	text_draw_clip(left, x + 14, y + 19, w - 28 - rw, TS_SUB, col_alpha(T.text2, a));
+	if (rw)
+		text_draw_right(right, x + w - 14, y + 19, TS_SUB, col_alpha(T.text2, a));
+}
+
+// las columnas de abajo (con sus títulos en mayúsculas)
+static void sh_cols(const char *k0, const char *v0, u32 c0, const char *k1, const char *v1, u32 c1, const char *k2, const char *v2, u32 c2, float a)
+{
+	char K[3][64];
+	const char *ck[3], *cv[3];
+	u32 cc[3];
+	int n = 0;
+	const char *ks[3] = {k0, k1, k2}, *vs[3] = {v0, v1, v2};
+	u32 cs[3] = {c0, c1, c2};
+	for (int i = 0; i < 3; i++)
+		if (ks[i]) {
+			util_strlcpy(K[n], ks[i], sizeof K[n]);
+			f_upper(K[n]);
+			ck[n] = K[n], cv[n] = vs[i], cc[n] = cs[i], n++;
+		}
+	f_top_cols(BODY_Y + 118, ck, cv, cc, n, a);
+}
+
+// ---- arriba
+static void sh_top_pairing(const char *code, int pp)
+{
+	float ox, a = sh_top_in(1, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	cl_tile(IC_LINK, T.text, px, py, PS, a);
+	char cap[96];
+	snprintf(cap, sizeof cap, _("Vinculando con %s"), sh_name(pp));
+	float y = sh_head_text(cap, _("Comprueba el código"), NULL, ox, a) - 6;
+	const float tx = 150 + ox, tw = TOP_W - 26 - tx;
+	y += text_wrap_lines(_("La otra consola tiene que mostrar este mismo código. Acepta desde ella."), tw, TS_SUB, 2, tx, y, col_alpha(T.text2, a), true) * text_lineh(TS_SUB) + 8;
+	// el código, cifra a cifra en su caja
+	int nd = (int)strlen(code);
+	float bw = nd * 26 + 24, bh = 38;
+	draw_shadow(tx, y + 3, bw, bh, 12, col_alpha(T.shadow, a));
+	draw_surface(tx, y, bw, bh, 12, a);
+	for (int i = 0; i < nd; i++) {
+		char d[2] = {code[i], 0};
+		text_draw_center(d, tx + 12 + i * 26 + 13, y + (bh - text_lineh(0.9f)) / 2, 0.9f, col_alpha(T.text, a));
+	}
+	un_spinner(36, SCR_H - 22, 7, T.text2, a);
+	text_draw_clip(_("Esperando a que la acepten en la otra consola"), 50, SCR_H - 22 - text_lineh(TS_SUB) / 2, TOP_W - 76, TS_SUB, col_alpha(T.text2, a));
+}
+
+static void sh_top_building(const char *bn, const char *bw, u64 bd, u64 bt)
+{
+	float ox, a = sh_top_in(2, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	Texture *tex = NULL; // su icono, si está en la lista de las propias
+	for (int i = 0; i < SH.ni && !SH.level; i++)
+		if (!strcmp(SH.items[i].name, bn) && SH.tex[i].ok)
+			tex = &SH.tex[i];
+	ui_tile(tex, IC_DOWNLOAD, px, py, PS, a);
+	draw_circle(px + PS - 8, py + PS - 8, 12, col_alpha(T.bg, a));
+	draw_circle(px + PS - 8, py + PS - 8, 10, col_alpha(T.surface, a));
+	un_spinner(px + PS - 8, py + PS - 8, 7, T.text2, a);
+	char cap[96], t[160];
+	snprintf(cap, sizeof cap, _("Enviando a %s"), bw);
+	snprintf(t, sizeof t, _("Preparando «%s»"), bn);
+	float y = sh_head_text(cap, t, NULL, ox, a) - 6;
+	const float tx = 150 + ox;
+	text_wrap_lines(_("Se genera su instalador a partir de la app instalada y después se envía. Puedes seguir usando la consola."), TOP_W - 26 - tx, TS_SUB, 3, tx, y,
+	                col_alpha(T.text2, a), true);
+	float f = bt ? (float)((double)bd / bt) : 0;
+	char pc[16];
+	snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
+	sh_prog_card(BODY_Y + 118, _("Generando el instalador"), pc, f, a);
+	sh_me_bar(a);
+}
+
+// unas cuantas baldosas, una encima de otra (lo elegido o lo que se envía); la de delante, la del primero
+static void sh_stack(const char *first, bool dir, int count, float pop, float a)
+{
+	const float S = 84;
+	int nb = count > 3 ? 2 : count - 1;
+	for (int j = nb; j >= 1; j--)
+		draw_tile_body(26 + j * 18, BODY_Y + 12 + (2 - j) * 6, S, a);
+	float s = S * pop, x = 26 + (S - s) / 2, y = BODY_Y + 24 + (S - s) / 2;
+	sh_kind_tile(first, dir, x, y, s, a);
+}
+
+static void sh_top_xfer(const ShareXfer *x, bool out)
+{
+	float ox, a = sh_top_in(out ? 3 : 4, &ox);
+	sh_stack(x->first, false, x->count, 1, a);
+	char cap[96], t[96], sz[24], dn[24], line[160], right[64];
+	snprintf(cap, sizeof cap, out ? _("Enviando a %s") : _("Recibiendo de %s"), x->who);
+	if (x->count == 1)
+		util_strlcpy(t, x->first, sizeof t);
+	else
+		snprintf(t, sizeof t, _("%d elementos"), x->count);
+	const char *ln = x->st == SF_PREP ? _("Preparando la lista…") : x->st == SF_WAIT ? _("Esperando a que lo acepte") : out ? _("Puedes seguir usando la consola.") : NULL;
+	if (!out) {
+		snprintf(line, sizeof line, _("Se guarda en %s"), SHARE_RECV_DIR);
+		ln = line;
+	}
+	sh_head_text(cap, t, ln, ox, a);
+	if (x->st == SF_RUN) {
+		util_fmt_size(dn, sizeof dn, x->done);
+		util_fmt_size(sz, sizeof sz, x->total);
+		snprintf(right, sizeof right, _("%s de %s"), dn, sz);
+		sh_prog_card(BODY_Y + 118, x->name, right, x->total ? (float)((double)x->done / x->total) : 0, a);
+	}
+	sh_me_bar(a);
+}
+
+static void sh_top_idle(void)
+{
+	float ox, a = sh_top_in(5, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	cl_tile(IC_SEND, T.text, px, py, PS, a);
+	float y = sh_head_text(_("Compartir"), _("Compartir homebrew"), NULL, ox, a) - 6;
+	const float tx = 150 + ox, tw = TOP_W - 26 - tx;
+	y += text_wrap_lines(_("Pasa apps homebrew y archivos a otra consola por la Wi-Fi. No se comparten juegos de cartucho, de la eShop ni del sistema."), tw, TS_SUB, 3, tx, y,
+	                     col_alpha(T.text2, a), true) *
+	         text_lineh(TS_SUB) + 6;
+	float cx = tx;
+	cx += ui_chip(cx, y, _("Misma Wi-Fi"), IC_WIFI, true, T.text2, 0, true, a) + 6;
+	if (cx + ui_chip(0, 0, _("i3DS abierto"), IC_3DS, true, 0, 0, false, a) <= TOP_W - 26)
+		ui_chip(cx, y, _("i3DS abierto"), IC_3DS, true, T.text2, 0, true, a);
+	char v0[16], v1[16], v2[32];
+	snprintf(v0, sizeof v0, "%d", SH.npaired);
+	snprintf(v1, sizeof v1, "%d", SH.np - SH.npaired);
+	snprintf(v2, sizeof v2, SH.nshared == 1 ? _("1 app") : _("%d apps"), SH.nshared);
+	sh_cols(_("Vinculadas"), v0, T.text, _("Sin vincular"), v1, T.text, _("Compartes"), v2, T.text, a);
+	sh_me_bar(a);
+}
+
+static void sh_top_peer(int pi)
+{
+	const SharePeer *p = sh_peer(pi);
+	if (!p) {
+		sh_top_idle();
+		return;
+	}
+	float ox, a = sh_top_in(100 + pi, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	sh_console_tile(px, py, PS, a);
+	if (p->paired)
+		sh_badge(px + PS - 8, py + PS - 8, 10, IC_LINK, T.ok, a);
+	if (p->online)
+		draw_circle(px + 8, py + PS - 8, 6, col_alpha(T.bg, a)), draw_circle(px + 8, py + PS - 8, 4.5f, col_alpha(T.ok, a));
+	float y = sh_head_text(p->paired ? _("Consola vinculada") : _("Consola en tu Wi-Fi"), sh_name(pi), p->online ? _("Disponible en tu Wi-Fi") : _("No disponible ahora"), ox, a);
+	if (p->trusted)
+		ui_chip(150 + ox, y, _("De confianza"), IC_SHIELD, true, T.ok, col_alpha(T.ok, 0.15f), true, a);
+	if (p->paired)
+		sh_cols(_("Si te pide una app"), p->trusted ? _("Se envía sin confirmar") : _("Te pregunta antes"), T.text, _("Al pulsar A"), _("Ves sus apps"), T.text, NULL, NULL, 0, a);
+	else
+		sh_cols(_("Al pulsar A"), _("Empiezas a vincularla"), T.text, NULL, NULL, 0, NULL, NULL, 0, a);
+	sh_me_bar(a);
+}
+
+// lo que pasa con una app pedida, en dos palabras (y su color)
+static const char *sh_st_short(const ShareItem *it, u32 *col)
+{
+	*col = T.text;
+	switch (it->st) {
+	case SHR_WAIT: return _("Pendiente de aceptar");
+	case SHR_PREP: return _("Preparándose");
+	case SHR_DOWNLOADING: return _("Recibiendo");
+	case SHR_ASK: return _("Recibida");
+	case SHR_INSTALLING: return _("Instalando…");
+	case SHR_DONE: *col = T.ok; return it->kind == SK_3DSX ? _("Guardada en /3ds") : _("Instalada");
+	case SHR_KEPT: return _("Guardada en /Downloads");
+	case SHR_CANCELED: return _("Cancelada");
+	case SHR_INSTFAIL: *col = T.danger; return _("No se pudo instalar");
+	case SHR_NOTFOUND: *col = T.danger; return _("Sin confirmar");
+	case SHR_REFUSED: *col = T.danger; return _("Rechazada");
+	case SHR_FAIL: *col = T.danger; return _("No se pudo completar");
+	}
+	return NULL;
+}
+
+static const char *sh_kind_word(const ShareItem *it)
+{
+	return it->kind == SK_TITLE ? _("Instalada") : it->kind == SK_CIA ? "CIA" : "3DSX";
+}
+
+// una app: la propia (mine) o la de la consola abierta
+static void sh_top_app(int i, bool mine)
+{
+	const ShareItem *it = &SH.items[i];
+	float ox, a = sh_top_in((mine ? 300 : 600) + i, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	ui_tile(it->has_icon ? &SH.tex[i] : NULL, IC_GEM, px, py, PS, a * (mine && it->hidden ? 0.5f : 1));
+	char cap[96], sz[24];
+	if (mine)
+		snprintf(cap, sizeof cap, "%s · %s", _("App homebrew"), sh_kind_word(it));
+	else
+		snprintf(cap, sizeof cap, _("App de %s"), sh_name(SH.cat_peer));
+	float y = sh_head_text(cap, it->name, it->author[0] ? it->author : NULL, ox, a);
+	float cx = 150 + ox;
+	util_fmt_size(sz, sizeof sz, it->size);
+	cx += ui_chip(cx, y, sz, IC_FILE, true, T.text2, 0, true, a) + 6;
+	u32 sc;
+	const char *st = mine ? NULL : sh_st_short(it, &sc);
+	if (st && cx + ui_chip(0, 0, st, IC_DOWNLOAD, true, 0, 0, false, a) <= TOP_W - 26)
+		ui_chip(cx, y, st, IC_DOWNLOAD, true, sc, 0, true, a);
+	else if (!st && !mine && cx + ui_chip(0, 0, sh_kind_word(it), IC_FILE, false, 0, 0, false, a) <= TOP_W - 26)
+		ui_chip(cx, y, sh_kind_word(it), IC_FILE, false, T.text2, 0, true, a);
+	if (mine)
+		sh_cols(_("Se comparte"), it->hidden ? _("No") : _("Sí"), it->hidden ? T.text2 : T.text, _("Al pulsar A"), it->hidden ? _("Vuelves a compartirla") : _("Dejas de compartirla"), T.text,
+		        NULL, NULL, 0, a);
+	else if (st) {
+		bool run = it->st == SHR_WAIT || it->st == SHR_PREP || it->st == SHR_DOWNLOADING;
+		sh_cols(_("Estado"), st, sc, run ? _("Al terminar") : _("Al pulsar A"), run ? (it->kind == SK_3DSX ? _("Se guarda en /3ds") : _("Podrás instalarla")) : _("La vuelves a pedir"),
+		        T.text, NULL, NULL, 0, a);
+	} else
+		sh_cols(_("Tipo"), sh_kind_word(it), T.text, _("Al pulsar A"), _("La pides"), T.text, NULL, NULL, 0, a);
+	sh_me_bar(a);
+}
+
+// lo elegido en Archivos, para enviarlo
+static void sh_top_sel(void)
+{
+	float ox, a = sh_top_in(7, &ox);
+	static int last_n;
+	static float pop = 1; // cada vez que se elige otro, el montón da un pequeño salto
+	if (SH.nsel != last_n)
+		last_n = SH.nsel, pop = 0;
+	pop = g_a11y.reduce_motion ? 1 : approach(pop, 1, 9);
+	const char *b = strrchr(SH.sel[SH.nsel - 1], '/');
+	sh_stack(b ? b + 1 : SH.sel[SH.nsel - 1], SH.seldir[SH.nsel - 1], SH.nsel, 0.92f + 0.08f * ease_out_back(pop), a);
+	char cap[96], t[48], sz[24], line[64];
+	snprintf(cap, sizeof cap, _("Para %s"), sh_name(SH.cat_peer));
+	snprintf(t, sizeof t, SH.nsel == 1 ? _("1 elegido") : _("%d elegidos"), SH.nsel);
+	u64 tot = 0;
+	bool cap_ = false;
+	for (int i = 0; i < SH.nsel; i++)
+		tot += SH.selsz[i], cap_ |= SH.selcap[i];
+	util_fmt_size(sz, sizeof sz, tot);
+	snprintf(line, sizeof line, _("%s en total"), sz);
+	if (cap_)
+		util_strlcpy(line + strlen(line), "+", sizeof line - strlen(line));
+	float y = sh_head_text(cap, t, line, ox, a);
+	if (U.buttons) {
+		char hint[128];
+		snprintf(hint, sizeof hint, "%s %s   %s %s", GLYPH_Y, _("Elegir"), GLYPH_X, _("Enviar"));
+		text_draw(hint, 150 + ox, y, TS_SUB, col_alpha(T.text3, a));
+	}
+	sh_me_bar(a);
+}
+
+// algo del historial
+static void sh_top_hist(int i)
+{
+	const ShareHist *h = &SH.hist[i];
+	float ox, a = sh_top_in(1000 + h->id, &ox);
+	const float PS = 100, px = 26, py = BODY_Y + 6;
+	Texture *tex;
+	IconId ic;
+	u32 col;
+	sh_hist_icon(h, &tex, &ic, &col);
+	if (tex || h->kind == SH_APP)
+		ui_tile(tex, ic, px, py, PS, a);
+	else
+		cl_tile(ic, col, px, py, PS, a);
+	if (h->st == HS_OK)
+		sh_badge(px + PS - 8, py + PS - 8, 10, IC_CHECK, T.ok, a);
+	else if (h->st == HS_REFUSED || h->st == HS_FAIL)
+		sh_badge(px + PS - 8, py + PS - 8, 10, IC_CLOSE, T.danger, a);
+	else if (h->st == HS_RUN) {
+		draw_circle(px + PS - 8, py + PS - 8, 12, col_alpha(T.bg, a));
+		draw_circle(px + PS - 8, py + PS - 8, 10, col_alpha(T.surface, a));
+		un_spinner(px + PS - 8, py + PS - 8, 7, T.text2, a);
+	}
+	char cap[96], t[96], line[160], sz[24], when[40];
+	snprintf(cap, sizeof cap, h->out ? _("Para %s") : _("De %s"), sh_name(SH.cat_peer));
+	sh_hist_title(h, t, sizeof t);
+	if (h->kind == SH_APP)
+		util_strlcpy(line, _("App homebrew"), sizeof line);
+	else if (h->count > 1)
+		snprintf(line, sizeof line, _("«%s» y %d más"), h->name, h->count - 1);
+	else if (h->dirs)
+		util_strlcpy(line, _("Carpeta"), sizeof line);
+	else {
+		bool tt = F.titles;
+		F.titles = false;
+		f_type_text(f_fake(h->name, false), line, sizeof line);
+		F.titles = tt;
+	}
+	float y = sh_head_text(cap, t, line, ox, a);
+	if (h->size) {
+		util_fmt_size(sz, sizeof sz, h->size);
+		ui_chip(150 + ox, y, sz, IC_FILE, true, T.text2, 0, true, a);
+	}
+	util_fmt_when(when, sizeof when, h->when);
+	sh_cols(_("Fecha"), when, T.text, _("Estado"), sh_hist_word(h), sh_hist_col(h), NULL, NULL, 0, a);
+	sh_me_bar(a);
+}
+
+static void sh_top(void)
+{
+	sh_refresh();
+	int pp;
+	char code[8];
+	if (share_pair_state(&pp, code, sizeof code) == 1) { // vinculando: el código, a lo grande
+		sh_top_pairing(code, pp);
+		return;
+	}
+	char bn[200], bw[48];
+	u64 bd = 0, bt = 1;
+	if (share_build_state(bn, sizeof bn, bw, sizeof bw, &bd, &bt) == 1) { // armando el instalador que se va a enviar
+		sh_top_building(bn, bw, bd, bt);
+		return;
+	}
+	bool files = SH.level == 1 && SH.tab == SHT_FILES;
+	if (files && SH.nsel) {
+		sh_top_sel();
+		return;
+	}
+	ShareXfer x;
+	share_send_state(&x);
+	if (x.st == SF_PREP || x.st == SF_WAIT || x.st == SF_RUN) {
+		sh_top_xfer(&x, true);
+		return;
+	}
+	share_recv_state(&x);
+	if (x.st == SF_RUN) {
+		sh_top_xfer(&x, false);
+		return;
+	}
+	if (SH.level == 1) {
+		if (SH.tab == SHT_APPS && SH.ni && SH.l[2].sel >= 0 && SH.l[2].sel < SH.ni)
+			sh_top_app(SH.l[2].sel, false);
+		else if (SH.tab == SHT_HIST && SH.nh && SH.hl.sel >= 0 && SH.hl.sel < SH.nh)
+			sh_top_hist(SH.hl.sel);
+		else
+			sh_top_peer(SH.cat_peer);
+		return;
+	}
+	if (SH.view == 1 && SH.ni && SH.l[1].sel >= 0 && SH.l[1].sel < SH.ni)
+		sh_top_app(SH.l[1].sel, true);
+	else if (SH.view == 0 && SH.np && SH.l[0].sel >= 0 && SH.l[0].sel < SH.np)
+		sh_top_peer(SH.order[SH.l[0].sel]);
+	else
+		sh_top_idle();
+}
+
+// ---- lo que preguntan otras consolas: un diálogo (si no hay otro abierto ni nada delicado en marcha). Y los avisos de
+// cómo acaba lo que se envía o se recibe (esté donde esté)
 static void sh_prompts(void)
 {
-	// armando el instalador de una app para otra consola: se avisa al empezar y si falla (esté donde esté)
+	// armando el instalador de una app para otra consola: se avisa al empezar y si falla
 	static int bst;
 	char bn[200], bw[48];
 	u64 bd, bt;
@@ -16004,20 +16545,67 @@ static void sh_prompts(void)
 		}
 		bst = b;
 	}
+	// archivos: cómo acabó lo enviado y lo recibido
+	static int sst, rst;
+	static u32 srev, rrev;
+	ShareXfer x;
+	char m[200];
+	share_send_state(&x);
+	if (x.rev != srev || x.st != sst) {
+		if (x.rev == srev || sst == SF_RUN || sst == SF_WAIT || sst == SF_PREP) {
+			if (x.st == SF_DONE)
+				snprintf(m, sizeof m, _("Enviado a %s"), x.who), toast_icon(m, IC_CHECK, T.ok);
+			else if (x.st == SF_REFUSED)
+				snprintf(m, sizeof m, _("%s no lo aceptó"), x.who), toast_icon(m, IC_CLOSE, T.danger);
+			else if (x.st == SF_NOSPACE)
+				snprintf(m, sizeof m, _("%s no tiene espacio suficiente"), x.who), toast_icon(m, IC_CLOSE, T.danger);
+			else if (x.st == SF_FAIL)
+				snprintf(m, sizeof m, _("No se pudo enviar a %s"), x.who), toast_icon(m, IC_CLOSE, T.danger);
+			else if (x.st == SF_CANCELED)
+				toast_icon(_("Envío cancelado"), IC_CLOSE, T.text2);
+		}
+		srev = x.rev, sst = x.st;
+	}
+	share_recv_state(&x);
+	if (x.rev != rrev || x.st != rst) {
+		if (x.st == SF_RUN && (x.rev != rrev || rst != SF_RUN))
+			snprintf(m, sizeof m, _("Recibiendo de %s"), x.who), toast_icon(m, IC_DOWNLOAD, T.accent);
+		else if (x.st == SF_DONE)
+			snprintf(m, sizeof m, _("Recibido de %s. Está en %s"), x.who, SHARE_RECV_DIR), toast_icon(m, IC_CHECK, T.ok);
+		else if (x.st == SF_NOSPACE)
+			toast_icon(_("No hay espacio en la SD para recibirlo"), IC_CLOSE, T.danger);
+		else if (x.st == SF_FAIL)
+			snprintf(m, sizeof m, _("No se pudo recibir de %s"), x.who), toast_icon(m, IC_CLOSE, T.danger);
+		else if (x.st == SF_CANCELED)
+			toast_icon(_("Recepción cancelada"), IC_CLOSE, T.text2);
+		rrev = x.rev, rst = x.st;
+	}
 	SharePrompt sp;
 	if (g_dialog.open || guard_on() || !share_prompt(&sp))
 		return;
-	char t[120], m[300], sz[24];
+	char t[120], ms[300], sz[24];
 	U.dlg_arg = sp.rid;
+	util_fmt_size(sz, sizeof sz, sp.size);
 	if (sp.kind == SP_PAIR) {
 		snprintf(t, sizeof t, _("«%s» quiere vincularse"), sp.who);
-		snprintf(m, sizeof m, _("Comprueba que en su pantalla aparece el código %s. Una vez vinculadas, cada consola podrá ver las apps homebrew de la otra y solicitarlas."), sp.code);
-		dialog_open(DLG_SHARE, t, m, _("Vincular"), false);
+		snprintf(ms, sizeof ms, _("Comprueba que en su pantalla aparece el código %s. Una vez vinculadas, cada consola podrá ver las apps homebrew de la otra y solicitarlas."), sp.code);
+		dialog_open(DLG_SHARE, t, ms, _("Vincular"), false);
+		dialog_icon(IC_LINK);
+	} else if (sp.kind == SP_FILES) {
+		if (sp.count == 1) {
+			snprintf(t, sizeof t, _("«%s» te envía 1 elemento"), sp.who);
+			snprintf(ms, sizeof ms, _("«%s» (%s). Se guarda en %s."), sp.item, sz, SHARE_RECV_DIR);
+		} else {
+			snprintf(t, sizeof t, _("«%s» te envía %d elementos"), sp.who, sp.count);
+			snprintf(ms, sizeof ms, _("%s. Se guardan en %s."), sz, SHARE_RECV_DIR);
+		}
+		dialog_open(DLG_SHARE, t, ms, _("Recibir"), false);
+		dialog_icon(IC_DOWNLOAD);
 	} else {
-		util_fmt_size(sz, sizeof sz, sp.size);
 		snprintf(t, sizeof t, _("«%s» solicita una app"), sp.who);
-		snprintf(m, sizeof m, _("Solicita «%s» (%s). Si aceptas, se enviará por la red Wi-Fi."), sp.item, sz);
-		dialog_open(DLG_SHARE, t, m, _("Enviar"), false);
+		snprintf(ms, sizeof ms, _("Solicita «%s» (%s). Si aceptas, se enviará por la red Wi-Fi."), sp.item, sz);
+		dialog_open(DLG_SHARE, t, ms, _("Enviar"), false);
+		dialog_icon(IC_DOWNLOAD);
 	}
 }
 
@@ -16043,79 +16631,908 @@ static void sh_kind_text(const ShareItem *it, char *out, size_t n)
 	if (st)
 		snprintf(out, n, "%s", st);
 	else
-		snprintf(out, n, "%s%s%s · %s%s", it->author, it->author[0] ? " · " : "", it->kind == SK_TITLE ? _("Instalada") : it->kind == SK_CIA ? "CIA" : "3DSX", sz,
-		         it->hidden ? _(" · No se comparte") : "");
+		snprintf(out, n, "%s%s%s · %s%s", it->hidden ? _("No se comparte · ") : "", it->author, it->author[0] ? " · " : "", sh_kind_word(it), "");
+	if (!st)
+		snprintf(out + strlen(out), n - strlen(out), " · %s", sz);
 }
 
-static void sh_top(void)
+// ---- abajo: piezas
+// cuando no hay nada que enseñar: su baldosa (con un pequeño rebote), qué pasa y debajo, más
+static void sh_empty(IconId ic, bool console, bool bad, const char *title, const char *text, float y)
 {
-	sh_refresh();
-	float y0 = BODY_Y, h = SCR_H - 8 - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, T.shadow);
-	draw_surface(CARD_X, y0, CARD_W, h, 16, 1);
-	const float X = CARD_X + 16, W = CARD_W - 32;
-	int pp;
-	char code[8];
-	int pst = share_pair_state(&pp, code, sizeof code);
-	if (pst == 1) { // vinculando: el código, a lo grande
-		text_draw_center(_("Vinculando"), TOP_W / 2, y0 + 16, TS_TITLE, T.text);
-		text_draw_center(code, TOP_W / 2, y0 + 44, 1.6f, T.accent);
-		wrap_center(_("Comprueba que la otra consola muestra este mismo código y acepta la vinculación desde ella."), TOP_W / 2, y0 + 110, W, TS_SUB, 3, T.text2);
-		text_draw_center(_("B Cancelar"), TOP_W / 2, y0 + h - 24, TS_SUB, T.text3);
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(clampf(SH.enter * 1.6f, 0, 1)), a = clampf(SH.enter * 2.5f, 0, 1);
+	float s = 64 * (0.7f + 0.3f * k);
+	if (console && !bad) { // buscando: un aro que se abre, como una onda
+		float ph = g_a11y.reduce_motion ? 0.5f : fmodf(g_time * 0.6f, 1);
+		draw_ring(BOT_W / 2, y + 32, 38 + ph * 14, 1.2f, col_alpha(T.text3, a * (1 - ph) * 0.6f));
+		draw_ring(BOT_W / 2, y + 32, 40, 1, col_alpha(T.divider, a));
+	}
+	if (console)
+		sh_console_tile(BOT_W / 2 - s / 2, y + 32 - s / 2, s, a);
+	else {
+		draw_tile_body(BOT_W / 2 - s / 2, y + 32 - s / 2, s, a);
+		draw_icon(ic, BOT_W / 2, y + 32, s * 0.46f, col_alpha(T.text, a));
+	}
+	if (bad)
+		sh_badge(BOT_W / 2 + s / 2 - 6, y + 32 + s / 2 - 6, 8, IC_INFO, T.danger, a);
+	text_draw_center_clip(title, BOT_W / 2, y + 74, BOT_W - 40, 0.56f, col_alpha(T.text, a));
+	if (text && *text)
+		wrap_center(text, BOT_W / 2, y + 100, BOT_W - 50, TS_SUB, 3, col_alpha(T.text2, a));
+}
+
+// el resaltado de la fila elegida, que se desliza hasta ella (list: de qué lista es; otra, aparece sin deslizarse)
+static void sh_hl(int list, float x, float y0, float ty, float w, float rh)
+{
+	if (SH.hl_for != list || g_a11y.reduce_motion)
+		SH.hl_y = ty, SH.hl_for = list;
+	SH.hl_y = approach(SH.hl_y, ty, 26);
+	f_hl(x + 4, y0 + SH.hl_y + 2, w - 8, rh - 4, 9, U.buttons);
+}
+
+// cambiar de lista: las filas llegan desde el lado por el que se va
+static void sh_go(int push)
+{
+	SH.enter = 0, SH.push = push, SH.hl_for = -1;
+}
+
+static void sh_open_peer(int pi)
+{
+	SH.level = 1, SH.tab = SHT_APPS, SH.cat_peer = pi, SH.seg1 = -1;
+	SH.l[2].sel = 0, SH.l[2].off = SH.l[2].target = 0;
+	SH.nsel = 0;
+	share_open_catalog(pi);
+	SH.rev = ~0u;
+	sh_go(1);
+}
+
+static void sh_pair(int pi)
+{
+	char c[8];
+	if (share_pair(pi, c, sizeof c))
+		SH.pair_seen = 1, sh_go(1);
+	else
+		toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger);
+}
+
+// el aviso del escudo: marcar o quitar una consola de las de confianza
+static void sh_ask_trust(int pi)
+{
+	const SharePeer *p = sh_peer(pi);
+	if (!p)
+		return;
+	char t[120];
+	SH.trust_peer = pi, SH.trust_on = !p->trusted;
+	if (SH.trust_on) {
+		snprintf(t, sizeof t, _("¿Marcar «%s» como de confianza?"), sh_name(pi));
+		dialog_open(DLG_SHTRUST, t, _("Cuando te pida una app, se enviará sin preguntarte."), _("Marcar"), false);
+	} else {
+		snprintf(t, sizeof t, _("¿Quitar «%s» de las de confianza?"), sh_name(pi));
+		dialog_open(DLG_SHTRUST, t, _("Volverás a confirmar cada app que te pida."), _("Quitar"), false);
+	}
+	dialog_icon(IC_SHIELD);
+}
+
+static void sh_menu(int kind, int i)
+{
+	SH.om = SH.om_just = true, SH.om_sel = 0, SH.om_kind = kind, SH.om_i = i;
+}
+
+// ---- Consolas
+static void sh_consoles(void)
+{
+	const float RH = 36, X = 12, W = BOT_W - 24, CAP = 20, GAP = 10;
+	static float ys[SHARE_PEERS];
+	float y1 = SH.npaired ? CAP + SH.npaired * RH + GAP : 0; // dónde empieza «En tu Wi-Fi»
+	for (int i = 0; i < SH.np; i++)
+		ys[i] = i < SH.npaired ? CAP + i * RH : y1 + CAP + (i - SH.npaired) * RH;
+	float end = SH.np ? ys[SH.np - 1] + RH : 0;
+	List *l = &SH.l[0];
+	list_update_v(l, SH.np, ys, RH, end + 50, 0);
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float k0 = f_stagger(SH.enter, 0), dx0 = SH.push * (1 - k0) * 28, y0 = VIEW_Y - l->off;
+	if (!SH.np) {
+		sh_empty(IC_3DS, true, false, _("Buscando consolas…"), _("Abre i3DS en la otra consola, en la misma Wi-Fi. Si no aparece, añádela por su IP con «+»."), VIEW_Y + 14);
+		gfx_clip_off();
 		return;
 	}
-	char bn[200], bw[48];
-	u64 bd = 0, bt = 1;
-	if (share_build_state(bn, sizeof bn, bw, sizeof bw, &bd, &bt) == 1) { // armando el instalador que se va a enviar
-		draw_circle(X + 30, y0 + 40, 26, col_alpha(ap_col(AP_SHARE), 0.16f));
-		draw_icon(IC_SEND, X + 30, y0 + 40, 24, ap_col(AP_SHARE));
-		float tx = X + 70, tw = X + W - tx;
-		char t[160];
-		snprintf(t, sizeof t, _("Preparando «%s»"), bn);
-		text_draw_clip(t, tx, y0 + 18, tw, TS_TITLE, T.text);
-		snprintf(t, sizeof t, _("Destino: %s. Se está generando el instalador a partir de la app instalada; después se enviará."), bw);
-		text_wrap_lines(t, tw, TS_SUB, 3, tx, y0 + 20 + text_lineh(TS_TITLE) + 4, T.text2, true);
-		float f = bt ? (float)((double)bd / bt) : 0, by = y0 + h - 40;
-		draw_rrect(X, by, W, 8, 4, T.surface2);
-		draw_rrect(X, by, fmaxf(8, W * fminf(1, f)), 8, 4, T.accent);
-		char pc[16];
-		snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
-		text_draw_right(pc, X + W, by + 12, TS_SUB, T.text2);
-		return;
+	// las letras pequeñas y las tarjetas de cada grupo
+	char cap[48];
+	g_fa = k0;
+	if (SH.npaired) {
+		util_strlcpy(cap, _("Vinculadas"), sizeof cap);
+		f_upper(cap);
+		f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+		f_card(X + dx0, y0 + CAP, W, SH.npaired * RH, 14);
 	}
-	List *l = &SH.l[SH.level ? 2 : SH.view];
-	const ShareItem *it = (SH.level == 1 || SH.view == 1) && l->sel >= 0 && l->sel < SH.ni ? &SH.items[l->sel] : NULL;
-	if (it) { // la app elegida, en grande
-		draw_rrect(X, y0 + 14, 80, 80, 18, T.bg);
-		if (it->has_icon && SH.tex[l->sel].ok)
-			draw_texture(&SH.tex[l->sel], X + 8, y0 + 22, 64, 64, 1);
+	if (SH.np > SH.npaired) {
+		g_fa = f_stagger(SH.enter, SH.npaired + 1);
+		util_strlcpy(cap, _("En tu Wi-Fi"), sizeof cap);
+		f_upper(cap);
+		f_caps(cap, 24 + dx0, y0 + y1 + 4, BOT_W - 48);
+		f_card(X + dx0, y0 + y1 + CAP, W, (SH.np - SH.npaired) * RH, 14);
+	}
+	g_fa = k0;
+	sh_hl(0, X + dx0, y0, ys[l->sel], W, RH);
+	g_fa = 1;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open;
+	int open = -1, menu = -1, trust = -1, pair = -1;
+	for (int i = 0; i < SH.np; i++) {
+		float y = y0 + ys[i];
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		int pi = SH.order[i];
+		const SharePeer *p = &SH.peers[pi];
+		float ek = f_stagger(SH.enter, i + 1), x = X + SH.push * (1 - ek) * 28;
+		g_fa = ek;
+		bool selected = l->sel == i;
+		if (i && i != SH.npaired)
+			draw_rect(x + 42, y, W - 46, 1, FA(T.divider));
+		if (inview && touch_in(X, y, W, RH) && !selected)
+			f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+		float ix = x + 10;
+		draw_tile_body(ix, y + 6, 24, g_fa);
+		draw_icon(IC_3DS, ix + 12, y + 18, 12, FA(T.text));
+		if (p->online)
+			draw_circle(ix + 2, y + 28, 4.2f, FA(T.surface)), draw_circle(ix + 2, y + 28, 3, FA(T.ok));
+		// a la derecha: en la elegida, el escudo y ⋮; en las demás, la hora de lo último (o «›»); sin vincular, «Vincular»
+		char sub[160], when[24] = "";
+		float rw = 12;
+		const ShareHist *h = SH.has_last[pi] ? &SH.last[pi] : NULL;
+		if (!p->paired) {
+			const char *vl = _("Vincular");
+			float pw = text_width(vl, TS_SUB) + 20, px = x + W - 10 - pw;
+			bool pp = inview && touch_in(px, y + 8, pw, 20);
+			draw_rrect(px, y + 8, pw, 20, 10, FA(pp ? col_lerp(T.fill, T.text3, 0.3f) : T.fill));
+			text_draw_center(vl, px + pw / 2, y + 18 - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.on_fill));
+			rw = pw + 18;
+			if (inview && tap(px - 4, y, pw + 8, RH))
+				pair = i;
+			snprintf(sub, sizeof sub, "%s", _("Pulsa A para vincular"));
+		} else {
+			if (selected) {
+				bool tp = inview && touch_in(x + W - 62, y, 26, RH), mp = inview && touch_in(x + W - 36, y, 36, RH);
+				draw_circle(x + W - 49, y + RH / 2, 11, FA(p->trusted ? col_alpha(T.ok, tp ? 0.3f : 0.18f) : tp ? T.divider : T.surface2));
+				draw_icon(IC_SHIELD, x + W - 49, y + RH / 2, 12, FA(p->trusted ? T.ok : T.text2));
+				draw_circle(x + W - 23, y + RH / 2, 11, FA(mp ? T.divider : T.surface2));
+				draw_icon(IC_DOTS, x + W - 23, y + RH / 2, 12, FA(T.text));
+				rw = 66;
+				if (inview && tap(x + W - 62, y, 26, RH))
+					trust = i;
+				else if (inview && tap(x + W - 36, y, 36, RH))
+					menu = i;
+			} else if (h) {
+				sh_when_short(h->when, when, sizeof when);
+				float ww = text_width(when, TS_SUB);
+				text_draw_right(when, x + W - 12, y + 4, TS_SUB, FA(T.text3));
+				if (p->trusted)
+					draw_icon(IC_SHIELD, x + W - 18, y + 26, 10, FA(T.ok));
+				rw = ww + 20;
+			} else {
+				draw_icon(IC_CHEV_RIGHT, x + W - 16, y + RH / 2, 10, FA(T.text3));
+				if (p->trusted)
+					draw_icon(IC_SHIELD, x + W - 34, y + RH / 2, 10, FA(T.ok));
+				rw = p->trusted ? 44 : 28;
+			}
+			if (h) { // lo último que se pasó
+				char t[96];
+				sh_hist_title(h, t, sizeof t);
+				if (!h->out && h->st == HS_RUN)
+					snprintf(sub, sizeof sub, _("Recibiendo %s…"), t);
+				else if (h->out)
+					snprintf(sub, sizeof sub, _("Tú: %s · %s"), t, sh_hist_word(h));
+				else
+					snprintf(sub, sizeof sub, "%s · %s", t, sh_hist_word(h));
+			} else
+				snprintf(sub, sizeof sub, "%s%s", p->online ? _("Disponible") : _("No disponible ahora"), p->trusted ? _(" · De confianza") : "");
+		}
+		float tx = ix + 32, tw = x + W - tx - rw;
+		g_clip_ell = !selected;
+		text_draw_clip(sh_name(pi), tx, y + 3, tw, TS_BODY, FA(T.text));
+		text_draw_clip(sub, tx, y + 19, tw, TS_SUB, FA(T.text3));
+		g_clip_ell = false;
+		if (trust < 0 && menu < 0 && pair < 0 && inview && tap(X, y, W, RH)) {
+			if (selected)
+				open = i;
+			else
+				l->sel = i;
+		}
+	}
+	g_fa = f_stagger(SH.enter, SH.np + 1);
+	// debajo, cómo añadir otra
+	float hy = y0 + end + 10;
+	wrap_center(_("¿Falta alguna? Abre i3DS en ella, o añádela por su IP con «+» (la ves en su app Conectar)."), BOT_W / 2, hy, 270, TS_SUB, 3, FA(T.text3));
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A))
+		open = l->sel;
+	if ((g_kdown & KEY_Y) && SH.np)
+		menu = l->sel;
+	if (trust >= 0)
+		l->sel = trust, sh_ask_trust(SH.order[trust]);
+	else if (menu >= 0)
+		l->sel = menu, sh_menu(0, menu);
+	else if (pair >= 0)
+		l->sel = pair, sh_pair(SH.order[pair]);
+	else if (open >= 0 && open < SH.np) {
+		int pi = SH.order[open];
+		if (SH.peers[pi].paired)
+			sh_open_peer(pi);
 		else
-			draw_icon(IC_GEM, X + 40, y0 + 54, 30, T.ok);
-		float tx = X + 96, tw = X + W - tx;
-		text_draw_clip(it->name, tx, y0 + 18, tw, TS_TITLE, T.text);
+			sh_pair(pi);
+	}
+}
+
+// ---- las apps: las propias (mine) o las de la consola abierta
+static void sh_apps(bool mine)
+{
+	const float RH = 36, X = 12, W = BOT_W - 24, CAP = 20;
+	List *l = &SH.l[mine ? 1 : 2];
+	static float ys[SHARE_ITEMS];
+	for (int i = 0; i < SH.ni; i++)
+		ys[i] = CAP + i * RH;
+	list_update_v(l, SH.ni, ys, RH, CAP + SH.ni * RH + 8, 0);
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float k0 = f_stagger(SH.enter, 0), dx0 = SH.push * (1 - k0) * 28, y0 = VIEW_Y - l->off;
+	if (!SH.ni) {
+		if (mine)
+			sh_empty(IC_GEM, false, false, _("Nada que compartir"), _("Aquí aparecen las apps homebrew instaladas en esta consola."), VIEW_Y + 14);
+		else if (SH.loading)
+			sh_empty(IC_3DS, true, false, _("Obteniendo su lista de apps…"), _("Espera un momento."), VIEW_Y + 14);
+		else if (SH.failed)
+			sh_empty(IC_3DS, true, true, _("No responde"), _("Comprueba que la otra consola tiene i3DS abierto y está en la misma Wi-Fi."), VIEW_Y + 14);
+		else
+			sh_empty(IC_GEM, false, false, _("Sin apps disponibles"), _("No tiene apps homebrew disponibles para compartir."), VIEW_Y + 14);
+		gfx_clip_off();
+		return;
+	}
+	char cap[128], c2[64];
+	if (mine) {
+		snprintf(cap, sizeof cap, SH.ni == 1 ? _("1 app") : _("%d apps"), SH.ni);
+		if (SH.ni - SH.nshared) {
+			snprintf(c2, sizeof c2, _("%d sin compartir"), SH.ni - SH.nshared);
+			snprintf(cap + strlen(cap), sizeof cap - strlen(cap), " · %s", c2);
+		}
+	} else {
+		snprintf(c2, sizeof c2, SH.ni == 1 ? _("1 app que puedes pedir") : _("%d apps que puedes pedir"), SH.ni);
+		snprintf(cap, sizeof cap, "%s · %s", sh_name(SH.cat_peer), c2);
+	}
+	f_upper(cap);
+	g_fa = k0;
+	f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+	f_card(X + dx0, y0 + CAP, W, SH.ni * RH, 14);
+	sh_hl(mine ? 1 : 2, X + dx0, y0, ys[l->sel], W, RH);
+	g_fa = 1;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open;
+	int open = -1, menu = -1, vis = 0;
+	for (int i = 0; i < SH.ni; i++) {
+		float y = y0 + ys[i];
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		const ShareItem *it = &SH.items[i];
+		float ek = f_stagger(SH.enter, ++vis), x = X + SH.push * (1 - ek) * 28;
+		g_fa = ek;
+		bool selected = l->sel == i, dim = mine && it->hidden;
+		if (i)
+			draw_rect(x + 42, y, W - 46, 1, FA(T.divider));
+		if (inview && touch_in(X, y, W, RH) && !selected)
+			f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+		ui_tile(it->has_icon ? &SH.tex[i] : NULL, IC_GEM, x + 10, y + 6, 24, g_fa * (dim ? 0.45f : 1));
 		char sub[200];
 		sh_kind_text(it, sub, sizeof sub);
-		text_wrap_lines(sub, tw, TS_SUB, 3, tx, y0 + 20 + text_lineh(TS_TITLE) + 4, T.text2, true);
-		const char *hint = SH.level == 1 ? _("A Solicitar esta app") : it->hidden ? _("A Volver a compartir") : _("A Dejar de compartir");
-		text_draw_right(hint, X + W, y0 + h - 10 - text_lineh(TS_SUB), TS_SUB, T.text3);
+		u32 sc = T.text3;
+		if (!mine && (it->st == SHR_DONE))
+			sc = T.ok;
+		else if (!mine && (it->st == SHR_REFUSED || it->st == SHR_FAIL || it->st == SHR_INSTFAIL || it->st == SHR_NOTFOUND))
+			sc = T.danger;
+		bool mp = inview && touch_in(x + W - 36, y, 36, RH);
+		float tx = x + 42, tw = x + W - tx - (selected ? 40 : 12);
+		g_clip_ell = !selected;
+		text_draw_clip(it->name, tx, y + 3, tw, TS_BODY, FA(dim ? T.text2 : T.text));
+		text_draw_clip(sub, tx, y + 19, tw, TS_SUB, FA(sc));
+		g_clip_ell = false;
+		if (selected) { // ⋮ en la elegida (lo mismo que Y)
+			draw_circle(x + W - 23, y + RH / 2, 11, FA(mp ? T.divider : T.surface2));
+			draw_icon(IC_DOTS, x + W - 23, y + RH / 2, 12, FA(T.text));
+			if (inview && tap(x + W - 36, y, 36, RH))
+				menu = i;
+		}
+		if (menu != i && inview && tap(X, y, selected ? W - 36 : W, RH)) {
+			if (selected)
+				open = i;
+			else
+				l->sel = i;
+		}
+	}
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A))
+		open = l->sel;
+	if ((g_kdown & KEY_Y) && SH.ni)
+		menu = l->sel;
+	if (menu >= 0)
+		l->sel = menu, sh_menu(1, menu);
+	else if (open >= 0 && open < SH.ni) {
+		if (mine)
+			share_hide(SH.items[open].path, !SH.items[open].hidden);
+		else {
+			share_request(SH.cat_peer, SH.items[open].id);
+			toast_icon(_("Solicitud enviada. La otra consola debe aceptarla."), IC_SEND, T.accent);
+		}
+	}
+}
+
+// ---- Archivos: un explorador sencillo de la SD para elegir qué enviar
+static bool sh_fe_cb(const FsxEntry *e, void *u)
+{
+	(void)u;
+	if (SH.nfe >= SH_FE)
+		return false;
+	SH.fe[SH.nfe++] = *e;
+	return true;
+}
+
+static int sh_fe_cmp(const void *a, const void *b)
+{
+	const FsxEntry *x = a, *y = b;
+	if (x->dir != y->dir)
+		return x->dir ? -1 : 1;
+	return strcasecmp(x->name, y->name);
+}
+
+static void sh_fload(const char *dir, const char *select)
+{
+	if (!SH.fe && !(SH.fe = malloc(sizeof(FsxEntry) * SH_FE)))
+		return;
+	util_strlcpy(SH.dir, dir, sizeof SH.dir);
+	SH.nfe = 0;
+	SH.fe_err = fsx_list(dir, false, sh_fe_cb, NULL) < 0;
+	qsort(SH.fe, SH.nfe, sizeof *SH.fe, sh_fe_cmp);
+	SH.fl.sel = 0, SH.fl.off = SH.fl.target = 0;
+	for (int i = 0; select && i < SH.nfe; i++)
+		if (!strcmp(SH.fe[i].name, select))
+			SH.fl.sel = i, SH.fl.off = SH.fl.target = fmaxf(0, 20 + i * 36 - VIEW_H / 2);
+	SH.fe_ok = true;
+}
+
+static void sh_fpath(int i, char *out, size_t n)
+{
+	if (snprintf(out, n, "%s%s%s", SH.dir, strcmp(SH.dir, "/") ? "/" : "", SH.fe[i].name) >= (int)n)
+		out[0] = 0; // (demasiado larga: no se puede elegir)
+}
+
+static int sh_sel_find(const char *path)
+{
+	for (int i = 0; i < SH.nsel; i++)
+		if (!strcmp(SH.sel[i], path))
+			return i;
+	return -1;
+}
+
+// lo que ocupa una carpeta (sin pasar de unas cuantas: si no, se dice «+»)
+static u64 g_dsz;
+static int g_dsz_n;
+static bool sh_dsz_cb(const FsxEntry *e, void *u)
+{
+	const char *dir = u;
+	if (++g_dsz_n > 1500)
+		return false;
+	if (e->dir) {
+		char p[300];
+		if (snprintf(p, sizeof p, "%s/%s", dir, e->name) < (int)sizeof p)
+			fsx_list(p, false, sh_dsz_cb, p);
+	} else
+		g_dsz += e->size;
+	return g_dsz_n <= 1500;
+}
+
+static void sh_sel_toggle(int i)
+{
+	char p[256];
+	sh_fpath(i, p, sizeof p);
+	if (!p[0])
+		return;
+	int k = sh_sel_find(p);
+	if (k >= 0) {
+		for (int j = k; j < SH.nsel - 1; j++) {
+			memcpy(SH.sel[j], SH.sel[j + 1], sizeof SH.sel[0]);
+			SH.selsz[j] = SH.selsz[j + 1], SH.seldir[j] = SH.seldir[j + 1], SH.selcap[j] = SH.selcap[j + 1];
+		}
+		SH.nsel--;
 		return;
 	}
-	draw_circle(X + 30, y0 + 40, 26, col_alpha(ap_col(AP_SHARE), 0.16f));
-	draw_icon(IC_SEND, X + 30, y0 + 40, 24, ap_col(AP_SHARE));
-	float tx = X + 70, tw = X + W - tx, y = y0 + 18;
-	text_draw_clip(_("Compartir homebrew"), tx, y, tw, TS_TITLE, T.text);
-	y += text_lineh(TS_TITLE) + 4;
-	char me[96];
-	snprintf(me, sizeof me, _("Esta consola: %s"), share_my_name());
-	text_draw_clip(me, tx, y, tw, TS_SUB, T.text2);
-	y = fmaxf(y + text_lineh(TS_SUB), y0 + 76) + 8;
-	draw_rect(X, y, W, 1, T.divider);
-	y += 10;
-	y += text_wrap_lines(_("Ambas consolas deben estar en la misma red Wi-Fi y con i3DS abierto. Selecciona la otra consola para vincularlas (solo la primera vez); después podrás ver sus apps y solicitarlas."),
-	                     W, TS_SUB, 4, X, y, T.text2, true) *
-	         text_lineh(TS_SUB) + 6;
-	text_wrap_lines(_("Se comparten las apps homebrew instaladas: al aceptar una solicitud, se genera su instalador y se envía. No se comparten juegos de cartucho, de la eShop ni del sistema."), W, TS_SUB, 3, X, y,
-	                T.text3, true);
+	if (!SH.sel && !(SH.sel = malloc(SH_SEL * sizeof *SH.sel)))
+		return;
+	if (SH.nsel >= SH_SEL) {
+		char m[96];
+		snprintf(m, sizeof m, _("Puedes elegir hasta %d"), SH_SEL);
+		toast_icon(m, IC_INFO, T.text2);
+		return;
+	}
+	util_strlcpy(SH.sel[SH.nsel], p, sizeof SH.sel[0]);
+	SH.seldir[SH.nsel] = SH.fe[i].dir;
+	SH.selcap[SH.nsel] = false;
+	if (SH.fe[i].dir) {
+		g_dsz = 0, g_dsz_n = 0;
+		fsx_list(p, false, sh_dsz_cb, p);
+		SH.selsz[SH.nsel] = g_dsz;
+		SH.selcap[SH.nsel] = g_dsz_n > 1500;
+	} else
+		SH.selsz[SH.nsel] = SH.fe[i].size;
+	SH.nsel++;
+}
+
+static void sh_send_sel(void)
+{
+	const char *pp[SH_SEL];
+	for (int i = 0; i < SH.nsel; i++)
+		pp[i] = SH.sel[i];
+	if (share_send_files(SH.cat_peer, pp, SH.nsel)) {
+		char m[120];
+		snprintf(m, sizeof m, _("Enviando a %s"), sh_name(SH.cat_peer));
+		toast_icon(m, IC_SEND, T.accent);
+		SH.nsel = 0;
+	} else
+		toast_icon(_("Ya se está enviando algo. Espera a que termine."), IC_CLOSE, T.danger);
+}
+
+static void sh_files_up(void)
+{
+	char d[256], nm[256];
+	util_strlcpy(d, SH.dir, sizeof d);
+	char *b = strrchr(d, '/');
+	util_strlcpy(nm, b ? b + 1 : "", sizeof nm);
+	if (b && b != d)
+		*b = 0;
+	else
+		util_strlcpy(d, "/", sizeof d);
+	sh_fload(d, nm);
+	sh_go(-1);
+}
+
+static void sh_files(void)
+{
+	if (!SH.fe_ok)
+		sh_fload(SH.dir, NULL);
+	const float RH = 36, X = 12, W = BOT_W - 24, CAP = 20;
+	List *l = &SH.fl;
+	static float ys[SH_FE];
+	for (int i = 0; i < SH.nfe; i++)
+		ys[i] = CAP + i * RH;
+	ShareXfer sx;
+	share_send_state(&sx);
+	bool sending = sx.st == SF_PREP || sx.st == SF_WAIT || sx.st == SF_RUN, bar = SH.nsel || sending;
+	g_list_bar = bar ? 44 : 0;
+	list_update_v(l, SH.nfe, ys, RH, CAP + SH.nfe * RH + 8, 0);
+	g_list_bar = 0;
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float k0 = f_stagger(SH.enter, 0), dx0 = SH.push * (1 - k0) * 28, y0 = VIEW_Y - l->off;
+	// dónde está: «Tu SD · Elige qué enviar a…» en la raíz; dentro, «Tu SD › Música › …»
+	char cap[300];
+	if (!strcmp(SH.dir, "/"))
+		snprintf(cap, sizeof cap, _("Tu SD · Elige qué enviar a %s"), sh_name(SH.cat_peer));
+	else {
+		snprintf(cap, sizeof cap, "%s", _("Tu SD"));
+		for (const char *p = SH.dir; *p && strlen(cap) < sizeof cap - 8; p++)
+			if (*p == '/')
+				util_strlcpy(cap + strlen(cap), " › ", sizeof cap - strlen(cap));
+			else
+				cap[strlen(cap) + 1] = 0, cap[strlen(cap)] = *p;
+	}
+	f_upper(cap);
+	g_fa = k0;
+	f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+	g_fa = 1;
+	if (!SH.nfe) {
+		sh_empty(IC_FOLDER, false, SH.fe_err, SH.fe_err ? _("No se pudo abrir la carpeta") : _("Carpeta vacía"), NULL, VIEW_Y + 20);
+	} else {
+		g_fa = k0;
+		f_card(X + dx0, y0 + CAP, W, SH.nfe * RH, 14);
+		sh_hl(3, X + dx0, y0, ys[l->sel], W, RH);
+		g_fa = 1;
+	}
+	float pill_y = VIEW_Y + VIEW_H - 8 - 30;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && !(bar && g_touch.sy >= pill_y - 4);
+	int open = -1, tog = -1, vis = 0;
+	for (int i = 0; i < SH.nfe; i++) {
+		float y = y0 + ys[i];
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		const FsxEntry *e = &SH.fe[i];
+		float ek = f_stagger(SH.enter, ++vis), x = X + SH.push * (1 - ek) * 28;
+		g_fa = ek;
+		bool selected = l->sel == i;
+		char p[256];
+		sh_fpath(i, p, sizeof p);
+		bool on = sh_sel_find(p) >= 0;
+		if (i)
+			draw_rect(x + 64, y, W - 68, 1, FA(T.divider));
+		if (inview && touch_in(X, y, W, RH) && !selected)
+			f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+		f_check(x + 18, y + RH / 2, on);
+		IconId ic;
+		u32 col;
+		bool tt = F.titles;
+		F.titles = false;
+		f_kind(f_fake(e->name, e->dir), &ic, &col);
+		F.titles = tt;
+		f_kicon(ic, col, x + 32, y + 6, 24, 6);
+		char sb[48];
+		if (e->dir)
+			util_strlcpy(sb, _("Carpeta"), sizeof sb);
+		else
+			util_fmt_size(sb, sizeof sb, e->size);
+		float tx = x + 64, tw = x + W - tx - (e->dir ? 28 : 12);
+		g_clip_ell = !selected;
+		text_draw_clip(e->name, tx, y + 3, tw, TS_BODY, FA(T.text));
+		text_draw_clip(sb, tx, y + 19, tw, TS_SUB, FA(T.text3));
+		g_clip_ell = false;
+		if (e->dir)
+			draw_icon(IC_CHEV_RIGHT, x + W - 16, y + RH / 2, 10, FA(T.text3));
+		if (inview && tap(X, y, 30, RH)) // la casilla: elegir (también una carpeta)
+			tog = i;
+		else if (inview && tap(X + 30, y, W - 30, RH)) {
+			l->sel = i;
+			if (e->dir)
+				open = i;
+			else
+				tog = i;
+		}
+	}
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && !g_dialog.open && SH.nfe && (g_kdown & KEY_A)) {
+		if (SH.fe[l->sel].dir)
+			open = l->sel;
+		else
+			tog = l->sel;
+	}
+	if ((g_kdown & KEY_Y) && SH.nfe)
+		tog = l->sel;
+	if (tog >= 0)
+		sh_sel_toggle(tog);
+	else if (open >= 0) {
+		char p[256];
+		sh_fpath(open, p, sizeof p);
+		sh_fload(p, NULL);
+		sh_go(1);
+	}
+	// abajo, flotando: «Enviar 3 · 1,7 GB» (o, enviando, para cancelar)
+	SH.pill = bar ? (g_a11y.reduce_motion ? 1 : approach(SH.pill, 1, 9)) : 0;
+	if (!bar)
+		return;
+	char lab[96], sz[24];
+	u64 tot = 0;
+	for (int i = 0; i < SH.nsel; i++)
+		tot += SH.selsz[i];
+	util_fmt_size(sz, sizeof sz, tot);
+	if (sending && !SH.nsel)
+		util_strlcpy(lab, _("Cancelar envío"), sizeof lab);
+	else
+		snprintf(lab, sizeof lab, _("Enviar %d · %s"), SH.nsel, sz);
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(SH.pill), a = ease_out_cubic(SH.pill);
+	float pw = text_width(lab, TS_BODY) + 44, px = BOT_W / 2 - pw / 2, py = pill_y + (1 - k) * 40;
+	bool pr = touch_in(px, py, pw, 30);
+	draw_shadow(px, py + 3, pw, 30, 15, col_alpha(T.shadow, a));
+	draw_button_body(px, py, pw, 30, 15, col_alpha(T.fill, a), pr, a);
+	draw_icon(sending && !SH.nsel ? IC_CLOSE : IC_SEND, px + 18, py + 15 + (pr ? 1 : 0), 11, col_alpha(T.on_fill, a));
+	text_draw(lab, px + 30, py + 15 + (pr ? 1 : 0) - text_lineh(TS_BODY) / 2, TS_BODY, col_alpha(T.on_fill, a));
+	if ((!g_dialog.open && tap(px, py, pw, 30)) || (g_kdown & KEY_X)) {
+		if (SH.nsel)
+			sh_send_sel();
+		else
+			share_send_cancel();
+	}
+}
+
+// ---- Historial: lo que se ha pasado con esta consola, como un chat (lo de aquí a la derecha, lo suyo a la izquierda)
+static void sh_history(void)
+{
+	const float BH = 34, X = 12;
+	static float ys[SHARE_HIST], sep[SHARE_HIST], bw[SHARE_HIST];
+	float y = 6;
+	long pday = -1;
+	for (int i = 0; i < SH.nh; i++) {
+		const ShareHist *h = &SH.hist[i];
+		long day = (long)(h->when / 86400);
+		sep[i] = -1;
+		if (day != pday)
+			sep[i] = y, y += 22, pday = day;
+		ys[i] = y;
+		y += BH + 18;
+		char t[96], s[96], sz[24];
+		sh_hist_title(h, t, sizeof t);
+		util_fmt_size(sz, sizeof sz, h->size);
+		snprintf(s, sizeof s, h->size ? "%s · %s" : "%s", sh_hist_word(h), sz);
+		bw[i] = clampf(fmaxf(text_width(t, TS_BODY), text_width(s, TS_SUB)) + 52, 120, 236);
+	}
+	float total = y;
+	List *l = &SH.hl;
+	if (SH.hist_bottom && SH.nh) { // al entrar: abajo del todo, en lo último
+		SH.hist_bottom = false;
+		l->sel = SH.nh - 1;
+		l->off = l->target = fmaxf(0, total + QR_PAD - VIEW_H);
+	}
+	list_update_v(l, SH.nh, ys, BH, total, 0);
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	if (!SH.nh) {
+		char tx[200];
+		snprintf(tx, sizeof tx, _("Aquí aparecerá todo lo que le envíes a %s y todo lo que recibas de ella."), sh_name(SH.cat_peer));
+		sh_empty(IC_CHAT, false, false, _("Todavía no se ha pasado nada"), tx, VIEW_Y + 14);
+		gfx_clip_off();
+		return;
+	}
+	float y0 = VIEW_Y - l->off, k0 = f_stagger(SH.enter, 0);
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open;
+	int menu = -1;
+	time_t now = time(NULL);
+	long today = (long)(now / 86400);
+	for (int i = 0; i < SH.nh; i++) {
+		const ShareHist *h = &SH.hist[i];
+		float by = y0 + ys[i];
+		if (by + BH + 40 < VIEW_Y || by - 30 > VIEW_Y + VIEW_H)
+			continue;
+		g_fa = k0;
+		if (sep[i] >= 0) { // el día
+			char d[40];
+			long day = (long)(h->when / 86400);
+			if (day == today)
+				util_strlcpy(d, _("Hoy"), sizeof d);
+			else if (day == today - 1)
+				util_strlcpy(d, _("Ayer"), sizeof d);
+			else
+				util_fmt_when(d, sizeof d, h->when);
+			f_upper(d);
+			float dw = text_width(d, TS_CAPS) + 16, sy = y0 + sep[i] + 3;
+			draw_rrect(BOT_W / 2 - dw / 2, sy, dw, 14, 7, FA(T.dark ? T.surface2 : col_lerp(T.bg, 0xFF000000, 0.06f)));
+			text_draw_center(d, BOT_W / 2, sy + 7 - text_lineh(TS_CAPS) / 2, TS_CAPS, FA(T.text3));
+		}
+		float w = bw[i], bx = h->out ? BOT_W - X - w : X;
+		bool selected = l->sel == i, pr = inview && touch_in(bx, by, w, BH);
+		u32 fg = h->out ? T.on_fill : T.text, fg2 = h->out ? col_alpha(T.on_fill, 0.7f) : T.text2;
+		if (h->st == HS_REFUSED || h->st == HS_FAIL)
+			fg2 = h->out ? col_lerp(T.danger, 0xFFFFFFFF, 0.25f) : T.danger;
+		if (h->out) {
+			draw_shadow(bx, by + 2, w, BH, 12, FA(col_alpha(T.shadow, 0.6f)));
+			draw_rrect(bx, by, w, BH, 12, FA(pr ? col_lerp(T.fill, T.text3, 0.25f) : T.fill));
+		} else {
+			draw_shadow(bx, by + 2, w, BH, 12, FA(col_alpha(T.shadow, 0.6f)));
+			draw_surface(bx, by, w, BH, 12, g_fa);
+			if (pr)
+				draw_rrect(bx, by, w, BH, 12, FA(col_alpha(T.text, 0.06f)));
+		}
+		if (selected && U.buttons)
+			draw_rrect_outline(bx - 3, by - 3, w + 6, BH + 6, 14, 1.5f, FA(T.accent));
+		Texture *tex;
+		IconId ic;
+		u32 col;
+		sh_hist_icon(h, &tex, &ic, &col);
+		if (tex)
+			draw_texture_round(tex, bx + 6, by + 5, 24, 24, 6, g_fa);
+		else
+			draw_rrect(bx + 6, by + 5, 24, 24, 6, FA(col_alpha(col, h->out ? 0.35f : 0.18f))), draw_icon(ic, bx + 18, by + 17, 13, FA(h->out ? T.on_fill : col));
+		char t[96], s[96], sz[24], tm[16];
+		sh_hist_title(h, t, sizeof t);
+		util_fmt_size(sz, sizeof sz, h->size);
+		snprintf(s, sizeof s, h->size ? "%s · %s" : "%s", sh_hist_word(h), sz);
+		g_clip_ell = !selected;
+		text_draw_clip(t, bx + 38, by + 3, w - 46, TS_BODY, FA(fg));
+		text_draw_clip(s, bx + 38, by + 19, w - 46, TS_SUB, FA(fg2));
+		g_clip_ell = false;
+		time_t ts = (time_t)h->when;
+		struct tm tmv;
+		gmtime_r(&ts, &tmv);
+		snprintf(tm, sizeof tm, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+		if (h->out)
+			text_draw_right(tm, bx + w - 4, by + BH + 3, 0.36f, FA(T.text3));
+		else
+			text_draw(tm, bx + 4, by + BH + 3, 0.36f, FA(T.text3));
+		if (inview && tap(bx, by, w, BH)) {
+			if (selected)
+				menu = i;
+			else
+				l->sel = i;
+		}
+	}
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && !g_dialog.open && (g_kdown & (KEY_A | KEY_Y)))
+		menu = l->sel;
+	if (menu >= 0)
+		l->sel = menu, sh_menu(2, menu);
+}
+
+// abrir en Archivos algo recibido: su carpeta, con él elegido (la de Recibidos, por dentro)
+static void sh_open_in_files(const char *path)
+{
+	char dir[256], nm[256] = "";
+	util_strlcpy(dir, path, sizeof dir);
+	if (strcmp(path, SHARE_RECV_DIR)) {
+		char *b = strrchr(dir, '/');
+		util_strlcpy(nm, b ? b + 1 : "", sizeof nm);
+		if (b && b != dir)
+			*b = 0;
+		else
+			util_strlcpy(dir, "/", sizeof dir);
+	}
+	hm_launch(AP_FILES);
+	f_load(dir);
+	for (int i = 0; nm[0] && i < F.nv; i++)
+		if (F.v[i].kind == FV_ITEM && !strcmp(F.e[F.v[i].idx].name, nm)) {
+			F.sel = i;
+			F.target = fmaxf(0, F.v[i].y - VIEW_H / 2);
+		}
+}
+
+// ---- vinculando: los pasos en la otra consola y «Cancelar»
+static void sh_pair_bottom(const char *code, int pp)
+{
+	char t[96];
+	snprintf(t, sizeof t, _("Vinculando con %s"), sh_name(pp));
+	tab_header_w(t, false, BOT_W - 60);
+	char cap[48];
+	util_strlcpy(cap, _("En la otra consola"), sizeof cap);
+	f_upper(cap);
+	g_fa = f_stagger(SH.enter, 0);
+	f_caps(cap, 24, VIEW_Y + 4, BOT_W - 48);
+	const float X = 12, W = BOT_W - 24, Y = VIEW_Y + 20, RH = 40;
+	f_card(X, Y, W, 2 * RH, 14);
+	char s1[96];
+	snprintf(s1, sizeof s1, _("Comprueba que muestra el código %s"), code);
+	const char *st[2] = {s1, _("Pulsa «Vincular» en su aviso")};
+	for (int i = 0; i < 2; i++) {
+		float k = f_stagger(SH.enter, i + 1), dx = (1 - k) * 20, ry = Y + i * RH;
+		g_fa = k;
+		if (i)
+			draw_rect(X + 40, ry, W - 48, 1, FA(T.divider));
+		char n[4];
+		snprintf(n, sizeof n, "%d", i + 1);
+		float cx = X + 22 + dx, cy = ry + RH / 2;
+		if (!i) {
+			draw_circle(cx, cy, 11, FA(T.fill));
+			text_draw_center(n, cx, cy - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.on_fill));
+		} else {
+			draw_ring(cx, cy, 10.4f, 1.3f, FA(T.text3));
+			text_draw_center(n, cx, cy - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.text2));
+		}
+		text_draw_clip(st[i], X + 44 + dx, cy - text_lineh(TS_BODY) / 2, W - 56, TS_BODY, FA(T.text));
+	}
+	g_fa = f_stagger(SH.enter, 3);
+	wrap_center(_("Solo hace falta la primera vez. Después verás sus apps y ella las tuyas."), BOT_W / 2, Y + 2 * RH + 10, 270, TS_SUB, 2, FA(T.text2));
+	g_fa = f_stagger(SH.enter, 4);
+	if (f_btn(70, Y + 2 * RH + 46, BOT_W - 140, 30, GLYPH_B, _("Cancelar"), 1, U.buttons) || (g_kdown & KEY_B))
+		share_pair_cancel();
+	g_fa = 1;
+}
+
+// ---- la hoja de opciones: la cabecera con su icono (o la consola) y las opciones en una tarjeta
+static int sh_sheet(Texture *thumb, IconId hic, u32 hcol, bool console, const char *title, const char *sub, const IconId *ic, const char *const *lab, const u32 *col, int n)
+{
+	SH.om_anim = approach(SH.om_anim, SH.om ? 1 : 0, 14);
+	if (SH.om_anim < 0.01f)
+		return -1;
+	g_sheets_now++;
+	const float RH = 34, top = 60, bot = 16;
+	float y = f_sheet_bg(SH.om_anim, top + n * RH + bot);
+	bool fresh = SH.om_just, live = SH.om && !fresh;
+	SH.om_just = false;
+	g_fa = ease_out_cubic(SH.om_anim);
+	if (console) {
+		draw_tile_body(18, y + 18, 30, g_fa);
+		draw_icon(IC_3DS, 33, y + 33, 15, FA(T.text));
+		text_draw_clip(title, 60, y + 17, BOT_W - 78, TS_BODY, FA(T.text));
+		if (sub && *sub)
+			text_draw_clip(sub, 60, y + 33, BOT_W - 78, TS_SUB, FA(T.text3));
+	} else if (thumb) {
+		draw_texture_round(thumb, 18, y + 18, 30, 30, 8, g_fa);
+		text_draw_clip(title, 60, y + 17, BOT_W - 78, TS_BODY, FA(T.text));
+		if (sub && *sub)
+			text_draw_clip(sub, 60, y + 33, BOT_W - 78, TS_SUB, FA(T.text3));
+	} else
+		f_sheet_head(18, y + 18, hic, hcol, NULL, title, sub, BOT_W - 36);
+	if (SH.om_sel >= n)
+		SH.om_sel = 0;
+	if (U.buttons && live && n) {
+		if (g_krepeat & KEY_DOWN) SH.om_sel = (SH.om_sel + 1) % n;
+		if (g_krepeat & KEY_UP) SH.om_sel = (SH.om_sel + n - 1) % n;
+	}
+	int run = f_opts(14, y + top, BOT_W - 28, RH, n, ic, lab, col, NULL, SH.om_sel, live, SH.om_anim);
+	g_fa = 1;
+	if (!live)
+		return -1;
+	if (U.buttons && n && (g_kdown & KEY_A))
+		run = SH.om_sel;
+	if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
+		SH.om = false, run = -1;
+	else if (run >= 0)
+		SH.om = false;
+	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+	g_touch.up = false;
+	return run;
+}
+
+static void sh_options(void)
+{
+	IconId ic[4];
+	const char *lab[4];
+	u32 col[4];
+	int act[4], n = 0;
+	char title[96] = "", sub[160] = "", l3[120];
+	Texture *thumb = NULL;
+	IconId hic = IC_FILE;
+	u32 hcol = 0;
+	bool console = false;
+	enum { O_APPS, O_TRUST, O_UNPAIR, O_PAIR, O_REQ, O_HIDE, O_OPEN, O_DEL, O_CLEAR, O_CANCEL };
+	int pi = SH.om_kind == 0 && SH.om_i >= 0 && SH.om_i < SH.np ? SH.order[SH.om_i] : -1;
+	const SharePeer *op = sh_peer(pi);
+	const ShareItem *it = SH.om_kind == 1 && SH.om_i >= 0 && SH.om_i < SH.ni ? &SH.items[SH.om_i] : NULL;
+	const ShareHist *h = SH.om_kind == 2 && SH.om_i >= 0 && SH.om_i < SH.nh ? &SH.hist[SH.om_i] : NULL;
+	if (op) {
+		console = true;
+		util_strlcpy(title, sh_name(pi), sizeof title);
+		if (op->paired) {
+			snprintf(sub, sizeof sub, "%s · %s", _("Vinculada"), op->online ? _("Disponible") : _("No disponible ahora"));
+			ic[n] = IC_GRID, lab[n] = _("Ver sus apps"), col[n] = T.text, act[n++] = O_APPS;
+			ic[n] = op->trusted ? IC_CLOSE : IC_SHIELD, lab[n] = op->trusted ? _("Quitar de las consolas de confianza") : _("Marcar como de confianza (enviar sin confirmar)"), col[n] = T.text, act[n++] = O_TRUST;
+			ic[n] = IC_LOGOUT, lab[n] = _("Desvincular"), col[n] = T.danger, act[n++] = O_UNPAIR;
+		} else {
+			util_strlcpy(sub, _("Disponible"), sizeof sub);
+			ic[n] = IC_LINK, lab[n] = _("Vincular"), col[n] = T.accent, act[n++] = O_PAIR;
+		}
+	} else if (it) {
+		util_strlcpy(title, it->name, sizeof title);
+		sh_kind_text(it, sub, sizeof sub);
+		thumb = it->has_icon && SH.tex[SH.om_i].ok ? &SH.tex[SH.om_i] : NULL;
+		hic = IC_GEM, hcol = T.ok;
+		if (SH.level == 1)
+			ic[n] = IC_DOWNLOAD, lab[n] = _("Solicitar esta app"), col[n] = T.ok, act[n++] = O_REQ;
+		else
+			ic[n] = it->hidden ? IC_CHECK : IC_CLOSE, lab[n] = it->hidden ? _("Volver a compartir") : _("No compartir esta app"), col[n] = T.text, act[n++] = O_HIDE;
+	} else if (h) {
+		sh_hist_title(h, title, sizeof title);
+		char when[40];
+		util_fmt_when(when, sizeof when, h->when);
+		snprintf(sub, sizeof sub, "%s · %s", sh_hist_word(h), when);
+		sh_hist_icon(h, &thumb, &hic, &hcol);
+		bool dir;
+		u64 fsz;
+		if (h->st == HS_RUN && h->kind == SH_FILES)
+			ic[n] = IC_CLOSE, lab[n] = h->out ? _("Cancelar el envío") : _("Cancelar la recepción"), col[n] = T.danger, act[n++] = O_CANCEL;
+		if (!h->out && h->st == HS_OK && h->path[0] && fsx_stat(h->path, &dir, &fsz) == 0)
+			ic[n] = IC_FOLDER, lab[n] = _("Abrir en Archivos"), col[n] = T.text, act[n++] = O_OPEN;
+		ic[n] = IC_TRASH, lab[n] = _("Borrar del historial"), col[n] = T.text, act[n++] = O_DEL;
+		snprintf(l3, sizeof l3, _("Borrar todo el historial con %s"), sh_name(SH.cat_peer));
+		ic[n] = IC_TRASH, lab[n] = l3, col[n] = T.danger, act[n++] = O_CLEAR;
+	}
+	if (!n)
+		SH.om = false;
+	int r = sh_sheet(thumb, hic, hcol, console, title, sub, ic, lab, col, n);
+	if (r < 0)
+		return;
+	switch (act[r]) {
+	case O_APPS: sh_open_peer(pi); break;
+	case O_TRUST: sh_ask_trust(pi); break;
+	case O_UNPAIR: share_unpair(pi); break;
+	case O_PAIR: sh_pair(pi); break;
+	case O_REQ:
+		share_request(SH.cat_peer, it->id);
+		toast_icon(_("Solicitud enviada. La otra consola debe aceptarla."), IC_SEND, T.accent);
+		break;
+	case O_HIDE: share_hide(it->path, !it->hidden); break;
+	case O_OPEN: {
+		char p[160];
+		util_strlcpy(p, h->path, sizeof p);
+		sh_open_in_files(p);
+		break;
+	}
+	case O_DEL: share_hist_del(h->id); break;
+	case O_CLEAR: share_hist_clear(sh_peer(SH.cat_peer) ? SH.peers[SH.cat_peer].id : ""); break;
+	case O_CANCEL:
+		if (h->out)
+			share_send_cancel();
+		else
+			share_recv_cancel();
+		break;
+	}
 }
 
 static void sh_bottom(void)
@@ -16127,32 +17544,29 @@ static void sh_bottom(void)
 	if (pst != SH.pair_seen) { // terminó de vincular: se avisa y, si salió bien, a sus apps
 		if (SH.pair_seen == 1 && pst == 2) {
 			toast_icon(_("Vinculadas"), IC_LINK, T.ok);
-			SH.level = 1, SH.l[2].sel = 0;
-			share_open_catalog(pp);
+			sh_open_peer(pp);
 		} else if (SH.pair_seen == 1 && pst == 3)
-			toast_icon(_("La otra consola no aceptó la vinculación"), IC_CLOSE, T.danger);
+			toast_icon(_("La otra consola no aceptó la vinculación"), IC_CLOSE, T.danger), sh_go(-1);
 		else if (SH.pair_seen == 1 && pst == 4)
-			toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger);
+			toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger), sh_go(-1);
+		else if (pst == 1)
+			sh_go(1);
 		SH.pair_seen = pst;
 	}
-	bool sheet = SH.om || g_dialog.open || pst == 1;
+	SH.enter = fminf(1, SH.enter + g_dt / 0.5f);
+	bool sheet = SH.om || g_dialog.open;
 	u32 kd = g_kdown, kr = g_krepeat;
 	Touch tc = g_touch;
-	if (pst == 1 && (g_kdown & KEY_B))
-		share_pair_cancel();
 	if (sheet) {
 		g_kdown = g_krepeat = 0;
 		memset(&g_touch, 0, sizeof g_touch);
 	}
-	const SharePeer *cp = NULL;
-	for (int i = 0; i < SH.np; i++)
-		if (SH.order[i] == SH.cat_peer)
-			cp = &SH.peers[SH.order[i]];
-	// cabecera
-	if (SH.level == 0) {
+	if (pst == 1) // vinculando: los pasos (el código está arriba)
+		sh_pair_bottom(code, pp);
+	else if (SH.level == 0) {
 		tab_header_w("", false, 0);
 		const char *opts[2] = {_("Consolas"), _("Mis apps")};
-		int r = segmented(40, 5, 150, 22, opts, 2, SH.view, false);
+		int r = f_seg(40, 5, 150, 22, opts, 2, SH.view, false, &SH.seg0);
 		if (hdr_hit(40, 5, 75, 22))
 			r = 0;
 		if (hdr_hit(115, 5, 75, 22))
@@ -16160,173 +17574,210 @@ static void sh_bottom(void)
 		if (g_kdown & (KEY_L | KEY_R | KEY_ZL | KEY_ZR))
 			r = !SH.view;
 		if (r >= 0 && r != SH.view)
-			SH.view = r, SH.rev = ~0u;
+			sh_go(r > SH.view ? 1 : -1), SH.view = r, SH.rev = ~0u;
 		if (SH.view == 0) { // buscar otra vez y añadir por la IP
-			float bx[2] = {BOT_W - 56, BOT_W - 24};
-			static const IconId bi[2] = {IC_REFRESH, IC_PLUS};
-			for (int k = 0; k < 2; k++) {
-				draw_circle(bx[k], 16, 12, k ? T.accent : touch_in(bx[k] - 14, 2, 28, 28) ? T.surface2 : T.surface);
-				draw_icon(bi[k], bx[k], 16, 13, k ? T.on_fill : T.text2);
-				if (hdr_hit(bx[k] - 13, 3, 26, 26)) {
-					if (k)
-						SH.want_ip = true;
-					else {
-						share_discover();
-						toast_icon(_("Buscando consolas en la Wi-Fi…"), IC_REFRESH, T.accent);
-					}
-				}
+			bool h_ref, h_add;
+			f_hpill(BOT_W - 8 - 26 - 6, NULL, IC_REFRESH, true, T.text, 0, &h_ref);
+			f_hpill(BOT_W - 8, NULL, IC_PLUS, true, T.text, 0, &h_add);
+			if (h_ref) {
+				share_discover();
+				toast_icon(_("Buscando consolas en la Wi-Fi…"), IC_REFRESH, T.accent);
 			}
-			if (g_kdown & KEY_X)
+			if (h_add || (g_kdown & KEY_X))
 				SH.want_ip = true;
 		}
 		if ((g_kdown & KEY_B) && !g_dialog.open) {
+			if (sheet)
+				g_kdown = kd, g_krepeat = kr, g_touch = tc;
 			hm_show();
 			return;
 		}
-	} else {
-		tab_header_w(cp ? cp->name : "", true, 220);
-		float bx = BOT_W - 24;
-		draw_circle(bx, 16, 12, touch_in(bx - 14, 2, 28, 28) ? T.surface2 : T.surface);
-		draw_icon(IC_REFRESH, bx, 16, 13, T.text2);
-		if (hdr_hit(bx - 13, 3, 26, 26))
-			share_open_catalog(SH.cat_peer);
-		if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B))
-			SH.level = 0, SH.rev = ~0u;
-	}
-	sh_refresh();
-	bool apps = SH.level == 1 || SH.view == 1;
-	List *l = &SH.l[SH.level ? 2 : SH.view];
-	int cnt = apps ? SH.ni : SH.np;
-	const float RH = 44;
-	list_update(l, cnt, RH);
-	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-	if (!cnt) {
-		if (SH.level == 1)
-			empty_state(IC_SEND, SH.loading ? _("Obteniendo su lista de apps…") : SH.failed ? _("No responde") : _("Sin apps disponibles"),
-			            SH.loading ? _("Espera un momento.") : SH.failed ? _("Comprueba que la otra consola tiene i3DS abierto y está en la misma Wi-Fi.") : _("No tiene apps homebrew disponibles para compartir."));
-		else if (SH.view == 1)
-			empty_state(IC_GEM, _("Nada que compartir"), _("Aquí aparecen las apps homebrew instaladas en esta consola."));
+		sh_refresh();
+		if (SH.view == 0)
+			sh_consoles();
 		else
-			empty_state(IC_DEVICES, _("Buscando consolas…"), _("Abre i3DS en la otra consola, conectada a la misma red Wi-Fi. Si no aparece, añádela por su IP con «+» (se muestra en su app Conectar)."));
-	}
-	else if (SH.level == 0 && SH.view == 0 && cnt <= 3) { // pocas consolas: debajo, cómo añadir otra
-		float hy = VIEW_Y + cnt * RH - l->off + 22;
-		draw_rect(40, hy, BOT_W - 80, 1, T.divider);
-		draw_icon(IC_PLUS, BOT_W / 2, hy + 22, 14, T.text3);
-		wrap_center(_("¿Falta alguna? Abre i3DS en ella, en la misma Wi-Fi, o añádela por su IP con «+» (la muestra su app Conectar)."), BOT_W / 2, hy + 36, 260,
-		            TS_SUB, 3, T.text3);
-	}
-	for (int i = 0; i < cnt; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
-			continue;
-		bool was = l->sel == i;
-		bool t = row(l, i, y, RH);
-		if (!U.buttons && l->sel == i)
-			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, T.surface);
-		char t1[96], t2[200];
-		if (apps) {
-			const ShareItem *it = &SH.items[i];
-			draw_rrect(12, y + 5, 34, 34, 9, T.bg);
-			if (it->has_icon && SH.tex[i].ok)
-				draw_texture(&SH.tex[i], 13, y + 6, 32, 32, it->hidden ? 0.4f : 1);
+			sh_apps(true);
+	} else {
+		// atrás, las tres pestañas y, en Apps, pedir otra vez su lista
+		bool bp = touch_in(0, 0, 36, VIEW_Y), back = false;
+		draw_rrect(6, 5, 26, 22, 11, col_alpha(T.accent, bp ? 0.35f : 0.18f));
+		draw_icon(IC_CHEV_LEFT, 19, 16, 12, T.accent);
+		if (!g_dialog.open && hdr_hit(6, 5, 26, 22))
+			back = true;
+		const char *opts[3] = {_("Apps"), _("Archivos"), _("Historial")};
+		int r = f_seg(40, 5, 216, 22, opts, 3, SH.tab, false, &SH.seg1);
+		for (int k = 0; k < 3; k++)
+			if (hdr_hit(40 + k * 72, 5, 72, 22))
+				r = k;
+		if (g_kdown & (KEY_R | KEY_ZR))
+			r = SH.tab < 2 ? SH.tab + 1 : SH.tab;
+		if (g_kdown & (KEY_L | KEY_ZL))
+			r = SH.tab > 0 ? SH.tab - 1 : SH.tab;
+		if (r >= 0 && r != SH.tab) {
+			sh_go(r > SH.tab ? 1 : -1);
+			SH.tab = r;
+			if (r == SHT_HIST)
+				SH.hist_bottom = true;
+		}
+		if (SH.tab == SHT_APPS) {
+			bool h_ref;
+			f_hpill(BOT_W - 8, NULL, IC_REFRESH, true, T.text, 0, &h_ref);
+			if (h_ref)
+				share_open_catalog(SH.cat_peer), sh_go(0);
+		}
+		if (back || (g_kdown & KEY_B)) {
+			if (SH.tab == SHT_FILES && strcmp(SH.dir, "/") && !back)
+				sh_files_up();
 			else
-				draw_icon(IC_GEM, 29, y + RH / 2, 16, T.ok);
-			util_strlcpy(t1, it->name, sizeof t1);
-			sh_kind_text(it, t2, sizeof t2);
-		} else {
-			const SharePeer *p = &SH.peers[SH.order[i]];
-			draw_circle(29, y + RH / 2, 16, col_alpha(p->paired ? T.accent : T.text3, 0.16f));
-			draw_icon(IC_DEVICES, 29, y + RH / 2, 16, p->paired ? T.accent : T.text2);
-			if (p->online)
-				draw_circle(41, y + RH / 2 + 10, 4, T.ok);
-			util_strlcpy(t1, p->name[0] ? p->name : "3DS", sizeof t1);
-			if (p->paired)
-				snprintf(t2, sizeof t2, "%s%s", p->online ? _("Vinculada · Disponible") : _("Vinculada · No disponible ahora"), p->trusted ? _(" · De confianza") : "");
+				SH.level = 0, SH.rev = ~0u, SH.nsel = 0, sh_go(-1);
+		}
+		sh_refresh();
+		if (SH.level == 1) {
+			if (SH.tab == SHT_APPS)
+				sh_apps(false);
+			else if (SH.tab == SHT_FILES)
+				sh_files();
 			else
-				snprintf(t2, sizeof t2, "%s", _("Disponible · Pulsa A para vincular"));
-		}
-		g_clip_ell = l->sel != i;
-		text_draw_clip(t1, 54, y + 6, BOT_W - 94, TS_BODY, T.text);
-		text_draw_clip(t2, 54, y + 24, BOT_W - 94, TS_SUB, T.text3);
-		g_clip_ell = false;
-		if (l->sel == i) {
-			draw_circle(BOT_W - 26, y + RH / 2, 11, col_alpha(T.accent, 0.3f));
-			draw_icon(IC_DOTS, BOT_W - 26, y + RH / 2, 14, T.accent);
-		}
-		bool open = (t && was) || activate(l, i);
-		if (t && was && g_touch.px > BOT_W - 44)
-			SH.om = SH.om_just = true, SH.om_sel = 0, SH.om_i = i;
-		else if (open) {
-			if (SH.level == 1) {
-				share_request(SH.cat_peer, SH.items[i].id);
-				toast_icon(_("Solicitud enviada. La otra consola debe aceptarla."), IC_SEND, T.accent);
-			} else if (SH.view == 1)
-				share_hide(SH.items[i].path, !SH.items[i].hidden);
-			else {
-				const SharePeer *p = &SH.peers[SH.order[i]];
-				if (p->paired) {
-					SH.level = 1, SH.l[2].sel = 0, SH.l[2].off = SH.l[2].target = 0;
-					share_open_catalog(SH.order[i]);
-				} else {
-					char c[8];
-					share_pair(SH.order[i], c, sizeof c);
-					SH.pair_seen = 1;
-				}
-			}
+				sh_history();
 		}
 	}
-	gfx_clip_off();
-	if ((g_kdown & KEY_Y) && cnt && !SH.om)
-		SH.om = SH.om_just = true, SH.om_sel = 0, SH.om_i = l->sel;
 	if (sheet)
 		g_kdown = kd, g_krepeat = kr, g_touch = tc;
-	if (pst == 1) // vinculando: tapa la lista (el código está arriba)
-		empty_state(IC_LINK, _("Vinculando…"), _("Acepta la vinculación en la otra consola. Pulsa B para cancelar."));
-	// opciones: de una consola o de una app propia
-	IconId ic[4];
-	const char *lab[4];
-	u32 col[4];
-	int act[4], n = 0;
-	char title[96] = "";
-	const SharePeer *op = !apps && SH.om_i >= 0 && SH.om_i < SH.np ? &SH.peers[SH.order[SH.om_i]] : NULL;
-	if (op) {
-		util_strlcpy(title, op->name, sizeof title);
-		if (op->paired) {
-			ic[n] = IC_GEM, lab[n] = _("Ver sus apps"), col[n] = T.text, act[n++] = 0;
-			ic[n] = op->trusted ? IC_CLOSE : IC_SHIELD, lab[n] = op->trusted ? _("Quitar de las consolas de confianza") : _("Marcar como de confianza (enviar sin confirmar)"), col[n] = T.text, act[n++] = 1;
-			ic[n] = IC_LOGOUT, lab[n] = _("Desvincular"), col[n] = T.danger, act[n++] = 2;
-		} else
-			ic[n] = IC_LINK, lab[n] = _("Vincular"), col[n] = T.accent, act[n++] = 3;
-	} else if (apps && SH.om_i >= 0 && SH.om_i < SH.ni) {
-		const ShareItem *it = &SH.items[SH.om_i];
-		util_strlcpy(title, it->name, sizeof title);
-		if (SH.level == 1)
-			ic[n] = IC_DOWNLOAD, lab[n] = _("Solicitar esta app"), col[n] = T.ok, act[n++] = 4;
+	sh_options();
+}
+
+// ---- Archivos: «Enviar a otra 3DS». Busca las consolas vinculadas que están disponibles ahora y envía lo elegido a la
+// que se toque
+static struct {
+	bool open, just;
+	float anim, t0;
+	int sel;
+	char (*paths)[256];
+	int n;
+	u64 size;
+	int ndir;
+	SharePeer peers[SHARE_PEERS];
+	int np, avail[SHARE_PEERS], na, npaired;
+	u32 rev;
+} SXP = {.rev = ~0u};
+
+static bool sx_is_open(void) { return SXP.open || SXP.anim > 0.01f; }
+
+static void sx_open(void)
+{
+	if (!MS.n)
+		return;
+	if (!SXP.paths && !(SXP.paths = malloc(F_MAX * sizeof *SXP.paths)))
+		return;
+	SXP.n = 0;
+	for (int i = 0; i < MS.n; i++)
+		if (snprintf(SXP.paths[SXP.n], sizeof SXP.paths[0], "%s%s%s", F.path, strcmp(F.path, "/") ? "/" : "", MS.nm[i]) < (int)sizeof SXP.paths[0])
+			SXP.n++; // (una ruta demasiado larga se queda fuera)
+	SXP.size = ms_size(&SXP.ndir);
+	share_discover(); // (comprueba también cuáles de las vinculadas responden ahora)
+	SXP.t0 = g_time, SXP.rev = ~0u, SXP.sel = 0;
+	SXP.open = SXP.just = true;
+}
+
+static void sx_draw(void)
+{
+	SXP.anim = approach(SXP.anim, SXP.open ? 1 : 0, 14);
+	if (SXP.anim < 0.01f)
+		return;
+	g_sheets_now++;
+	if (share_rev() != SXP.rev) {
+		SXP.rev = share_rev();
+		SXP.np = share_peers(SXP.peers, SHARE_PEERS);
+		SXP.na = SXP.npaired = 0;
+		for (int i = 0; i < SXP.np; i++) {
+			SXP.npaired += SXP.peers[i].paired;
+			if (SXP.peers[i].paired && SXP.peers[i].online)
+				SXP.avail[SXP.na++] = i;
+		}
+	}
+	const float RH = 36, top = 66, bot = 16;
+	float body = SXP.na ? SXP.na * RH : 84;
+	float y = f_sheet_bg(SXP.anim, top + body + bot);
+	bool fresh = SXP.just, live = SXP.open && !fresh;
+	SXP.just = false;
+	g_fa = ease_out_cubic(SXP.anim);
+	text_draw_clip(_("Enviar a otra 3DS"), 20, y + 16, BOT_W - 40, 0.56f, FA(T.text));
+	char sub[96], sz[24];
+	snprintf(sub, sizeof sub, SXP.n == 1 ? _("1 elemento") : _("%d elementos"), SXP.n);
+	if (!SXP.ndir && SXP.size) {
+		util_fmt_size(sz, sizeof sz, SXP.size);
+		snprintf(sub + strlen(sub), sizeof sub - strlen(sub), " · %s", sz);
+	}
+	text_draw_clip(sub, 20, y + 36, BOT_W - 40, TS_SUB, FA(T.text3));
+	char cap[48];
+	util_strlcpy(cap, _("Tus consolas"), sizeof cap);
+	f_upper(cap);
+	f_caps(cap, 24, y + top - 14, BOT_W - 48);
+	const float X = 14, W = BOT_W - 28;
+	float cy = y + top;
+	int pick = -1;
+	if (!SXP.na) { // aún nada: buscando, o ninguna disponible
+		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
+		draw_surface(X, cy, W, body, 12, g_fa);
+		bool searching = g_time - SXP.t0 < 4;
+		if (searching)
+			un_spinner(BOT_W / 2, cy + 24, 9, T.text2, g_fa);
 		else
-			ic[n] = it->hidden ? IC_CHECK : IC_CLOSE, lab[n] = it->hidden ? _("Volver a compartir") : _("No compartir esta app"), col[n] = T.text, act[n++] = 5;
+			draw_icon(IC_3DS, BOT_W / 2, cy + 24, 18, FA(T.text3));
+		const char *t = searching ? _("Buscando tus consolas…") : SXP.npaired ? _("Ninguna está disponible ahora") : _("Aún no has vinculado ninguna consola");
+		const char *s = searching ? "" : SXP.npaired ? _("Abre i3DS en la otra consola, en la misma Wi-Fi.") : _("Vincúlala desde Compartir.");
+		text_draw_center_clip(t, BOT_W / 2, cy + 42, W - 20, TS_BODY, FA(T.text));
+		if (*s)
+			text_draw_center_clip(s, BOT_W / 2, cy + 60, W - 20, TS_SUB, FA(T.text2));
+	} else {
+		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
+		draw_surface(X, cy, W, body, 12, g_fa);
+		if (SXP.sel >= SXP.na)
+			SXP.sel = 0;
+		if (U.buttons && live) {
+			if (g_krepeat & KEY_DOWN) SXP.sel = (SXP.sel + 1) % SXP.na;
+			if (g_krepeat & KEY_UP) SXP.sel = (SXP.sel + SXP.na - 1) % SXP.na;
+		}
+		float sa = g_fa;
+		for (int i = 0; i < SXP.na; i++) {
+			const SharePeer *p = &SXP.peers[SXP.avail[i]];
+			float k = f_stagger(SXP.anim, i + 1), ry = cy + i * RH + (1 - k) * 6;
+			g_fa = sa * k;
+			if (i)
+				draw_rect(X + 42, cy + i * RH, W - 48, 1, FA(T.divider));
+			bool hl = (U.buttons && SXP.sel == i) || (live && touch_in(X, ry, W, RH));
+			if (hl)
+				f_hl(X + 4, ry + 2, W - 8, RH - 4, 9, U.buttons && SXP.sel == i);
+			draw_tile_body(X + 10, ry + 6, 24, g_fa);
+			draw_icon(IC_3DS, X + 22, ry + 18, 12, FA(T.text));
+			draw_circle(X + 12, ry + 28, 4.2f, FA(T.surface)), draw_circle(X + 12, ry + 28, 3, FA(T.ok));
+			text_draw_clip(p->name[0] ? p->name : "3DS", X + 42, ry + 3, W - 70, TS_BODY, FA(T.text));
+			text_draw_clip(p->trusted ? _("Disponible · De confianza") : _("Disponible"), X + 42, ry + 19, W - 70, TS_SUB, FA(T.text3));
+			draw_icon(IC_SEND, X + W - 18, ry + RH / 2, 11, FA(T.accent));
+			if (live && (tap(X, ry, W, RH) || (U.buttons && SXP.sel == i && (g_kdown & KEY_A))))
+				pick = SXP.avail[i];
+		}
+		g_fa = sa;
 	}
-	if (!n)
-		SH.om = false;
-	int r = sheet_list(&SH.om, &SH.om_just, &SH.om_anim, &SH.om_sel, title, ic, lab, col, n);
-	if (r >= 0) {
-		int a = act[r], pi = op ? SH.order[SH.om_i] : -1;
-		if (a == 0)
-			SH.level = 1, SH.l[2].sel = 0, share_open_catalog(pi);
-		else if (a == 1)
-			share_set_trusted(pi, !op->trusted);
-		else if (a == 2)
-			share_unpair(pi);
-		else if (a == 3) {
-			char c[8];
-			share_pair(pi, c, sizeof c);
-			SH.pair_seen = 1;
-		} else if (a == 4) {
-			share_request(SH.cat_peer, SH.items[SH.om_i].id);
-			toast_icon(_("Solicitud enviada. La otra consola debe aceptarla."), IC_SEND, T.accent);
-		} else if (a == 5)
-			share_hide(SH.items[SH.om_i].path, !SH.items[SH.om_i].hidden);
-	}
+	g_fa = 1;
+	if (!live)
+		return;
+	if (pick >= 0) {
+		const char *pp[F_MAX];
+		for (int i = 0; i < SXP.n; i++)
+			pp[i] = SXP.paths[i];
+		char m[120];
+		if (share_send_files(pick, pp, SXP.n)) {
+			snprintf(m, sizeof m, _("Enviando a %s"), SXP.peers[pick].name[0] ? SXP.peers[pick].name : "3DS");
+			toast_icon(m, IC_SEND, T.accent);
+			ms_end();
+		} else
+			toast_icon(_("Ya se está enviando algo. Espera a que termine."), IC_CLOSE, T.danger);
+		SXP.open = false;
+	} else if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
+		SXP.open = false;
+	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+	g_touch.up = false;
 }
 
 /* ------------------------------------------------------------ inicio por aplicaciones
@@ -16916,7 +18367,7 @@ static void hm_show(void)
 	hm_load();
 	// las hojas abiertas en una aplicación se cierran: si no, al abrir otra seguirían tapando su entrada sin verse
 	HB.focus = -1;
-	XS.open = QA.open = DVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = TS.open = HS.open = ZS.open = DS.open = TT.open = TT.rs_open = false;
+	XS.open = QA.open = DVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = SXP.open = TS.open = HS.open = ZS.open = DS.open = TT.open = TT.rs_open = false;
 	HM.open = true;
 	HM.fade = 0;
 	HM.page_pos = HM.sel / hm_per_page();
@@ -19856,7 +21307,7 @@ static void draw_bottom(void)
 	u32 kd = g_kdown, kr = g_krepeat;
 	Touch tc = g_touch;
 	bool viewer = U.tab == TAB_FILES && VW.kind;
-	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
+	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || sx_is_open() || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
 	if (overlay) {
 		g_kdown = g_krepeat = 0;
 		memset(&g_touch, 0, sizeof g_touch);
@@ -19918,6 +21369,7 @@ static void draw_bottom(void)
 		vs_draw();
 		ma_draw();
 		mc_draw();
+		sx_draw();
 		ts_draw();
 		hs_draw();
 		xs_draw();
@@ -19946,6 +21398,11 @@ static void draw_bottom(void)
 static void handle_dialog(int ctx, bool ok)
 {
 	WHERE("contestar un diálogo");
+	if (ctx == DLG_SHTRUST) { // el escudo de Compartir: marcar o quitar una consola de las de confianza
+		if (ok)
+			share_set_trusted(SH.trust_peer, SH.trust_on);
+		return;
+	}
 	if (ctx == DLG_SHARE) { // otra consola: vincularse o que le envíe una app (también al decir que no)
 		share_answer(U.dlg_arg, ok);
 		return;

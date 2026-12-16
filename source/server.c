@@ -1696,6 +1696,48 @@ static void h_share(Conn *c, const char *what, bool post)
 			return;
 		}
 		send_file(c, path, who);
+	} else if (!strcmp(what, "offer") && post) { // otra consola ofrece archivos: se le pregunta a esta
+		char oid[24] = "", cnt[12] = "", dirs[12] = "", fl[12] = "", sz[24] = "", nm[200] = "";
+		qget(c->query, "oid", oid, sizeof oid), qget(c->query, "c", cnt, sizeof cnt), qget(c->query, "d", dirs, sizeof dirs);
+		qget(c->query, "f", fl, sizeof fl), qget(c->query, "s", sz, sizeof sz), qget(c->query, "n", nm, sizeof nm);
+		int rid = share_srv_offer(peer, oid, atoi(cnt), atoi(dirs), atoi(fl), strtoull(sz, NULL, 10), nm);
+		if (rid < 0) {
+			resp_err(c, 400, "bad");
+			return;
+		}
+		int n = snprintf(b, sizeof b, "{\"ok\":true,\"rid\":%d}", rid);
+		resp(c, 200, "application/json", b, n, NULL);
+	} else if (!strcmp(what, "offer_st")) {
+		u64 done;
+		char cur[64];
+		int st = share_srv_offer_st(peer, atoi(sr), &done, cur, sizeof cur);
+		Buf jb = {0};
+		buf_printf(&jb, "{\"st\":%d,\"d\":%llu,\"c\":", st, (unsigned long long)done);
+		buf_json_str(&jb, cur);
+		buf_puts(&jb, "}");
+		resp(c, 200, "application/json", jb.p ? jb.p : "{}", jb.p ? jb.len : 2, NULL);
+		free(jb.p);
+	} else if (!strcmp(what, "offer_cancel") && post) {
+		share_srv_offer_cancel(peer, atoi(sr));
+		resp(c, 200, "application/json", "{\"ok\":true}", 11, NULL);
+	} else if (!strcmp(what, "olist")) { // quien recibe pide la lista de lo que esta le envía
+		char oid[24] = "";
+		qget(c->query, "oid", oid, sizeof oid);
+		char *j = share_srv_olist(peer, oid);
+		if (!j) {
+			resp_err(c, 403, "not_allowed");
+			return;
+		}
+		resp(c, 200, "application/json", j, strlen(j), NULL);
+		free(j);
+	} else if (!strcmp(what, "ofile")) {
+		char oid[24] = "", path[300], who[48];
+		qget(c->query, "oid", oid, sizeof oid);
+		if (!share_srv_ofile(peer, oid, atoi(si), path, sizeof path, who, sizeof who)) {
+			resp_err(c, 403, "not_allowed");
+			return;
+		}
+		send_file(c, path, who);
 	} else
 		resp_err(c, 404, "not_found");
 }
