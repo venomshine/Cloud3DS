@@ -12,7 +12,7 @@
 /* Títulos instalados en la SD (juegos y apps; las actualizaciones y DLC van
  * con su juego) y copias de sus partidas, en la carpeta y el formato de
  * Checkpoint (/3ds/Checkpoint/saves/0xXXXXX Nombre/AAAAMMDD-HHMMSS/). Lo del
- * sistema ni se lista. Restaurar una copia no se hace aquí: con Checkpoint. */
+ * sistema ni se lista. Restaurar una copia se hace igual que Checkpoint. */
 
 #define CHECKPOINT_DIR "/3ds/Checkpoint/saves"
 
@@ -26,10 +26,16 @@ typedef struct {
 	char short_en[64]; /* el corto en inglés: el que usa Checkpoint para su carpeta */
 	char pub[64];
 	bool smdh;         /* se pudo leer su nombre e icono */
+	u8   cat;          /* 0 juego, 1 app (lo que se deduce solo: con clasificación por edades es un juego) */
+	u32  play_min;     /* minutos jugados, según el registro de actividad de la consola */
+	u32  play_last;    /* la última vez que se abrió (unix, hora de la consola); 0 nunca */
+	u16  week[7];      /* minutos de esta semana, de lunes a domingo */
 } TitleInfo;
 
 /* los juegos y apps de la SD, por nombre; *out se libera con free */
 int  titles_list(TitleInfo **out);
+/* el tiempo jugado de cada uno (play_min, play_last, week), con el registro de actividad de la consola */
+bool titles_playtime(TitleInfo *t, int n); /* false: no se pudo leer el registro */
 bool title_smdh(u64 tid, u8 *smdh);               /* el SMDH entero (0x36C0 bytes) de un título instalado en la SD */
 bool title_icon(u64 tid, u16 *px48);             /* 48×48 RGB565 */
 bool title_is_self(u64 tid);                     /* Cloud3DS */

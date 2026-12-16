@@ -2620,6 +2620,10 @@ static bool f_is_titles(void);
 static void ml_top(void);
 static void sh_top(void);
 static void hi_top(void);
+static const TitleInfo *tt_selected(void);
+static void tt_colors(const u16 *px);
+static void fmt_play(char *out, size_t n, u32 min);
+static void fmt_last(char *out, size_t n, u32 when);
 static void rl_top(void);
 static void rv_top(void);
 static bool rv_is_open(void);
@@ -2959,8 +2963,10 @@ static void draw_top(void)
 		music_top(1);
 	else if (U.tab == TAB_FILES) {
 		files_top(1);
-		if (f_is_titles())
-			titles_space_bar();
+		if (f_is_titles()) {
+			if (!tt_selected())
+				titles_space_bar();
+		}
 		else
 			sd_bar(1);
 	} else if (U.tab == TAB_SETTINGS && U.page == PAGE_MAIN)
@@ -4888,7 +4894,67 @@ static void sr_close(void)
 
 int g_app_now; // (para el registro del vigilante)
 static char FILES_LAST[512] = "/"; // la última carpeta de Archivos
-static bool TI_by_size; // Títulos: ordenados por tamaño (si no, por nombre)
+// Títulos, como una biblioteca: Juegos o Apps (o Todo) y el orden (los últimos jugados, por nombre o por tamaño)
+enum { LB_GAMES, LB_APPS, LB_ALL };
+enum { LS_RECENT, LS_NAME, LS_SIZE, LS_N };
+static struct {
+	int cat, sort;
+	float seg; // dónde está la pastilla del control (se desliza al cambiar)
+} LB;
+// lo que se movió a mano de Juegos a Apps (o al revés): se recuerda en la SD
+#define LB_CAT_FILE "/3ds/i3DS/categorias.txt"
+#define LBO_MAX 256
+static struct {
+	u64 tid;
+	u8 cat;
+} LBO[LBO_MAX];
+static int LBO_n = -1; // -1: sin leer todavía
+
+static void lbo_load(void)
+{
+	LBO_n = 0;
+	FILE *f = fopen("sdmc:" LB_CAT_FILE, "r");
+	if (!f)
+		return;
+	char ln[64];
+	while (LBO_n < LBO_MAX && fgets(ln, sizeof ln, f)) {
+		unsigned long long tid;
+		int c;
+		if (sscanf(ln, "%llx %d", &tid, &c) == 2 && (c == 0 || c == 1))
+			LBO[LBO_n].tid = tid, LBO[LBO_n++].cat = (u8)c;
+	}
+	fclose(f);
+}
+
+static int lb_cat_of(int i)
+{
+	if (LBO_n < 0)
+		lbo_load();
+	for (int k = 0; k < LBO_n; k++)
+		if (LBO[k].tid == TI[i].tid)
+			return LBO[k].cat;
+	return TI[i].cat;
+}
+
+static void lb_cat_set(u64 tid, int cat)
+{
+	if (LBO_n < 0)
+		lbo_load();
+	int k = 0;
+	while (k < LBO_n && LBO[k].tid != tid)
+		k++;
+	if (k == LBO_n && LBO_n < LBO_MAX)
+		LBO_n++;
+	if (k < LBO_n)
+		LBO[k].tid = tid, LBO[k].cat = (u8)cat;
+	fsx_mkdirs("/3ds/i3DS");
+	FILE *f = fopen("sdmc:" LB_CAT_FILE, "w");
+	if (!f)
+		return;
+	for (int j = 0; j < LBO_n; j++)
+		fprintf(f, "%016llX %d\n", (unsigned long long)LBO[j].tid, LBO[j].cat);
+	fclose(f);
+}
 
 // la lista de títulos se lee en su hilo (leer el nombre de cada uno lleva su tiempo): mientras, se ve la anterior
 static struct {
@@ -4897,12 +4963,15 @@ static struct {
 	bool run, again;
 	TitleInfo *res;
 	int n;
+	bool play_ok;
 } TL;
+static bool TI_play_ok; // se pudo leer el registro de actividad (si no, el tiempo jugado no se muestra)
 
 static void tl_thread(void *arg)
 {
 	(void)arg;
 	TL.n = titles_list(&TL.res);
+	TL.play_ok = TL.n > 0 && titles_playtime(TL.res, TL.n);
 	TL.done = true;
 }
 
@@ -4926,18 +4995,32 @@ static int f_cmp_size_desc(const void *a, const void *b)
 	const FEnt *x = a, *y = b;
 	return x->size < y->size ? 1 : x->size > y->size ? -1 : strcasecmp(x->name, y->name);
 }
+// los últimos jugados primero; los que nunca, después y por nombre
+static int f_cmp_recent(const void *a, const void *b)
+{
+	const FEnt *x = a, *y = b;
+	u32 p = x->tid < (u32)TI_n ? TI[x->tid].play_last : 0, q = y->tid < (u32)TI_n ? TI[y->tid].play_last : 0;
+	return p < q ? 1 : p > q ? -1 : strcasecmp(x->name, y->name);
+}
+
 static void ti_fill(void)
 {
 	F.n = 0;
+	F.chips_on = false;
 	for (int i = 0; i < TI_n && F.n < F_MAX; i++) {
+		if (LB.cat != LB_ALL && lb_cat_of(i) != LB.cat)
+			continue;
 		FEnt *e = &F.e[F.n++];
 		memset(e, 0, sizeof *e);
 		util_strlcpy(e->name, TI[i].title, sizeof e->name);
 		e->size = TI[i].size + TI[i].upd_size + TI[i].dlc_size;
 		e->tid = (u32)i;
+		e->mtime = TI[i].tid; // (las miniaturas se guardan por nombre y fecha: dos juegos con el mismo nombre, cada uno el suyo)
 	}
-	if (TI_by_size) // los que más ocupan, primero
+	if (LB.sort == LS_SIZE) // los que más ocupan, primero
 		qsort(F.e, F.n, sizeof *F.e, f_cmp_size_desc);
+	else if (LB.sort == LS_RECENT && TI_play_ok)
+		qsort(F.e, F.n, sizeof *F.e, f_cmp_recent);
 	F.err = F.missing = false;
 	f_build_view();
 }
@@ -7340,6 +7423,7 @@ static struct {
 	u64 last;
 	u64 info_tid;
 	s64 ext;        // cuánto ocupan sus datos extra (-1: no tiene)
+	u32 c1, c2;     // los colores de su icono (el fondo de arriba se tiñe con ellos)
 	// «Restaurar una copia»: sus copias, de la más nueva a la más vieja
 	bool rs_open, rs_just;
 	float rs_anim;
@@ -7485,9 +7569,38 @@ static bool tt_sync(const TitleInfo *t)
 			tex_from_rgb565(&TT.icon, r.px, 48, 48);
 		else
 			tex_free(&TT.icon);
+		tt_colors(r.icon ? r.px : NULL);
 	}
 	TT.info_tid = t->tid, TT.copies = r.copies, TT.last = r.last, TT.ext = r.ext;
 	return true;
+}
+
+// los dos colores que más se ven en el icono (arriba y abajo), con más peso lo que tiene color: como el arte de Steam
+static void tt_colors(const u16 *px)
+{
+	TT.c1 = TT.c2 = T.accent;
+	if (!px)
+		return;
+	for (int half = 0; half < 2; half++) {
+		float r = 0, g = 0, b = 0, w = 0;
+		for (int y = half * 24; y < half * 24 + 24; y++)
+			for (int x = 0; x < 48; x++) {
+				u16 p = px[y * 48 + x];
+				float pr = ((p >> 11) & 31) / 31.0f, pg = ((p >> 5) & 63) / 63.0f, pb = (p & 31) / 31.0f;
+				float mx = fmaxf(pr, fmaxf(pg, pb)), mn = fminf(pr, fminf(pg, pb)), k = (mx - mn) * (mx - mn) + 0.002f;
+				r += pr * k, g += pg * k, b += pb * k, w += k;
+			}
+		r /= w, g /= w, b /= w;
+		float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
+		if (mx - mn < 0.08f) // casi gris: el de acento
+			continue;
+		float boost = 0.85f / fmaxf(mx, 0.01f); // con luz, sin pasarse
+		u32 c = C2D_Color32((u8)fminf(255, r * boost * 255), (u8)fminf(255, g * boost * 255), (u8)fminf(255, b * boost * 255), 255);
+		if (half == 0)
+			TT.c1 = TT.c2 = c;
+		else
+			TT.c2 = c;
+	}
 }
 
 static const TitleInfo *tt_selected(void)
@@ -7565,12 +7678,14 @@ static void tt_draw(void)
 		TT.open = TT.rs_open = false;
 	bool rdy = tt_sync(t); // cuántas copias tiene y sus datos extra (la pantalla de arriba usa lo mismo)
 	// «Restaurar una copia» solo si las hay; liberar espacio, por partes; Cloud3DS no se desinstala a sí mismo
-	IconId ic[6];
-	const char *lab[6];
-	u32 col[6];
-	int act[6], n = 0;
+	IconId ic[7];
+	const char *lab[7];
+	u32 col[7];
+	int act[7], n = 0;
 	static char l_upd[80], l_dlc[80], l_ext[80];
 	bool self = t && title_is_self(t->tid);
+	int tcat = t ? lb_cat_of((int)(t - TI)) : 0;
+	ic[n] = IC_GRID, lab[n] = tcat == LB_APPS ? _("Mover a Juegos") : _("Mover a Apps"), col[n] = T.text, act[n++] = 6;
 	ic[n] = IC_DOWNLOAD, lab[n] = _("Hacer copia de seguridad"), col[n] = T.ok, act[n++] = 0;
 	if (rdy && TT.copies > 0)
 		ic[n] = IC_CLOCK, lab[n] = _("Restaurar una copia"), col[n] = T.text, act[n++] = 1;
@@ -7617,6 +7732,22 @@ static void tt_draw(void)
 		return;
 	r = act[r];
 	U.dlg_arg = (int)(t - TI);
+	if (r == 6) { // a la otra categoría (se recuerda); en la lista se sigue viendo el de al lado
+		u64 tid = t->tid;
+		int to = tcat == LB_APPS ? LB_GAMES : LB_APPS;
+		lb_cat_set(tid, to);
+		char m[120];
+		snprintf(m, sizeof m, to == LB_APPS ? _("«%s» ahora está en Apps") : _("«%s» ahora está en Juegos"), t->title);
+		toast_icon(m, IC_CHECK, T.ok);
+		if (LB.cat != LB_ALL) {
+			int keep = F.sel;
+			ti_fill();
+			F.sel = keep < F.nv ? keep : F.nv - 1;
+			if (F.sel < 0)
+				F.sel = 0;
+		}
+		return;
+	}
 	if (r == 3 || r == 4) {
 		char msg[300], sz[24];
 		util_fmt_size(sz, sizeof sz, r == 3 ? t->upd_size : t->dlc_size);
@@ -7660,10 +7791,10 @@ static void titles_top(float a)
 {
 	const TitleInfo *t = tt_selected();
 	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
 	const float X = CARD_X + 14, W = CARD_W - 28;
 	if (!t) { // nada elegido: en qué se va el espacio de la SD
+		draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
+		draw_surface(CARD_X, y0, CARD_W, h, 16, a);
 		u64 g = 0, up = 0, dl = 0, fr = 0, tot = 0;
 		for (int i = 0; i < TI_n; i++)
 			g += TI[i].size, up += TI[i].upd_size, dl += TI[i].dlc_size;
@@ -7698,61 +7829,97 @@ static void titles_top(float a)
 		text_draw_right(_("Elige un título para gestionarlo"), X + W, y0 + h - 22, TS_SUB, col_alpha(T.text3, a));
 		return;
 	}
+	// uno elegido, como su página en Steam: solo información (arriba no se toca; Jugar y Opciones están abajo)
+	(void)X, (void)W, (void)h;
 	bool rdy = tt_sync(t);
-	const float IS = h - 20;
-	float px = X - 4, py = y0 + 10;
-	draw_rrect(px, py, IS, IS, 12, col_alpha(T.surface2, a));
-	if (rdy && TT.icon.ok)
-		draw_texture(&TT.icon, px + (IS - 72) / 2, py + (IS - 72) / 2, 72, 72, a);
+	// el fondo, teñido con los colores del icono y que se funde con el de la app
+	float ga = (T.dark ? 0.34f : 0.26f) * a;
+	draw_halo_col(96, 70, 190, col_alpha(TT.c1, ga));
+	draw_halo_col(250, 40, 150, col_alpha(TT.c2, ga * 0.7f));
+	draw_grad_v(0, 90, TOP_W, 110, col_alpha(T.bg, 0), col_alpha(T.bg, a));
+	draw_rect(0, 200, TOP_W, SCR_H - 200, col_alpha(T.bg, a));
+	const float S = 84, x = 26, y = y0 + 2, tx = x + S + 20, tw = TOP_W - 18 - tx;
+	ui_tile(rdy && TT.icon.ok ? &TT.icon : NULL, IC_GAMEPAD, x, y, S, a);
+	// JUEGO · EDITOR, el nombre, la versión y lo que tiene (DLC, copias)
+	char caps[120], up[72], v[160], b1[40], b2[40];
+	int k = 0;
+	for (const char *p = t->pub; *p && k < (int)sizeof up - 1; p++)
+		up[k++] = (*p >= 'a' && *p <= 'z') ? *p - 32 : *p;
+	up[k] = 0;
+	const char *kind = lb_cat_of((int)(t - TI)) == LB_APPS ? _("APP") : _("JUEGO");
+	if (up[0])
+		snprintf(caps, sizeof caps, "%s · %s", kind, up);
 	else
-		draw_icon(IC_GAMEPAD, px + IS / 2, py + IS / 2, 38, col_alpha(T.ok, a));
-	float rx = px + IS + 14, rw = X + W - rx, y = py + 1;
-	text_draw_clip(t->title, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 2;
-	if (t->pub[0]) {
-		text_draw_clip(t->pub, rx, y, rw, TS_SUB, col_alpha(T.text2, a));
-		y += 15;
-	}
-	y += 3;
-	float by = y0 + h - 10 - text_lineh(TS_SUB);
-	g_info_ymax = by - 4;
-	char v[160], b1[24], b2[24];
+		util_strlcpy(caps, kind, sizeof caps);
+	text_draw_clip(caps, tx, y + 2, tw, TS_CAPS, col_alpha(T.text3, a));
+	g_clip_ell = true;
+	text_draw_clip(t->title, tx, y + 15, tw, 0.72f, col_alpha(T.text, a));
+	g_clip_ell = false;
 	ver_text(t->has_upd ? t->upd_version : t->version, b1, sizeof b1);
-	if (t->has_upd)
-		snprintf(v, sizeof v, _("%s · actualización instalada"), b1);
-	else
-		util_strlcpy(v, b1, sizeof v);
-	y = info_row(rx, y, rw, _("Versión"), v, T.text2, a);
-	util_fmt_size(b1, sizeof b1, t->size + t->upd_size + t->dlc_size);
-	if (t->upd_size || t->dlc_size) {
-		util_fmt_size(b2, sizeof b2, t->size);
-		snprintf(v, sizeof v, _("%s (juego %s)"), b1, b2);
-	} else
-		util_strlcpy(v, b1, sizeof v);
-	y = info_row(rx, y, rw, _("Tamaño"), v, T.text2, a);
-	if (!rdy)
-		util_strlcpy(v, "…", sizeof v);
-	else if (TT.copies) {
-		f_fmt_date(b1, sizeof b1, TT.last);
-		snprintf(v, sizeof v, TT.copies == 1 ? _("1 · %s") : _("%d · última: %s"), TT.copies, b1);
-	} else
-		util_strlcpy(v, _("Ninguna"), sizeof v);
-	y = info_row(rx, y, rw, _("Copias"), v, rdy && TT.copies ? T.text2 : T.text3, a);
+	snprintf(v, sizeof v, t->has_upd ? _("Versión %s · actualizada") : _("Versión %s"), b1);
+	text_draw_clip(v, tx, y + 43, tw, TS_BODY, col_alpha(T.text2, a));
+	float cx = tx;
 	if (t->dlc) {
-		util_fmt_size(b1, sizeof b1, t->dlc_size);
-		snprintf(v, sizeof v, t->dlc == 1 ? _("1 contenido · %s") : _("%d contenidos · %s"), t->dlc, b1);
-		y = info_row(rx, y, rw, _("DLC"), v, T.text2, a);
+		snprintf(b1, sizeof b1, "%d DLC", t->dlc);
+		cx += ui_chip(cx, y + 66, b1, IC_GEM, true, T.text, 0, true, a) + 6;
 	}
-	if (rdy && TT.ext > 0) {
-		util_fmt_size(b1, sizeof b1, (u64)TT.ext);
-		y = info_row(rx, y, rw, _("Datos extra"), b1, T.text2, a);
+	if (rdy && TT.copies) {
+		snprintf(b2, sizeof b2, TT.copies == 1 ? _("1 copia de la partida") : _("%d copias de la partida"), TT.copies);
+		if (cx + ui_chip(0, 0, b2, IC_DUP, true, 0, 0, false, a) <= TOP_W - 18)
+			ui_chip(cx, y + 66, b2, IC_DUP, true, T.text, 0, true, a);
 	}
-	snprintf(v, sizeof v, "%016llX", (unsigned long long)t->tid);
-	y = info_row(rx, y, rw, _("ID"), v, T.text3, a);
-	g_info_ymax = 1e9f;
-	char hint[64];
-	snprintf(hint, sizeof hint, "%s %s", GLYPH_A, _("Opciones"));
-	text_draw_right(hint, X + W, by, TS_SUB, col_alpha(T.text2, a));
+	// TIEMPO DE JUEGO | ÚLTIMA VEZ | TAMAÑO
+	const float sy = 134, sh = 48, sx = 26, sw = TOP_W - 52, cw = sw / 3;
+	draw_shadow(sx, sy + 3, sw, sh, 14, col_alpha(T.shadow, a));
+	draw_surface(sx, sy, sw, sh, 14, a);
+	char c0[40], c1[40], c2[40];
+	if (!TI_play_ok)
+		util_strlcpy(c0, "—", sizeof c0), util_strlcpy(c1, "—", sizeof c1);
+	else if (!t->play_last && !t->play_min)
+		util_strlcpy(c0, _("Sin jugar"), sizeof c0), util_strlcpy(c1, "—", sizeof c1);
+	else {
+		fmt_play(c0, sizeof c0, t->play_min);
+		fmt_last(c1, sizeof c1, t->play_last);
+	}
+	util_fmt_size(c2, sizeof c2, t->size + t->upd_size + t->dlc_size);
+	const char *ck[3] = {_("TIEMPO DE JUEGO"), _("ÚLTIMA VEZ"), _("TAMAÑO")};
+	const char *cv[3] = {c0, c1, c2};
+	for (int i = 0; i < 3; i++) {
+		float mx = sx + i * cw + cw / 2;
+		text_draw_center_clip(ck[i], mx, sy + 9, cw - 12, TS_CAPS, col_alpha(T.text3, a));
+		text_draw_center_clip(cv[i], mx, sy + 21, cw - 12, 0.52f, col_alpha(T.text, a));
+		if (i)
+			draw_rect(sx + i * cw, sy + 10, 1, 28, col_alpha(T.divider, a));
+	}
+	// esta semana, de lunes a domingo, en barritas (como la actividad de Steam)
+	const float by = 196;
+	text_draw(_("ESTA SEMANA"), sx, by + 2, TS_CAPS, col_alpha(T.text3, a));
+	if (!TI_play_ok) {
+		text_draw(_("Sin el registro de actividad"), sx, by + 14, TS_BODY, col_alpha(T.text3, a));
+		return;
+	}
+	u32 wk = 0, top = 1;
+	for (int i = 0; i < 7; i++)
+		wk += t->week[i], top = t->week[i] > top ? t->week[i] : top;
+	if (wk)
+		fmt_play(b1, sizeof b1, wk);
+	else
+		util_strlcpy(b1, _("Nada todavía"), sizeof b1);
+	text_draw(b1, sx, by + 14, TS_BODY, col_alpha(wk ? T.text : T.text3, a));
+	time_t now = time(NULL);
+	struct tm tm;
+	gmtime_r(&now, &tm);
+	int today = (tm.tm_wday + 6) % 7;
+	const char *dl[7] = {_("L"), _("M"), _("X"), _("J"), _("V"), _("S"), _("D")};
+	const float gx = TOP_W - 26 - 7 * 22;
+	for (int i = 0; i < 7; i++) {
+		float bx = gx + i * 22 + 6, bh = 24.0f * t->week[i] / top;
+		if (bh >= 3)
+			draw_rrect_vgrad(bx, by + 26 - bh, 10, bh, 3, col_alpha(T.text, a), col_alpha(T.text2, a));
+		else
+			draw_rrect(bx, by + 24, 10, 2, 1, col_alpha(T.divider, a));
+		text_draw_center(dl[i], bx + 5, by + 29, 0.32f, col_alpha(i == today ? T.text : T.text3, a));
+	}
 }
 
 // papelera: recuperar o borrar del todo el elemento elegido
@@ -10720,6 +10887,229 @@ static void cq_tick(void)
 static const char *ap_name(int i);
 // ¿en la carpeta con la que se abrió la aplicación? (Archivos: la raíz de la SD)
 static bool f_app_root(void) { return !strcmp(F.path, U.app_root[0] ? U.app_root : "/"); }
+// ---- Títulos como una biblioteca (como Steam): Juegos | Apps, cuánto se ha jugado y Jugar
+static void fmt_play(char *out, size_t n, u32 min)
+{
+	if (min < 60)
+		snprintf(out, n, _("%u min"), (unsigned)min);
+	else if (min % 60 == 0)
+		snprintf(out, n, _("%u h"), (unsigned)(min / 60));
+	else
+		snprintf(out, n, _("%u h %02u min"), (unsigned)(min / 60), (unsigned)(min % 60));
+}
+
+static void fmt_last(char *out, size_t n, u32 when)
+{
+	long d = (long)(time(NULL) / 86400) - (long)(when / 86400);
+	if (d <= 0)
+		util_strlcpy(out, _("Hoy"), n);
+	else if (d == 1)
+		util_strlcpy(out, _("Ayer"), n);
+	else if (d < 7)
+		snprintf(out, n, _("Hace %d días"), (int)d);
+	else
+		util_fmt_when(out, n, when);
+}
+
+// elige en la lista el que tiene ese ID (o el primero)
+static void lb_select_tid(u64 tid)
+{
+	F.sel = 0;
+	for (int i = 0; i < F.nv; i++)
+		if (F.v[i].kind == FV_ITEM && F.e[F.v[i].idx].tid < (u32)TI_n && TI[F.e[F.v[i].idx].tid].tid == tid) {
+			F.sel = i;
+			break;
+		}
+	while (F.sel < F.nv - 1 && F.v[F.sel].kind != FV_ITEM)
+		F.sel++;
+}
+
+static void lb_set_cat(int c)
+{
+	if (c == LB.cat)
+		return;
+	LB.cat = c;
+	ti_fill();
+	lb_select_tid(0);
+	F.off = F.target = 0;
+	sfx_play(SFX_MOVE);
+}
+
+// Jugar: i3DS se cierra y el sistema abre el juego (al salir de él se vuelve al menú HOME)
+static void lb_play(const TitleInfo *t)
+{
+	if (title_is_self(t->tid))
+		toast_icon(_("Ya estás en i3DS"), IC_INFO, T.text2);
+	else if (envIsHomebrew())
+		toast_icon(_("Para abrir juegos desde aquí, i3DS tiene que estar instalada como CIA"), IC_INFO, T.warn);
+	else if (xfer_active() || dl_active() || ins_busy() || upd_busy())
+		toast_icon(_("Espera a que termine lo que está en marcha"), IC_INFO, T.warn);
+	else {
+		util_log("jugar a %016llX", (unsigned long long)t->tid);
+		aptSetChainloader(t->tid, MEDIATYPE_SD);
+		U.quit = true;
+	}
+}
+
+static bool lb_btn(float x, float y, float w, float h, const char *glyph, const char *label, u32 fg, u32 bg)
+{
+	bool p = touch_in(x, y, w, h);
+	draw_button_body(x, y, w, h, 12, bg, p, 1);
+	if (!(((bg >> 24) & 0xFF) > 200))
+		draw_rrect_outline(x, y, w, h, 12, 1, col_alpha(fg, 0.28f));
+	char t[96];
+	snprintf(t, sizeof t, "%s %s", glyph, label);
+	text_draw_center_clip(t, x + w / 2, y + (h - text_lineh(TS_BODY)) / 2, w - 12, TS_BODY, fg);
+	return !g_dialog.open && tap(x, y, w, h);
+}
+
+static void lb_body(void)
+{
+	int ng = 0, na = 0;
+	for (int i = 0; i < TI_n; i++)
+		lb_cat_of(i) == LB_APPS ? na++ : ng++;
+	// Juegos | Apps, como el control segmentado de iOS; «Todo», discreto a la derecha (L y R pasan de uno a otro)
+	const float SX = 12, SY = VIEW_Y + 2, SW = 228, SH = 26, cw = SW / 2;
+	LB.seg = approach(LB.seg, LB.cat == LB_APPS ? 1 : 0, g_a11y.reduce_motion ? 60 : 16);
+	draw_rrect(SX, SY, SW, SH, SH / 2, T.dark ? T.surface2 : col_hex(0xE5E5EA));
+	if (LB.cat != LB_ALL) {
+		float px = SX + 2 + LB.seg * cw;
+		draw_shadow(px, SY + 3, cw - 4, SH - 4, 11, col_alpha(T.shadow, 0.6f));
+		draw_rrect_vgrad(px, SY + 2, cw - 4, SH - 4, 11, T.dark ? col_hex(0x48484A) : col_hex(0xFFFFFF), T.dark ? col_hex(0x3A3A3C) : col_hex(0xFFFFFF));
+	}
+	const char *sl[2] = {_("Juegos"), _("Apps")};
+	const int sc[2] = {ng, na};
+	for (int k = 0; k < 2; k++) {
+		char nb[12];
+		snprintf(nb, sizeof nb, "%d", sc[k]);
+		float lw = text_width(sl[k], TS_SUB), nw = text_width(nb, TS_CAPS), tx = SX + k * cw + cw / 2 - (lw + 5 + nw) / 2;
+		text_draw(sl[k], tx, SY + SH / 2 - text_lineh(TS_SUB) / 2, TS_SUB, LB.cat == k ? T.text : T.text2);
+		text_draw(nb, tx + lw + 5, SY + SH / 2 - text_lineh(TS_CAPS) / 2 + 0.5f, TS_CAPS, T.text3);
+		if (!g_dialog.open && tap(SX + k * cw, SY - 3, cw, SH + 6))
+			lb_set_cat(k);
+	}
+	char all[40];
+	snprintf(all, sizeof all, _("Todo · %d"), TI_n);
+	float aw = text_width(all, TS_SUB), ax = BOT_W - 24 - aw;
+	u32 acol = LB.cat == LB_ALL ? MU_ACC : T.text3;
+	text_draw(all, ax, SY + SH / 2 - text_lineh(TS_SUB) / 2, TS_SUB, acol);
+	draw_icon(IC_CHEV_RIGHT, BOT_W - 18, SY + SH / 2, 9, acol);
+	if (!g_dialog.open && tap(ax - 8, SY - 3, BOT_W - ax + 8, SH + 6))
+		lb_set_cat(LB_ALL);
+	if (U.buttons && !g_dialog.open && (g_kdown & (KEY_L | KEY_R))) {
+		lb_set_cat((LB.cat + ((g_kdown & KEY_R) ? 1 : 2)) % 3);
+		g_kdown &= ~(KEY_L | KEY_R);
+	}
+	// las filas: las de F.v (el elegido es F.sel, el mismo que usan la pantalla de arriba y las Opciones)
+	static short rows[F_MAX];
+	int n = 0, cur = -1;
+	for (int i = 0; i < F.nv && n < F_MAX; i++)
+		if (F.v[i].kind == FV_ITEM) {
+			if (i == F.sel)
+				cur = n;
+			rows[n++] = (short)i;
+		}
+	if (n && cur < 0)
+		cur = 0, F.sel = rows[0];
+	const float Y0 = VIEW_Y + 36, BY = SCR_H - 46, RH = 40, CX = 12, CW = BOT_W - 24, vh = BY - 6 - Y0;
+	if (!n) {
+		if (tl_loading())
+			text_draw_center(_("Leyendo los títulos instalados…"), BOT_W / 2, Y0 + 50, TS_BODY, T.text3);
+		else if (LB.cat == LB_ALL || !TI_n)
+			empty_state(IC_GAMEPAD, _("No hay juegos ni apps instalados en la SD"), _("Lo que instales aparecerá aquí."));
+		else
+			empty_state(IC_GAMEPAD, LB.cat == LB_APPS ? _("Aquí no hay apps") : _("Aquí no hay juegos"),
+			            _("Puedes mover un título a esta categoría desde sus Opciones."));
+		return;
+	}
+	// desplazamiento: con el dedo, o siguiendo al elegido
+	float total = n * RH, max = fmaxf(0, total + 6 - vh);
+	if (g_touch.held && g_touch.drag && g_touch.sy >= Y0 && g_touch.sy < BY) {
+		F.target -= g_touch.y - g_touch.py;
+		F.off = F.target;
+	}
+	if (U.buttons && !g_dialog.open) {
+		int was = cur;
+		if (g_krepeat & KEY_DOWN)
+			cur = cur + 1 < n ? cur + 1 : cur;
+		if ((g_krepeat & KEY_UP) && !(cur == 0 && hdr_enter()))
+			cur = cur > 0 ? cur - 1 : 0;
+		if (cur != was) {
+			F.sel = rows[cur];
+			if (cur * RH < F.target)
+				F.target = cur * RH;
+			if ((cur + 1) * RH + 6 > F.target + vh)
+				F.target = (cur + 1) * RH + 6 - vh;
+		}
+	}
+	F.target = clampf(F.target, 0, max);
+	F.off = approach(F.off, F.target, 18);
+	gfx_clip(0, Y0 - 4, BOT_W, BY - (Y0 - 4));
+	bool inview = g_touch.sy >= Y0 && g_touch.sy < BY;
+	float ty = Y0 - F.off;
+	draw_shadow(CX, ty + 3, CW, total, 14, T.shadow);
+	draw_surface(CX, ty, CW, total, 14, 1);
+	bool opts = false;
+	for (int r = 0; r < n; r++) {
+		float y = ty + r * RH;
+		if (y + RH < Y0 - 4 || y > BY)
+			continue;
+		int idx = F.v[rows[r]].idx;
+		const FEnt *e = &F.e[idx];
+		const TitleInfo *t = e->tid < (u32)TI_n ? &TI[e->tid] : NULL;
+		bool press = inview && touch_in(CX, y, CW, RH), on = r == cur;
+		if (press || on)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (on)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 1.5f, U.buttons ? T.accent : col_alpha(T.text, 0.25f));
+		if (r && !on && !press && r - 1 != cur)
+			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
+		Texture *tx = (Texture *)th_get(idx);
+		ui_tile(tx, IC_GAMEPAD, CX + 10, y + (RH - 28) / 2, 28, 1);
+		char sub[96], a1[40], a2[40];
+		if (!t)
+			sub[0] = 0;
+		else if (!TI_play_ok)
+			util_fmt_size(sub, sizeof sub, t->size + t->upd_size + t->dlc_size);
+		else if (!t->play_last && !t->play_min)
+			util_strlcpy(sub, _("Sin jugar todavía"), sizeof sub);
+		else {
+			fmt_play(a1, sizeof a1, t->play_min);
+			fmt_last(a2, sizeof a2, t->play_last);
+			snprintf(sub, sizeof sub, "%s · %s", a1, a2);
+		}
+		g_clip_ell = !on;
+		text_draw_clip(e->name, 58, y + 4, CX + CW - 30 - 58, TS_BODY, T.text);
+		text_draw_clip(sub, 58, y + 21, CX + CW - 30 - 58, TS_SUB, T.text3);
+		g_clip_ell = false;
+		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
+		if (inview && !g_dialog.open && tap(CX, y, CW, RH)) { // tocar elige; tocar el elegido, sus Opciones
+			if (on)
+				opts = true;
+			else
+				cur = r, F.sel = rows[r];
+		}
+	}
+	gfx_clip_off();
+	// al pie, siempre a mano: Jugar (A) y Opciones (X) del elegido
+	draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
+	draw_rect(0, BY, BOT_W, SCR_H - BY, T.bg);
+	draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
+	const float bw = (BOT_W - 32 - 10) / 2;
+	bool play = lb_btn(16, BY + 4, bw, 36, GLYPH_A, _("Jugar"), T.on_fill, T.fill);
+	opts |= lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Opciones"), T.text, T.surface2);
+	if (U.buttons && !g_dialog.open) {
+		play |= (g_kdown & KEY_A) != 0;
+		opts |= (g_kdown & KEY_X) != 0;
+		g_kdown &= ~(KEY_A | KEY_X);
+	}
+	const TitleInfo *t = tt_selected();
+	if (t && play)
+		lb_play(t);
+	else if (t && opts)
+		TT.open = TT.just = true, TT.sel = 0;
+}
+
 static void tab_files(void)
 {
 	if (!F.e)
@@ -10779,24 +11169,26 @@ static void tab_files(void)
 			g_kdown &= ~KEY_B;
 			return;
 		}
-	} else if (F.titles) { // instalados: atrás a la raíz y, a la derecha, cuántos y cuánto ocupan
-		tab_header_w(nm, !root, 130);
-		u64 tot = 0;
-		for (int i = 0; i < TI_n; i++)
-			tot += TI[i].size + TI[i].upd_size + TI[i].dlc_size;
-		char c[64], sz[24];
-		util_fmt_size(sz, sizeof sz, tot);
-		snprintf(c, sizeof c, TI_n == 1 ? _("1 título · %s") : _("%d títulos · %s"), TI_n, sz);
-		// el orden: por nombre o por tamaño (tocándolo o con Y)
-		const char *ord = TI_by_size ? _("Por tamaño") : _("Por nombre");
-		float ow = text_width(ord, TS_SUB) + 20, ox = BOT_W - 10 - ow;
-		draw_rrect(ox, 6, ow, 20, 10, touch_in(ox, 4, ow, 24) ? T.surface2 : T.surface);
-		text_draw_center(ord, ox + ow / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, MU_ACC);
-		text_draw_right(c, ox - 8, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text3);
-		if (!g_dialog.open && (hdr_hit(ox, 6, ow, 20) || (U.buttons && (g_kdown & KEY_Y) && !TT.open && !TT.rs_open))) {
-			TI_by_size = !TI_by_size;
+	} else if (F.titles) { // la biblioteca: atrás (o al inicio) y, a la derecha, el orden
+		tab_header_w(_("Biblioteca"), !root, 150);
+		// el orden: los últimos jugados, por nombre o por tamaño (tocándolo o con Y)
+		const char *ORD[LS_N] = {_("Recientes"), _("Por nombre"), _("Por tamaño")};
+		const char *ord = ORD[LB.sort == LS_RECENT && !TI_play_ok && !tl_loading() ? LS_NAME : LB.sort];
+		float ow = text_width(ord, TS_SUB) + 32, ox = BOT_W - 8 - ow;
+		draw_rrect(ox, 5, ow, 22, 11, touch_in(ox, 0, ow, VIEW_Y) ? T.surface2 : T.dark ? T.surface2 : 0xFFFFFFFF);
+		if (!T.dark)
+			draw_rrect_outline(ox, 5, ow, 22, 11, 1, RGBA(0, 0, 0, 30));
+		draw_icon(IC_SORT, ox + 12, 16, 10, T.text);
+		text_draw(ord, ox + 21, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text);
+		if (!g_dialog.open && (hdr_hit(ox, 5, ow, 22) || (U.buttons && (g_kdown & KEY_Y) && !TT.open && !TT.rs_open))) {
+			LB.sort = (LB.sort + 1) % LS_N;
+			if (LB.sort == LS_RECENT && !TI_play_ok) // sin el registro de actividad no hay «Recientes»
+				LB.sort = LS_NAME;
 			g_kdown &= ~KEY_Y;
-			f_load("@titles");
+			const TitleInfo *k = tt_selected();
+			u64 keep = k ? k->tid : 0;
+			ti_fill();
+			lb_select_tid(keep);
 			return;
 		}
 		if (root && !g_dialog.open && U.buttons && (g_kdown & KEY_B)) { // abierta desde el inicio: B, al inicio
@@ -10809,6 +11201,8 @@ static void tab_files(void)
 			g_kdown &= ~KEY_B;
 			return;
 		}
+		lb_body();
+		return;
 	} else if (F.trash) { // papelera: atrás a la raíz y «Vaciar»
 		tab_header(nm, !root);
 		if (F.n) {
@@ -14260,7 +14654,7 @@ static const char *ap_desc(int i)
 {
 	switch (i) {
 	case AP_FILES: return _("La tarjeta SD: carpetas, capturas, fotos, CIA, homebrew, partidas y papelera.");
-	case AP_TITLES: return _("Juegos y aplicaciones instalados: cuánto ocupan, actualizaciones, DLC, datos extra, copias de la partida y desinstalación.");
+	case AP_TITLES: return _("Tus juegos y apps, como una biblioteca: el tiempo que has jugado, Jugar, copias de la partida y desinstalación.");
 	case AP_CONNECT: return _("Transfiere archivos con el móvil o el ordenador desde el navegador, con un código QR. Incluye la actividad y los dispositivos vinculados.");
 	case AP_DL: return _("Descarga archivos desde un enlace o un código QR y consulta los archivos descargados (carpeta /Downloads). Los CIA se instalan durante la descarga.");
 	case AP_CLOUD:
@@ -17449,6 +17843,7 @@ static void tl_poll(void)
 	u64 keep = s ? s->tid : 0;
 	free(TI);
 	TI = TL.res, TI_n = TL.n < 0 ? 0 : TL.n;
+	TI_play_ok = TL.play_ok;
 	TL.res = NULL;
 	if (TL.again) {
 		TL.again = false;

@@ -48,6 +48,34 @@ static void smdh_text(const u8 *smdh, int lang, int off, char *out, size_t n)
 	util_utf16_to_utf8(out, n, tmp, max);
 }
 
+static bool has_text(const char *s, const char *w)
+{
+	size_t n = strlen(w);
+	for (; *s; s++)
+		if (!strncasecmp(s, w, n))
+			return true;
+	return false;
+}
+
+/* ¿juego o app? Las apps oficiales que no son juegos (vídeo, Pokémon Bank…) van por su nombre; de lo demás,
+ * lo que tiene clasificación por edades es un juego y lo que no (casi todo el homebrew), una app */
+static u8 guess_cat(const TitleInfo *t, const u8 *smdh)
+{
+	static const char *const APPS[] = {"Netflix", "YouTube", "Hulu", "Pokémon Bank", "Poke Transporter", "Poké Transporter", "Pokemon Bank",
+	                                   "Nintendo Video", "Anime Channel", "Crunchyroll", "Amazon", "Flipnote", "Miiverse", "Swapnote",
+	                                   "Nintendo eShop", "Nintendo Network", "Nintendo 3DS Guide", "Nintendo Zone", "Netflix", "Theme Shop",
+	                                   "Nintendo Show", "Nintendo Direct", "SpotPass", "Photos with Mario", "Mii Maker"};
+	for (size_t i = 0; i < sizeof APPS / sizeof *APPS; i++)
+		if (has_text(t->short_en, APPS[i]) || has_text(t->title, APPS[i]))
+			return 1;
+	if (!smdh)
+		return 1;
+	for (int i = 0; i < 16; i++)
+		if (smdh[0x2008 + i] & 0x80) // una clasificación por edades activa
+			return 0;
+	return 1;
+}
+
 static int cmp_title(const void *a, const void *b)
 {
 	return strcasecmp(((const TitleInfo *)a)->title, ((const TitleInfo *)b)->title);
@@ -81,6 +109,7 @@ int titles_list(TitleInfo **out)
 					}
 					if (!x->title[0])
 						snprintf(x->title, sizeof x->title, "%016llX", (unsigned long long)x->tid);
+					x->cat = guess_cat(x, x->smdh ? smdh : NULL);
 				}
 			for (u32 i = 0; i < n; i++) { // y a cada uno, su actualización y sus DLC
 				u32 hi = (u32)(ids[i] >> 32), lo = (u32)ids[i];
@@ -107,6 +136,146 @@ int titles_list(TitleInfo **out)
 }
 
 bool title_smdh(u64 tid, u8 *smdh) { return read_smdh(tid, smdh); }
+
+/* ---------------------------------------------------------------- tiempo jugado
+ * La consola apunta cada vez que se abre, se cierra, se suspende o se vuelve a un juego, y cuándo se cierra la tapa
+ * (el registro del que sale el Registro de actividad). Se suman los ratos entre abrir y cerrar; con la tapa cerrada
+ * o en el menú HOME no cuenta. Guarda los últimos ~73 000 sucesos: en una consola muy usada, lo más viejo ya no está. */
+typedef struct {
+	u64 tid;
+	int idx;
+} TidIdx;
+
+static int cmp_tidx(const void *a, const void *b)
+{
+	u64 x = ((const TidIdx *)a)->tid, y = ((const TidIdx *)b)->tid;
+	return x < y ? -1 : x > y;
+}
+
+typedef struct {
+	TitleInfo *t;
+	TidIdx *map;
+	int n;
+	u32 week0; // el lunes de esta semana, en minutos desde 2000
+} PlayCtx;
+
+static TitleInfo *play_find(PlayCtx *c, u64 tid)
+{
+	TidIdx k = {tid, 0};
+	TidIdx *f = bsearch(&k, c->map, c->n, sizeof k, cmp_tidx);
+	return f ? &c->t[f->idx] : NULL;
+}
+
+static void play_add(PlayCtx *c, u64 tid, u32 from, u32 to)
+{
+	TitleInfo *t = tid ? play_find(c, tid) : NULL;
+	if (!t || to <= from || to - from > 24 * 60) // (más de un día seguido: el reloj cambió o falta un suceso)
+		return;
+	t->play_min += to - from;
+	for (u32 m = from > c->week0 ? from : c->week0; m < to;) { // lo de esta semana, repartido por días
+		u32 d = (m - c->week0) / 1440;
+		if (d >= 7)
+			break;
+		u32 end = c->week0 + (d + 1) * 1440;
+		if (end > to)
+			end = to;
+		u32 v = t->week[d] + (end - m);
+		t->week[d] = v > 0xFFFF ? 0xFFFF : v;
+		m = end;
+	}
+}
+
+bool titles_playtime(TitleInfo *t, int n)
+{
+	if (n <= 0 || R_FAILED(ptmPlaysInit()))
+		return false;
+	bool ok = false;
+	PlayCtx c = {t, malloc(n * sizeof(TidIdx)), n, 0};
+	enum { CH = 1024 };
+	PtmPlayEvent *ev = malloc(CH * sizeof *ev);
+	s32 start = 0, size = 0;
+	if (c.map && ev && R_SUCCEEDED(PTMPLAYS_GetPlayHistoryStart(&start)) && R_SUCCEEDED(PTMPLAYS_GetPlayHistorySize(&size)) && size > 0) {
+		for (int i = 0; i < n; i++)
+			c.map[i] = (TidIdx){t[i].tid, i};
+		qsort(c.map, n, sizeof *c.map, cmp_tidx);
+		time_t now = time(NULL); // (la hora de la consola ya es la local)
+		struct tm tm;
+		gmtime_r(&now, &tm);
+		u32 nowm = now > 946684800 ? (u32)((now - 946684800) / 60) : 0, today = nowm / 1440;
+		int wd = (tm.tm_wday + 6) % 7; // 0 = lunes
+		c.week0 = (today - (u32)wd) * 1440;
+		u64 cur = 0;     // lo que está abierto
+		s64 from = -1;   // desde cuándo cuenta (-1: suspendido, en HOME o con la tapa cerrada)
+		bool lid = false; // se cerró la tapa con un juego en marcha
+		bool clk = false; // se cambió la hora con un juego en marcha
+		s32 at = start, left = size;
+		ok = true;
+		while (left > 0) {
+			s32 k = left < CH ? left : CH, end = 0;
+			if (R_FAILED(PTMPLAYS_GetPlayHistory(&end, ev, at, k)))
+				break;
+			for (s32 i = 0; i < k; i++) {
+				const PtmPlayEvent *e = &ev[i];
+				u64 tid = ptmGetPlayEventTitleId(*e);
+				u32 m = e->minutesSince2000;
+				bool app = tid != PTM_INVALID_TITLE_ID && (u32)(tid >> 32) == 0x00040000u;
+				switch (e->type) {
+				case PTMPLAYEVENT_APPLICATION_LAUNCH:
+				case PTMPLAYEVENT_JUMP_TO_APPLICATION:
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					cur = app ? tid : 0, from = cur ? m : -1;
+					if (cur) {
+						TitleInfo *x = play_find(&c, cur);
+						if (x && m > (x->play_last ? (x->play_last - 946684800u) / 60 : 0))
+							x->play_last = 946684800u + m * 60;
+					}
+					break;
+				case PTMPLAYEVENT_LEAVE_APPLICATION: // al menú HOME: deja de contar, pero sigue abierto
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					from = -1;
+					break;
+				case PTMPLAYEVENT_APPLICATION_EXIT:
+				case PTMPLAYEVENT_SYSTEM_SHUTDOWN:
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					cur = 0, from = -1, lid = clk = false;
+					break;
+				case PTMPLAYEVENT_SHELL_CLOSE:
+					lid = cur && from >= 0;
+					if (lid)
+						play_add(&c, cur, (u32)from, m), from = -1;
+					break;
+				case PTMPLAYEVENT_SHELL_OPEN:
+					if (lid && cur)
+						from = m;
+					lid = false;
+					break;
+				case PTMPLAYEVENT_USER_TIME_CHANGE_OLD_TIME:
+					clk = cur && from >= 0;
+					if (clk)
+						play_add(&c, cur, (u32)from, m), from = -1;
+					break;
+				case PTMPLAYEVENT_USER_TIME_CHANGE_NEW_TIME:
+					if (clk && cur)
+						from = m;
+					clk = false;
+					break;
+				default: break;
+				}
+			}
+			at = (at + k) % (s32)PTM_MAX_PLAY_EVENTS;
+			left -= k;
+		}
+		if (cur && from >= 0 && nowm > (u32)from) // lo que sigue abierto (suspendido detrás de i3DS no: está en HOME)
+			play_add(&c, cur, (u32)from, nowm);
+	}
+	free(ev);
+	free(c.map);
+	ptmPlaysExit();
+	return ok;
+}
 
 bool title_icon(u64 tid, u16 *px)
 {
