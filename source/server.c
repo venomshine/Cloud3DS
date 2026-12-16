@@ -762,10 +762,12 @@ static void shots_tick(void)
 
 static void h_rev(Conn *c)
 {
-	char b[96];
+	char b[128];
 	web_seen_ms = util_ms();
 	state_lock();
-	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu}", (unsigned long)G.fsrev, (unsigned long)(G.shots_live ? G.shot_rev : 0));
+	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token); // la tarjeta, solo al que se la mandaron
+	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu}", (unsigned long)G.fsrev,
+	                 (unsigned long)(G.shots_live ? G.shot_rev : 0), (unsigned long)(mine ? G.card_rev : 0));
 	state_unlock();
 	resp(c, 200, "application/json", b, n, NULL);
 }
@@ -783,6 +785,22 @@ static void h_shot(Conn *c)
 	buf_json_str(&b, G.shot_top);
 	buf_puts(&b, ",\"bot\":");
 	buf_json_str(&b, G.shot_bot);
+	buf_puts(&b, "}");
+	state_unlock();
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* la tarjeta de un enlace que le mandaron desde Enlaces (la web la pide al ver que cambió «card») */
+static void h_card(Conn *c)
+{
+	Buf b = {0};
+	state_lock();
+	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token);
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"path\":", (unsigned long)(mine ? G.card_rev : 0));
+	buf_json_str(&b, mine ? G.card_path : "");
+	buf_puts(&b, ",\"title\":");
+	buf_json_str(&b, mine ? G.card_title : "");
 	buf_puts(&b, "}");
 	state_unlock();
 	resp_json(c, 200, &b);
@@ -2401,6 +2419,8 @@ static void route(Conn *c, const char *body)
 		h_music(c, post);
 	else if (strcmp(p, "shot") == 0 && get)
 		h_shot(c);
+	else if (strcmp(p, "card") == 0 && get)
+		h_card(c);
 	else if (strcmp(p, "titles") == 0 && get)
 		h_titles(c);
 	else if (strcmp(p, "title_icon") == 0 && get)

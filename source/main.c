@@ -14,6 +14,7 @@
 #include "i18n.h"
 #include "ops.h"
 #include "hist.h"
+#include "card.h"
 #include "sfx.h"
 #include "led.h"
 #include "lcd.h"
@@ -130,7 +131,7 @@ enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
 enum { SET_CONSOLE, SET_READONLY, SET_PROTECT, SET_THEME, SET_ICONS, SET_LANG, SET_A11Y, SET_FILES, SET_MUSIC, SET_CLOUD, SET_SHARE, SET_CC,
        SET_UPDATE, SET_ABOUT, SET_RESET, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
-enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE, DLG_SHTRUST, DLG_RESET };
+enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_NODEV, DLG_RESTORE, DLG_SHTRUST, DLG_RESET };
 enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_PLAYER, CC_BRIGHT, CC_TIMER, CC_THEME, CC_DL, CC_N, CC_SD = CC_N };
 
 typedef struct {
@@ -6768,6 +6769,30 @@ static const char *dl_dest_dir(const char *url)
 	return DL_DIR;
 }
 
+// de un enlace: el nombre del archivo (lo de después de la última barra, sin «?…») y el servidor
+static void url_parts(const char *u, char *nm, size_t nn, char *host, size_t hn)
+{
+	char path[1024];
+	snprintf(path, sizeof path, "%.*s", (int)strcspn(u, "?#"), u);
+	const char *hs = strstr(path, "://");
+	hs = hs ? hs + 3 : path;
+	snprintf(host, hn, "%.*s", (int)strcspn(hs, "/"), hs);
+	const char *b = strrchr(hs, '/');
+	util_strlcpy(nm, b && b[1] ? b + 1 : host, nn);
+}
+
+// una píldora llena a la derecha de la cabecera («+ Añadir», «Para luego»); true si se pulsó (nav: también con la cruceta)
+static bool hdr_pill_fill(const char *t, IconId ic, bool nav)
+{
+	float w = text_width(t, TS_SUB) + 34, x = BOT_W - 8 - w;
+	draw_rrect(x, 5, w, 22, 11, touch_in(x, 0, w, VIEW_Y) ? col_lerp(T.fill, T.bg, 0.25f) : T.fill);
+	draw_icon(ic, x + 13, 16, 10, T.on_fill);
+	text_draw(t, x + 23, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.on_fill);
+	return !g_dialog.open && (nav ? hdr_hit(x, 5, w, 22) : tap(x, 0, w, VIEW_Y));
+}
+
+static void hi_show_later(void);
+
 static void qrs_open(void)
 {
 	WHERE("abrir el escáner de QR");
@@ -6901,6 +6926,27 @@ static void qrs_draw(void)
 		g_kdown = 0;
 		return;
 	}
+	// leído: «Para luego» a la derecha (o R) lo guarda en Enlaces sin descargarlo
+	if (QRS.st == 1 && QRS.nurl && (hdr_pill_fill(_("Para luego"), IC_CLOCK, false) || (g_kdown & KEY_R))) {
+		int ok = 0;
+		for (int i = 0; i < QRS.nurl; i++) {
+			char nm[256], host[64];
+			url_parts(QRS.url[i], nm, sizeof nm, host, sizeof host);
+			ok += hist_later(QRS.url[i], nm, host);
+		}
+		qrs_close();
+		g_kdown = 0;
+		g_touch.up = false;
+		if (U.app == AP_HIST)
+			hi_show_later();
+		char m[96];
+		if (ok > 1)
+			snprintf(m, sizeof m, _("%d enlaces guardados para luego"), ok);
+		else
+			util_strlcpy(m, ok ? (U.app == AP_HIST ? _("Guardado para luego") : _("Guardado para luego en Enlaces")) : _("Ese enlace ya está en Enlaces"), sizeof m);
+		toast_icon(m, ok ? IC_CLOCK : IC_LINK, ok ? T.text : T.text2);
+		return;
+	}
 	if (QRS.st == 0) {
 		Result err;
 		int cs = qrcam_state(&err);
@@ -6976,6 +7022,7 @@ static void qrs_draw(void)
 			act = 1;
 		if (lb_btn(cia ? 16 + hw + 10 : 16, y, cia ? hw : BOT_W - 32, 32, GLYPH_Y, _("Escanear otro"), T.text, T.surface2) || (g_kdown & KEY_Y))
 			act = 2;
+		text_draw_center(_("Con R también se guarda para luego"), BOT_W / 2, y + 32 + 8, TS_SUB, T.text3);
 	} else if (lb_btn(16, y, BOT_W - 32, 34, GLYPH_Y, _("Escanear otro"), T.on_fill, T.fill) || (g_kdown & (KEY_A | KEY_Y)))
 		act = 2;
 	g_kdown = 0;
@@ -15170,7 +15217,7 @@ static void qa_card_text(int i, const char **lab, const char **sb)
 		break;
 	case QA_SCAN: *lab = _("Escanear QR"), *sb = _("Con la cámara,\ncomo en FBI"); break;
 	case QA_LINK: *lab = _("Descargar"), *sb = _("Escribir\nun enlace"); break;
-	default: *lab = _("Historial"), *sb = _("Volver a bajar\nlo descargado"); break;
+	default: *lab = _("Enlaces"), *sb = _("Para luego y\nlo descargado"); break;
 	}
 }
 
@@ -19614,14 +19661,37 @@ static void soon_bottom(void)
 	}
 }
 
-// ---- Historial: el enlace de cada descarga, lo más nuevo arriba. A, sus opciones (volver a descargar, copiar el enlace,
-// borrarlo); X, borrar todo. Arriba, la elegida con su enlace entero
+// ---- Enlaces: los guardados «para luego» (aún sin descargar) y el enlace de cada descarga, en dos pestañas. A, sus
+// opciones; arriba, el elegido con su código QR (el logo de i3DS en medio) para abrirlo con otro móvil o con otra 3DS.
+// También se manda al móvil como una tarjeta 4:3 (card.c), que la web enseña para compartirla o guardarla
 static struct {
 	List l;
 	bool om, om_just;
 	float om_anim;
-	int om_sel, om_i;
-} HI;
+	int om_sel;
+	char om_url[2048];      // el de las opciones (por su enlace: la lista puede cambiar mientras tanto)
+	int tab;                // 0 para luego, 1 descargados
+	float seg, sw;          // la pastilla de las pestañas; y el deslizamiento al cambiar de una a otra
+	int swdir;
+	int map[HIST_MAX], n, nlater; // las filas de la pestaña (su índice en el historial) y cuántos hay para luego
+	u32 map_rev;
+	int map_tab;
+	bool ad, ad_just;       // Añadir un enlace: escribirlo o escanearlo
+	float ad_anim;
+	int ad_sel;
+	bool want_add;          // (el teclado se abre fuera del dibujo)
+	char want_name[2048];   // cambiar el nombre de este enlace
+	char top_url[2048];     // el de arriba, para que entre con un fundido al cambiar
+	float top_t;
+	// Enviar al móvil
+	bool dv, dv_just;
+	float dv_anim;
+	int dv_sel;
+	char send_url[2048];
+	Texture prev;           // arriba: cómo llegará
+	bool send_pend;         // mandarla en cuanto acabe la vista previa
+	char send_tok[33], send_dev[48];
+} HI = {.seg = -1, .map_tab = -1, .sw = 1};
 
 // qué es, por su extensión: el dibujo de su ficha y cómo se llama el tipo (arriba, en versalitas)
 static IconId hi_icon(const char *name, const char **kind)
@@ -19649,6 +19719,12 @@ static void hi_title(const char *name, char *out, size_t n)
 		*e = 0;
 }
 
+// cómo se llama en la lista: el nombre que le puso el usuario o el del archivo
+static const char *hi_name(const HistEnt *e)
+{
+	return e->label[0] ? e->label : e->name;
+}
+
 // el sello de «instalado»: un círculo verde con ✓, recortado sobre el fondo
 static void hi_seal(float cx, float cy, float r, u32 ring)
 {
@@ -19657,116 +19733,531 @@ static void hi_seal(float cx, float cy, float r, u32 ring)
 	draw_icon(IC_CHECK, cx, cy, r * 1.08f, 0xFFFFFFFF);
 }
 
-// arriba, la elegida: su ficha (con el sello si se instaló), el tipo, el nombre, cuándo y cuánto, de dónde; y su enlace
-static void hi_top(void)
+// las filas de la pestaña elegida (solo se rehacen si algo cambió)
+static void hi_remap(void)
 {
-	HistEnt e;
-	if (!hist_get(HI.l.sel, &e)) {
-		app_idle_top(IC_CLOCK, _("Historial"), _("Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras."));
+	u32 rv = hist_rev();
+	if (rv == HI.map_rev && HI.tab == HI.map_tab)
+		return;
+	HI.map_rev = rv, HI.map_tab = HI.tab;
+	static HistEnt e;
+	int n = hist_count();
+	if (n > HIST_MAX)
+		n = HIST_MAX;
+	HI.n = HI.nlater = 0;
+	for (int i = 0; i < n; i++) {
+		if (!hist_get(i, &e))
+			break;
+		HI.nlater += e.later;
+		if (e.later == (HI.tab == 0))
+			HI.map[HI.n++] = i;
+	}
+	if (HI.l.sel >= HI.n)
+		HI.l.sel = HI.n ? HI.n - 1 : 0;
+}
+
+static void hi_set_tab(int t)
+{
+	if (t == HI.tab)
+		return;
+	HI.swdir = t > HI.tab ? 1 : -1;
+	HI.sw = 0;
+	HI.tab = t;
+	HI.l.sel = 0, HI.l.off = HI.l.target = 0;
+	hi_remap();
+}
+
+// al guardar uno para luego desde el escáner: su pestaña, con él arriba
+static void hi_show_later(void)
+{
+	hi_set_tab(0);
+	HI.l.sel = 0, HI.l.off = HI.l.target = 0;
+}
+
+static bool hi_sel(HistEnt *e)
+{
+	hi_remap();
+	return HI.l.sel >= 0 && HI.l.sel < HI.n && hist_get(HI.map[HI.l.sel], e);
+}
+
+// ---- la tarjeta para el móvil: se dibuja en otro hilo (la vista previa de arriba, o la grande para guardarla y mandarla)
+static struct {
+	Thread th;
+	volatile int st; // 0 libre, 1 dibujando, 2 hecha
+	bool save, ok;
+	int w, h;
+	u8 *rgba;
+	char url[2048], kind[48], title[128], file[128], meta[160], hint[160], foot[96], date[24];
+	bool dark;
+	char path[192]; // en la SD, sin «sdmc:» (así la pide la web)
+} HW;
+
+static void hw_thread(void *arg)
+{
+	(void)arg;
+	CardInfo ci = {HW.url, HW.kind, HW.title, HW.file, HW.meta, HW.hint, HW.foot, HW.date, HW.dark};
+	HW.rgba = card_render(&ci, HW.w, HW.h);
+	HW.ok = HW.rgba != NULL;
+	if (HW.save && HW.rgba) {
+		char full[220];
+		fsx_mkdirs("/3ds/i3DS/Tarjetas");
+		snprintf(full, sizeof full, "sdmc:%s", HW.path);
+		HW.ok = card_save_png(HW.rgba, HW.w, HW.h, full);
+		free(HW.rgba);
+		HW.rgba = NULL;
+	}
+	__sync_synchronize();
+	HW.st = 2;
+}
+
+static bool hw_start(const HistEnt *e, bool save)
+{
+	if (HW.st != 0)
+		return false;
+	const char *kind;
+	hi_icon(e->name, &kind);
+	util_strlcpy(HW.url, e->url, sizeof HW.url);
+	util_strlcpy(HW.kind, kind, sizeof HW.kind);
+	if (e->label[0])
+		util_strlcpy(HW.title, e->label, sizeof HW.title);
+	else
+		hi_title(e->name, HW.title, sizeof HW.title);
+	util_strlcpy(HW.file, e->label[0] ? e->name : "", sizeof HW.file);
+	if (e->size) {
+		char sz[24];
+		util_fmt_size(sz, sizeof sz, e->size);
+		snprintf(HW.meta, sizeof HW.meta, "%s · %s", e->host, sz);
+	} else
+		util_strlcpy(HW.meta, e->host, sizeof HW.meta);
+	util_strlcpy(HW.hint, _("Escanéalo con la cámara para descargarlo en tu 3DS."), sizeof HW.hint);
+	util_strlcpy(HW.foot, _("Compartido con i3DS para Nintendo 3DS"), sizeof HW.foot);
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	strftime(HW.date, sizeof HW.date, "%d/%m/%Y", &tm);
+	HW.dark = T.dark;
+	// el archivo: por el nombre, solo con letras y números (si ya estaba, se cambia por la nueva)
+	char safe[64];
+	size_t k = 0;
+	for (const char *p = HW.title; *p && k < sizeof safe - 1; p++) {
+		unsigned char ch = (unsigned char)*p;
+		safe[k++] = isalnum(ch) || ch == '-' || ch == '_' ? (char)ch : ch == ' ' || ch == '.' ? '_' : (ch & 0x80) ? 0 : '_';
+		if (!safe[k - 1])
+			k--;
+	}
+	safe[k] = 0;
+	snprintf(HW.path, sizeof HW.path, "/3ds/i3DS/Tarjetas/%s.png", k ? safe : "enlace");
+	HW.save = save;
+	HW.w = save ? 1200 : 496, HW.h = save ? 900 : 372;
+	HW.rgba = NULL;
+	s32 prio = 0x30;
+	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+	HW.st = 1;
+	HW.th = threadCreate(hw_thread, NULL, 64 * 1024, prio + 1, -2, false);
+	if (!HW.th) {
+		HW.st = 0;
+		return false;
+	}
+	return true;
+}
+
+static void hi_send_go(void)
+{
+	static HistEnt e;
+	int i = hist_find(HI.send_url);
+	if (i < 0 || !hist_get(i, &e) || !hw_start(&e, true))
+		toast_icon(_("No se pudo preparar la tarjeta"), IC_CLOSE, T.danger);
+}
+
+// cada fotograma (esté donde esté): recoge lo que dibujó el hilo de la tarjeta
+static void hi_tick(void)
+{
+	if (HW.st == 0 && HI.send_pend) { // una que esperaba a que el hilo quedara libre
+		HI.send_pend = false;
+		hi_send_go();
+	}
+	if (HW.st != 2)
+		return;
+	threadJoin(HW.th, U64_MAX);
+	threadFree(HW.th);
+	HW.th = NULL;
+	HW.st = 0;
+	if (!HW.save) { // la vista previa: a una textura, si la hoja sigue abierta
+		tex_free(&HI.prev);
+		if (HW.rgba && HI.dv)
+			tex_from_rgba(&HI.prev, HW.rgba, HW.w, HW.h);
+		free(HW.rgba);
+		HW.rgba = NULL;
 		return;
 	}
-	const float ls = text_lineh(TS_SUB), ch = 30 + 2 * ls + 8, cy = SCR_H - 10 - ch;
-	const float S = clampf(cy - 12 - (BODY_Y + 8), 56, 84);
-	const float x = 26, y = BODY_Y + fmaxf(4, (cy - 10 - BODY_Y - S) / 2);
+	if (!HW.ok) {
+		toast_icon(_("No se pudo guardar la tarjeta en la tarjeta SD"), IC_CLOSE, T.danger);
+		return;
+	}
+	// a la web de ese dispositivo: la verá en cuanto mire si hay novedades (cada 2 s mientras esté abierta)
+	state_lock();
+	u32 r = (u32)time(NULL);
+	G.card_rev = r > G.card_rev ? r : G.card_rev + 1;
+	util_strlcpy(G.card_tok, HI.send_tok, sizeof G.card_tok);
+	util_strlcpy(G.card_path, HW.path, sizeof G.card_path);
+	util_strlcpy(G.card_title, HW.title, sizeof G.card_title);
+	G.rev++;
+	state_unlock();
+	bool on = false;
+	for (int k = 0; k < MAX_DEVICES; k++)
+		if (V.dev[k].used && !strcmp(V.dev[k].token, HI.send_tok))
+			on = dev_online(&V.dev[k]);
+	char m[160];
+	snprintf(m, sizeof m, on ? _("Enviado a %s") : _("Le llegará a %s al abrir la web"), HI.send_dev);
+	toast_icon(m, IC_CHECK, T.ok);
+	if (HI.dv && !HI.prev.ok) { // (se abrió otra mientras se guardaba esta: su vista previa, ahora)
+		static HistEnt pe;
+		int pi = hist_find(HI.send_url);
+		if (pi >= 0 && hist_get(pi, &pe))
+			hw_start(&pe, false);
+	}
+}
+
+// Enviar al móvil: a cuál (los vinculados en Conectar); sin ninguno, a Conectar
+static void hi_send_open(const char *url)
+{
+	int idx[MAX_DEVICES];
+	if (!device_order(idx)) {
+		dialog_open(DLG_NODEV, _("No hay ningún móvil vinculado"), _("Vincúlalo en Conectar escaneando su QR."), _("Ir a Conectar"), false);
+		return;
+	}
+	util_strlcpy(HI.send_url, url, sizeof HI.send_url);
+	HI.dv = HI.dv_just = true, HI.dv_sel = 0;
+	HI.send_pend = false;
+	tex_free(&HI.prev);
+	static HistEnt e;
+	int i = hist_find(url);
+	if (i >= 0 && hist_get(i, &e))
+		hw_start(&e, false);
+}
+
+static void hi_dev_sheet(void)
+{
+	HI.dv_anim = approach(HI.dv_anim, HI.dv ? 1 : 0, 14);
+	if (HI.dv_anim < 0.01f) {
+		if (HI.prev.ok)
+			tex_free(&HI.prev);
+		return;
+	}
+	g_sheets_now++;
+	int idx[MAX_DEVICES], n = device_order(idx);
+	if (n > 3)
+		n = 3;
+	const float PAD = 10, HH = 34, RH = 42, BH = 34;
+	float h = 14 + HH + n * RH + 10 + BH + 16;
+	float y = f_sheet_bg(HI.dv_anim, h);
+	bool fresh = HI.dv_just, live = HI.dv && !fresh;
+	HI.dv_just = false;
+	float sa = ease_out_cubic(HI.dv_anim);
+	g_fa = sa;
+	// el título y «B Cerrar»
+	float hy = y + 14;
+	char cl[48];
+	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
+	float cw = text_width(cl, TS_SUB) + 18, cx = BOT_W - 6 - PAD - cw;
+	draw_rrect(cx, hy + 7, cw, 20, 10, FA(touch_in(cx, hy + 2, cw, 30) ? T.divider : T.surface2));
+	text_draw_center(cl, cx + cw / 2, hy + 17 - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.text2));
+	text_draw_clip(_("Enviar al móvil"), 6 + PAD + 6, hy + 17 - text_lineh(TS_BODY) / 2, cx - 26, TS_BODY, FA(T.text));
+	if (HI.dv_sel >= n)
+		HI.dv_sel = 0;
+	if (U.buttons && live && n) {
+		if (g_krepeat & KEY_DOWN) HI.dv_sel = (HI.dv_sel + 1) % n;
+		if (g_krepeat & KEY_UP) HI.dv_sel = (HI.dv_sel + n - 1) % n;
+	}
+	// los dispositivos: los conectados primero
+	for (int i = 0; i < n; i++) {
+		const Device *d = &V.dev[idx[i]];
+		float ry = hy + HH + i * RH, rx = 6 + PAD, rw = BOT_W - 12 - 2 * PAD;
+		float k = f_stagger(HI.dv_anim, i + 1), dy = (1 - k) * 6;
+		g_fa = sa * k;
+		if (i == HI.dv_sel || (live && touch_in(rx, ry, rw, RH)))
+			draw_rrect(rx, ry + 1, rw, RH - 2, 10, FA(T.surface2));
+		if (U.buttons && i == HI.dv_sel)
+			draw_rrect_outline(rx, ry + 1, rw, RH - 2, 10, 1.5f, FA(T.accent));
+		draw_rrect(rx + 6, ry + 6 + dy, 28, 28, 8, FA(T.dark ? T.surface : T.bg));
+		draw_icon(dev_icon(d), rx + 20, ry + RH / 2 + dy, 14, FA(T.text2));
+		text_draw_clip(d->name, rx + 44, ry + 5 + dy, rw - 54, TS_BODY, FA(T.text));
+		char v[96], when[24];
+		bool on = dev_online(d);
+		if (on)
+			util_strlcpy(v, _("Conectado ahora"), sizeof v);
+		else if (d->last_seen) {
+			util_fmt_when(when, sizeof when, d->last_seen);
+			snprintf(v, sizeof v, _("Última conexión: %s"), when);
+		} else
+			util_strlcpy(v, _("Desconectado"), sizeof v);
+		float vx = rx + 44;
+		if (on) {
+			draw_circle(vx + 3.5f, ry + 28 + dy, 3.5f, FA(T.ok));
+			vx += 11;
+		}
+		text_draw_clip(v, vx, ry + 22 + dy, rw - (vx - rx) - 10, TS_SUB, FA(on ? T.ok : T.text3));
+		if (live && tap(rx, ry, rw, RH))
+			HI.dv_sel = i;
+	}
+	g_fa = sa * f_stagger(HI.dv_anim, n + 1);
+	float by = hy + HH + n * RH + 10;
+	char bl[96];
+	snprintf(bl, sizeof bl, _("Enviar a %s"), n ? V.dev[idx[HI.dv_sel]].name : "");
+	bool send = lb_btn(16, by + (1 - g_fa) * 6, BOT_W - 32, BH, GLYPH_A, bl, FA(T.on_fill), FA(T.fill));
+	g_fa = 1;
+	if (!live)
+		return;
+	if (n && (send || (g_kdown & KEY_A))) {
+		const Device *d = &V.dev[idx[HI.dv_sel]];
+		util_strlcpy(HI.send_tok, d->token, sizeof HI.send_tok);
+		util_strlcpy(HI.send_dev, d->name, sizeof HI.send_dev);
+		HI.dv = false;
+		if (HW.st != 0)
+			HI.send_pend = true; // (el hilo aún dibuja otra: en cuanto acabe, esta)
+		else
+			hi_send_go();
+	} else if (tap(cx, hy + 2, cw, 30) || (g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
+		HI.dv = false;
+	g_kdown &= ~(KEY_A | KEY_B | KEY_X | KEY_Y);
+	g_touch.up = false;
+}
+
+// arriba, el elegido: su QR (con el logo en medio) y, al lado, qué es. Con «Enviar al móvil» abierto, cómo llegará
+static void hi_top(void)
+{
+	if (HI.dv_anim > 0.01f) {
+		float a = ease_out_cubic(HI.dv_anim), dy = (1 - a) * 12;
+		const float w = 248, h = 186, x = (TOP_W - w) / 2, y = BODY_Y + 18 + dy;
+		text_draw_center(_("ASÍ LLEGARÁ AL MÓVIL"), TOP_W / 2, BODY_Y + 2 + dy, TS_CAPS, col_alpha(T.text3, a));
+		draw_shadow(x, y + 3, w, h, 14, col_alpha(T.shadow, a));
+		if (HI.prev.ok)
+			draw_texture_round(&HI.prev, x, y, w, h, 14, a);
+		else {
+			draw_surface(x, y, w, h, 14, a);
+			text_draw_center(_("Preparando la tarjeta…"), TOP_W / 2, y + h / 2 - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(T.text3, a));
+		}
+		return;
+	}
+	static HistEnt e;
+	if (!hi_sel(&e)) {
+		HI.top_url[0] = 0;
+		if (HI.tab == 0)
+			app_idle_top(IC_LINK, _("Enlaces"), _("Guarda enlaces para descargarlos luego, o compártelos con su código QR."));
+		else
+			app_idle_top(IC_CLOCK, _("Enlaces"), _("Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras."));
+		return;
+	}
+	if (strcmp(HI.top_url, e.url)) { // otro: entra con un fundido
+		util_strlcpy(HI.top_url, e.url, sizeof HI.top_url);
+		HI.top_t = g_a11y.reduce_motion ? 1 : 0;
+	}
+	HI.top_t = approach(HI.top_t, 1, 12);
+	float a = ease_out_cubic(HI.top_t), dx = (1 - a) * 10;
+	const float x = 22, y = BODY_Y + 8, S = fminf(SCR_H - 12 - y, 172);
+	draw_shadow(x, y + 3, S, S, 18, col_alpha(T.shadow, a));
+	if (!draw_qr_mark(e.url, x, y, S, a))
+		draw_qr(e.url, x, y, S, a);
+	const float tx = x + S + 20 + dx, tw = TOP_W - 16 - tx;
 	const char *kind;
-	IconId ic = hi_icon(e.name, &kind);
-	ui_tile(NULL, ic, x, y, S, 1);
-	if (e.installed)
-		hi_seal(x + S - 2, y + S - 2, 12, T.bg);
-	const float tx = x + S + 20, tw = TOP_W - 22 - tx;
-	text_draw_clip(kind, tx, y + 2, tw, TS_CAPS, T.text3);
+	hi_icon(e.name, &kind);
+	text_draw_clip(e.later ? _("PARA LUEGO") : kind, tx, y + 4, tw, TS_CAPS, col_alpha(T.text3, a));
 	char nm[128];
-	hi_title(e.name, nm, sizeof nm);
-	text_draw_clip(nm, tx, y + 15, tw, 0.72f, T.text);
-	char sz[24], when[48], sub[100];
-	util_fmt_size(sz, sizeof sz, e.size);
+	if (e.label[0])
+		util_strlcpy(nm, e.label, sizeof nm);
+	else
+		hi_title(e.name, nm, sizeof nm);
+	float ly = y + 17;
+	int nl = text_wrap_lines(nm, tw, 0.62f, 2, tx, ly, col_alpha(T.text, a), true);
+	ly += (nl ? nl : 1) * text_lineh(0.62f) + 2;
+	if (e.label[0]) { // el suyo arriba; debajo, el del archivo
+		draw_icon(IC_FILE, tx + 5, ly + text_lineh(TS_SUB) / 2, 9, col_alpha(T.text2, a));
+		text_draw_clip(e.name, tx + 13, ly, tw - 13, TS_SUB, col_alpha(T.text2, a));
+		ly += text_lineh(TS_SUB) + 1;
+	}
+	char sz[24], when[48], sub[120];
 	util_fmt_when(when, sizeof when, e.when);
-	snprintf(sub, sizeof sub, "%s · %s", when, sz);
-	float ly = y + 15 + text_lineh(0.72f);
-	text_draw_clip(sub, tx, ly, tw, TS_BODY, T.text2);
-	float chy = ly + text_lineh(TS_BODY) + 8, cx = tx;
+	if (e.later)
+		snprintf(sub, sizeof sub, _("Guardado: %s"), when);
+	else if (e.size) {
+		util_fmt_size(sz, sizeof sz, e.size);
+		snprintf(sub, sizeof sub, "%s · %s", when, sz);
+	} else
+		util_strlcpy(sub, when, sizeof sub);
+	text_draw_clip(sub, tx, ly, tw, TS_SUB, col_alpha(T.text2, a));
+	float chy = ly + text_lineh(TS_SUB) + 8, cx = tx;
 	if (e.installed)
-		cx += ui_chip(cx, chy, _("Instalado"), IC_CHECK, true, T.ok, col_lerp(T.bg, T.ok, 0.16f), true, 1) + 6;
-	if (e.host[0] && cx + ui_chip(0, 0, e.host, IC_GLOBE, true, 0, 0, false, 1) <= TOP_W - 22)
-		ui_chip(cx, chy, e.host, IC_GLOBE, true, T.text2, 0, true, 1);
-	// el enlace, en su tarjeta
-	draw_shadow(x, cy + 3, TOP_W - 2 * x, ch, 14, T.shadow);
-	draw_surface(x, cy, TOP_W - 2 * x, ch, 14, 1);
-	draw_icon(IC_LINK, x + 18, cy + 16, 11, T.text3);
-	text_draw(_("ENLACE"), x + 28, cy + 10, TS_CAPS, T.text3);
-	text_wrap_lines(e.url, TOP_W - 2 * x - 28, TS_SUB, 2, x + 14, cy + 26, T.text, true);
+		cx += ui_chip(cx, chy, _("Instalado"), IC_CHECK, true, T.ok, col_lerp(T.bg, T.ok, 0.16f), true, a) + 6;
+	if (e.host[0] && cx + ui_chip(0, 0, e.host, IC_GLOBE, true, 0, 0, false, a) <= TOP_W - 16)
+		ui_chip(cx, chy, e.host, IC_GLOBE, true, T.text2, 0, true, a);
+	// abajo, qué hacer con el QR
+	const char *hint = _("Escanéalo con el móvil para abrir el enlace.");
+	float hl = text_wrap_lines(hint, tw, TS_SUB, 2, tx, 0, 0, false);
+	text_wrap_lines(hint, tw, TS_SUB, 2, tx, y + S - hl * text_lineh(TS_SUB) - 2, col_alpha(T.text3, a), true);
 }
 
 static void hi_options(void)
 {
-	HistEnt e;
-	bool have = hist_get(HI.om_i, &e);
-	enum { O_AGAIN, O_COPY, O_DEL };
-	const IconId ic[3] = {IC_DOWNLOAD, IC_DUP, IC_TRASH};
-	const char *lab[3] = {_("Volver a descargar"), _("Copiar el enlace"), _("Borrar del historial")};
-	const u32 col[3] = {T.accent, T.text, T.danger};
-	int r = sheet_list(&HI.om, &HI.om_just, &HI.om_anim, &HI.om_sel, have ? e.name : "", ic, lab, col, 3);
+	static HistEnt e;
+	int hi = hist_find(HI.om_url);
+	bool have = hi >= 0 && hist_get(hi, &e);
+	enum { O_GET, O_SEND, O_NAME, O_COPY, O_DEL };
+	const IconId ic[5] = {IC_DOWNLOAD, IC_SEND, IC_EDIT, IC_DUP, IC_TRASH};
+	const bool later = have && e.later;
+	const char *lab[5] = {later ? _("Descargar ahora") : _("Volver a descargar"), _("Enviar al móvil"), _("Cambiar el nombre"),
+	                      _("Copiar el enlace"), later ? _("Borrar de la lista") : _("Borrar del historial")};
+	const u32 col[5] = {T.accent, T.text, T.text, T.text, T.danger};
+	int r = sheet_list(&HI.om, &HI.om_just, &HI.om_anim, &HI.om_sel, have ? hi_name(&e) : "", ic, lab, col, 5);
 	if (r < 0 || !have)
 		return;
-	if (r == O_AGAIN) {
+	if (r == O_GET) {
 		if (dl_add(e.url, dl_dest_dir(e.url), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) == 0)
-			toast_icon(_("Descargando de nuevo; síguelo en Descargas"), IC_DOWNLOAD, T.accent);
+			toast_icon(later ? _("Descargando; síguelo en Descargas") : _("Descargando de nuevo; síguelo en Descargas"), IC_DOWNLOAD, T.accent);
 		else
 			toast_icon(_("No se pudo descargar ese enlace"), IC_CLOSE, T.danger);
-	} else if (r == O_COPY) {
+	} else if (r == O_SEND)
+		hi_send_open(e.url);
+	else if (r == O_NAME)
+		util_strlcpy(HI.want_name, e.url, sizeof HI.want_name);
+	else if (r == O_COPY) {
 		clip_set_text(e.url);
 		toast_icon(_("Enlace copiado: pégalo en Descargas"), IC_DUP, T.accent2);
 	} else {
-		hist_del(HI.om_i);
-		toast_icon(_("Quitado del historial"), IC_TRASH, T.text2);
+		hist_del(hi);
+		toast_icon(later ? _("Quitado de la lista") : _("Quitado del historial"), IC_TRASH, T.text2);
+	}
+}
+
+// Añadir un enlace: escribirlo o escanear su QR
+static void hi_add_sheet(void)
+{
+	const IconId ic[2] = {IC_EDIT, IC_QR};
+	const char *lab[2] = {_("Escribir un enlace"), _("Escanear un QR")};
+	const u32 col[2] = {T.text, T.text};
+	int r = sheet_list(&HI.ad, &HI.ad_just, &HI.ad_anim, &HI.ad_sel, _("Añadir un enlace"), ic, lab, col, 2);
+	if (r == 0)
+		HI.want_add = true;
+	else if (r == 1)
+		qrs_open();
+}
+
+// los teclados (fuera del dibujo): un enlace para luego y el nombre de uno
+static void hi_keyboards(void)
+{
+	if (HI.want_add) {
+		HI.want_add = false;
+		char url[1024];
+		const char *cl = clip_text(); // (un enlace copiado, por ejemplo en el Navegador)
+		bool clu = !strncasecmp(cl, "http://", 7) || !strncasecmp(cl, "https://", 8);
+		if (kb_input(_("Enlace para guardar (https://…)"), clu ? cl : "https://", url, sizeof url, false, false) && url[0] &&
+		    strcmp(url, "https://")) {
+			char nm[256], host[64];
+			url_parts(url, nm, sizeof nm, host, sizeof host);
+			if (hist_later(url, nm, host)) {
+				hi_show_later();
+				toast_icon(_("Guardado para luego"), IC_CLOCK, T.text);
+			} else if (hist_find(url) >= 0)
+				toast_icon(_("Ese enlace ya está en Enlaces"), IC_LINK, T.text2);
+			else
+				toast_icon(_("El enlace no es válido"), IC_CLOSE, T.danger);
+		}
+	}
+	if (HI.want_name[0]) {
+		static char u[2048];
+		static HistEnt e;
+		util_strlcpy(u, HI.want_name, sizeof u);
+		HI.want_name[0] = 0;
+		int i = hist_find(u);
+		if (i < 0 || !hist_get(i, &e))
+			return;
+		char cur[128], nm[128];
+		if (e.label[0])
+			util_strlcpy(cur, e.label, sizeof cur);
+		else
+			hi_title(e.name, cur, sizeof cur);
+		if (!kb_input(_("Nombre del enlace (vacío: el del archivo)"), cur, nm, sizeof nm, false, false))
+			return;
+		char plain[128];
+		hi_title(e.name, plain, sizeof plain);
+		if (!strcmp(nm, plain) || !strcmp(nm, e.name))
+			nm[0] = 0; // (el mismo que el del archivo: sin nombre propio)
+		i = hist_find(u);
+		if (i >= 0) {
+			hist_set_label(i, nm);
+			toast_icon(nm[0] ? _("Nombre cambiado") : _("Vuelve a llamarse como el archivo"), IC_EDIT, T.text);
+		}
 	}
 }
 
 static void hi_bottom(void)
 {
-	tab_header(_("Historial"), false);
-	int n = hist_count();
-	// a la derecha de la cabecera: Borrar todo (también con X)
-	if (n) {
+	hi_remap();
+	tab_header(_("Enlaces"), false);
+	bool busy = HI.om || HI.ad || HI.dv || g_dialog.open;
+	// a la derecha de la cabecera: «+ Añadir» (Y) en Para luego; «Borrar todo» (X) en Descargados
+	if (HI.tab == 0) {
+		if (hdr_pill_fill(_("Añadir"), IC_PLUS, true) || (!busy && (g_kdown & KEY_Y))) {
+			if (!busy)
+				HI.ad = HI.ad_just = true, HI.ad_sel = 0;
+		}
+	} else if (HI.n) {
 		const char *bl = _("Borrar todo");
 		float bw = text_width(bl, TS_SUB) + 20, bx = BOT_W - 8 - bw;
 		draw_rrect(bx, 5, bw, 22, 11, touch_in(bx, 0, bw, VIEW_Y) ? col_alpha(T.danger, 0.28f) : col_alpha(T.danger, 0.14f));
 		text_draw_center(bl, bx + bw / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.danger);
-		if (!HI.om && !g_dialog.open && (hdr_hit(bx, 5, bw, 22) || (g_kdown & KEY_X)))
-			dialog_open(DLG_HISTCLEAR, _("¿Borrar todo el historial?"), _("Se olvidan los enlaces guardados. Lo que ya descargaste sigue en la tarjeta SD."), _("Borrar"), true);
+		if (!busy && (hdr_hit(bx, 5, bw, 22) || (g_kdown & KEY_X)))
+			dialog_open(DLG_HISTCLEAR, _("¿Borrar lo descargado?"),
+			            _("Se olvidan los enlaces de lo descargado. Lo guardado para luego se queda, y lo que ya descargaste sigue en la tarjeta SD."),
+			            _("Borrar"), true);
 	}
-	if (!HI.om && !g_dialog.open && (g_kdown & KEY_B)) {
+	if (!busy && (g_kdown & KEY_B)) {
 		hm_show();
 		return;
 	}
-	// por días, como el historial de Safari: HOY, AYER, ESTA SEMANA y ANTES, cada grupo en su tarjeta
-	const float RH = 40, CAP = 18, GAP = 10, CX = 12, CW = BOT_W - 24;
+	// las pestañas (también con L y R)
+	char t0[48];
+	if (HI.nlater)
+		snprintf(t0, sizeof t0, _("Para luego · %d"), HI.nlater);
+	else
+		util_strlcpy(t0, _("Para luego"), sizeof t0);
+	const char *opts[2] = {t0, _("Descargados")};
+	g_fa = 1;
+	int st = f_seg(12, VIEW_Y + 2, BOT_W - 24, 24, opts, 2, HI.tab, false, &HI.seg);
+	if (!busy && st >= 0)
+		hi_set_tab(st);
+	else if (!busy && (g_kdown & KEY_L))
+		hi_set_tab(0);
+	else if (!busy && (g_kdown & KEY_R))
+		hi_set_tab(1);
+	HI.sw = g_a11y.reduce_motion ? 1 : approach(HI.sw, 1, 12);
+	float la = ease_out_cubic(HI.sw), ox = (1 - la) * 22 * HI.swdir;
+#define LA(c) col_alpha((c), la)
+	// la lista: en Para luego, una tarjeta; en Descargados, por días como el historial de Safari (HOY, AYER…)
+	const float TOPY = VIEW_Y + 32, RH = 40, CAP = 18, GAP = 10, CX = 12 + ox, CW = BOT_W - 24;
+	const int n = HI.n;
 	static float ry[HIST_MAX];
 	static signed char rg[HIST_MAX];
 	static HistEnt e; // (grande: mejor fuera de la pila)
-	if (n > HIST_MAX)
-		n = HIST_MAX;
 	long today = (long)(time(NULL) / 86400);
-	float cur = 4;
+	float cur = HI.tab ? 2 : 4;
 	for (int r = 0; r < n; r++) {
-		int g = 3;
-		if (hist_get(r, &e)) {
+		int g = 0;
+		if (HI.tab && hist_get(HI.map[r], &e)) {
 			long d = today - (long)(e.when / 86400);
 			g = d <= 0 ? 0 : d == 1 ? 1 : d < 7 ? 2 : 3;
 		}
 		rg[r] = (signed char)g;
-		if (!r || g != rg[r - 1])
+		if (HI.tab && (!r || g != rg[r - 1]))
 			cur += (r ? GAP : 0) + CAP;
 		ry[r] = cur, cur += RH;
 	}
-	float total = cur + 8;
+	float total = cur + (HI.tab ? 8 : 30);
 	u32 kd = g_kdown, kr = g_krepeat;
-	if (HI.om || g_dialog.open)
+	if (busy)
 		g_kdown = g_krepeat = 0;
-	// el desplazamiento: como list_update, pero con las filas donde caen (los títulos de cada día ocupan sitio)
 	List *l = &HI.l;
-	float vh = VIEW_H - g_list_bar, max = fmaxf(0, total + QR_PAD - vh);
-	if (g_touch.held && g_touch.drag && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H) {
+	float vh = SCR_H - TABBAR_H - TOPY - g_list_bar, max = fmaxf(0, total + QR_PAD - vh);
+	if (g_touch.held && g_touch.drag && g_touch.sy >= TOPY && g_touch.sy < TOPY + vh) {
 		l->target -= g_touch.y - g_touch.py;
 		l->off = l->target;
 	}
@@ -19776,7 +20267,7 @@ static void hi_bottom(void)
 		if (l->sel >= n) l->sel = n - 1;
 		if (l->sel < 0) l->sel = 0;
 		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
-			bool first = !l->sel || rg[l->sel] != rg[l->sel - 1];
+			bool first = HI.tab && (!l->sel || rg[l->sel] != rg[l->sel - 1]);
 			float top = ry[l->sel] - (first ? CAP : 0) - 4; // (que se vea el título del día de la primera)
 			if (top < l->target) l->target = top;
 			if (ry[l->sel] + RH + 4 > l->target + vh) l->target = ry[l->sel] + RH + 4 - vh;
@@ -19784,64 +20275,81 @@ static void hi_bottom(void)
 	}
 	l->target = clampf(l->target, 0, max);
 	l->off = approach(l->off, l->target, 18);
-	if (!n)
-		empty_state(IC_CLOCK, _("Sin descargas todavía"), _("Lo que descargues desde un enlace o un código QR aparecerá aquí, con su enlace guardado."));
+	if (!n) {
+		float k = la;
+		g_fa = k;
+		if (HI.tab == 0)
+			empty_state(IC_CLOCK, _("Nada guardado para luego"), _("Guarda un enlace y descárgalo cuando quieras, con «Añadir» o al escanear un QR."));
+		else
+			empty_state(IC_CLOCK, _("Sin descargas todavía"), _("Lo que descargues desde un enlace o un código QR aparecerá aquí, con su enlace guardado."));
+		g_fa = 1;
+	}
 	const char *gn[4] = {_("HOY"), _("AYER"), _("ESTA SEMANA"), _("ANTES")};
-	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
+	gfx_clip(0, TOPY, BOT_W, vh + g_list_bar);
+	bool inview = g_touch.sy >= TOPY && g_touch.sy < TOPY + vh;
 	for (int r = 0; r < n; r++) {
-		float y = VIEW_Y + ry[r] - l->off;
-		bool first = !r || rg[r] != rg[r - 1];
-		if (first) { // el título del día y la tarjeta de todo el grupo
+		float y = TOPY + ry[r] - l->off;
+		bool first = !r || (HI.tab && rg[r] != rg[r - 1]);
+		if (first) { // la tarjeta (en Descargados, el título del día y la de su grupo)
 			int last = r;
-			while (last + 1 < n && rg[last + 1] == rg[r])
+			while (last + 1 < n && (!HI.tab || rg[last + 1] == rg[r]))
 				last++;
 			float h = ry[last] + RH - ry[r];
-			if (y + h >= VIEW_Y && y - CAP <= VIEW_Y + VIEW_H) {
-				text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, T.text3);
-				draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
-				draw_surface(CX, y, CW, h, 14, 1);
+			if (y + h >= TOPY && y - CAP <= TOPY + vh) {
+				if (HI.tab)
+					text_draw(gn[(int)rg[r]], CX + 12, y - CAP + 2, TS_CAPS, LA(T.text3));
+				draw_shadow(CX, y + 3, CW, h, 14, LA(T.shadow));
+				draw_surface(CX, y, CW, h, 14, la);
 			}
 		}
-		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+		if (y + RH < TOPY || y > TOPY + vh)
 			continue;
-		if (!hist_get(r, &e))
+		if (!hist_get(HI.map[r], &e))
 			break;
-		// la fila: resaltada al pulsarla o con la cruceta, dentro de su tarjeta
 		bool press = inview && touch_in(CX, y, CW, RH), focus = U.buttons && r == l->sel && !g_dialog.open;
 		if (press || focus)
-			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, (T.dark ? 0.10f : 0.055f) * la));
 		if (focus)
-			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 2, T.accent);
-		bool t = inview && !g_dialog.open && tap(CX, y, CW, RH);
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 2, LA(T.accent));
+		bool t = inview && !busy && tap(CX, y, CW, RH);
 		if (t)
 			l->sel = r;
-		if (!HI.om && (t || activate(l, r)))
-			HI.om = HI.om_just = true, HI.om_sel = 0, HI.om_i = r;
+		if (!busy && (t || activate(l, r))) {
+			util_strlcpy(HI.om_url, e.url, sizeof HI.om_url);
+			HI.om = HI.om_just = true, HI.om_sel = 0;
+		}
 		if (!first && !press && !focus)
-			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
-		ui_tile(NULL, hi_icon(e.name, NULL), CX + 10, y + (RH - 28) / 2, 28, 1);
-		char when[48], sub[120];
-		if (rg[r] <= 1) {
+			draw_rect(CX + 46, y, CW - 46, 1, col_alpha(T.divider, 0.7f * la));
+		ui_tile(NULL, hi_icon(e.name, NULL), CX + 10, y + (RH - 28) / 2, 28, la);
+		char when[48], sub[200];
+		if (HI.tab && rg[r] <= 1) {
 			time_t ts = (time_t)e.when;
 			struct tm tm;
 			gmtime_r(&ts, &tm);
 			snprintf(when, sizeof when, "%02d:%02d", tm.tm_hour, tm.tm_min);
 		} else
 			util_fmt_when(when, sizeof when, e.when);
-		snprintf(sub, sizeof sub, "%s · %s", e.host, when);
+		if (e.label[0]) // con nombre propio: debajo, el del archivo
+			snprintf(sub, sizeof sub, "%s · %s", e.name, e.host);
+		else
+			snprintf(sub, sizeof sub, "%s · %s", e.host, when);
 		float rx = CX + CW - 12 - (e.installed ? 26 : 8);
 		g_clip_ell = l->sel != r;
-		text_draw_clip(e.name, 58, y + 4, rx - 64, TS_BODY, T.text);
-		text_draw_clip(sub, 58, y + 21, rx - 64, TS_SUB, T.text3);
+		text_draw_clip(hi_name(&e), CX + 46, y + 4, rx - CX - 52, TS_BODY, LA(T.text));
+		text_draw_clip(sub, CX + 46, y + 21, rx - CX - 52, TS_SUB, LA(T.text3));
 		g_clip_ell = false;
 		if (e.installed)
 			hi_seal(CX + CW - 34, y + RH / 2, 7, 0);
-		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
+		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, LA(T.text3));
 	}
+	if (n && HI.tab == 0) // debajo de lo guardado: qué es
+		text_draw_center(_("Lo que guardes aquí no se descarga hasta que tú quieras."), BOT_W / 2 + ox, TOPY + cur + 8 - l->off, TS_SUB, LA(T.text3));
 	gfx_clip_off();
+#undef LA
 	g_kdown = kd, g_krepeat = kr;
 	hi_options();
+	hi_add_sheet();
+	hi_dev_sheet();
 }
 
 static u32 ap_col(int i)
@@ -19886,7 +20394,7 @@ static const char *ap_name(int i)
 	case AP_CONNECT: return _("Conectar");
 	case AP_DL: return _("Descargas");
 	case AP_CLOUD: return _("Nube");
-	case AP_HIST: return _("Historial");
+	case AP_HIST: return _("Enlaces");
 	case AP_MUSIC: return _("Música");
 	case AP_READER: return _("Lector");
 	case AP_SHARE: return _("Compartir");
@@ -19903,7 +20411,7 @@ static const char *ap_desc(int i)
 	case AP_CLOUD:
 		return cl_connected() ? _("Tu OneDrive en la consola: explora y organiza tus archivos. Las capturas y las copias de tus partidas se suben solas, mientras sigues usando la app.")
 		                      : _("Conecta tu cuenta de OneDrive con un código QR, sin escribir contraseñas en la consola.");
-	case AP_HIST: return _("Los enlaces de todo lo que descargas, para volver a instalar una app que borraste, copiar su enlace o quitarlo.");
+	case AP_HIST: return _("Los enlaces que guardas para luego y los de todo lo que descargas: vuelve a bajarlos, compártelos con su código QR o mándalos al móvil.");
 	case AP_MUSIC: return _("Escucha SoundCloud en streaming y la música de tu tarjeta SD. Sigue sonando en segundo plano.");
 	case AP_READER: return _("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT de la SD, con biblioteca. Se lee con la consola girada a la izquierda, con zoom.");
 	case AP_SHARE: return _("Comparte apps homebrew instaladas con otra consola de la misma red Wi-Fi: vincúlalas una vez, consulta sus apps y solicítalas.");
@@ -19992,7 +20500,12 @@ static void hm_launch(int i)
 	case AP_CLOUD: cl_open(); return;
 	case AP_HIST:
 		hist_init();
-		HI.l.sel = 0, HI.l.off = HI.l.target = 0, HI.om = false;
+		HI.l.sel = 0, HI.l.off = HI.l.target = 0, HI.om = HI.ad = HI.dv = false;
+		HI.map_tab = -1, HI.tab = 0;
+		hi_remap();
+		if (!HI.nlater && hist_count()) // nada para luego: a lo descargado
+			HI.tab = 1, HI.map_tab = -1, hi_remap();
+		HI.sw = 1;
 		break;
 	case AP_MUSIC:
 		mlib_init(); // (la biblioteca: busca lo nuevo en segundo plano)
@@ -22819,7 +23332,7 @@ static void cc_draw(float vis)
 			util_strlcpy(l2, _("Toca para seguir"), sizeof l2);
 		} else {
 			util_strlcpy(l1, _("Sin descargas"), sizeof l1);
-			util_strlcpy(l2, _("Abrir el historial"), sizeof l2);
+			util_strlcpy(l2, _("Abrir Enlaces"), sizeof l2);
 		}
 		text_draw_clip(l1, d.x + 44, cy - text_lineh(TS_SUB) - 1, d.w - 50, TS_SUB, col_alpha(T.text, a));
 		text_draw_clip(l2, d.x + 44, cy + 1, d.w - 50, TS_SUB, col_alpha(T.text2, a));
@@ -23874,8 +24387,10 @@ static void handle_dialog(int ctx, bool ok)
 		if (U.dlg_arg >= 0 && U.dlg_arg < TI_n)
 			tt_restore(&TI[U.dlg_arg]);
 	} else if (ctx == DLG_HISTCLEAR) {
-		hist_clear();
-		toast_icon(_("Historial borrado"), IC_TRASH, T.text2);
+		hist_clear_done();
+		toast_icon(_("Descargados borrados"), IC_TRASH, T.text2);
+	} else if (ctx == DLG_NODEV) {
+		hm_launch(AP_CONNECT);
 	} else if (ctx == DLG_UPDRESTART) {
 		aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
 		U.quit = true;
@@ -24398,6 +24913,8 @@ static void update(void)
 		if (kb_input(_("Número de página"), ini, t, sizeof t, false, false) && t[0])
 			rv_go(atoi(t) - 1);
 	}
+	hi_tick();
+	hi_keyboards();
 	if (U.want_dlurl) {
 		U.want_dlurl = false;
 		char url[1024];

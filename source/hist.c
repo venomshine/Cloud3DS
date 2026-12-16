@@ -33,6 +33,10 @@ static void save_locked(void)
 		cJSON_AddNumberToObject(o, "when", (double)H[i].when);
 		cJSON_AddNumberToObject(o, "size", (double)H[i].size);
 		cJSON_AddBoolToObject(o, "installed", H[i].installed);
+		if (H[i].later)
+			cJSON_AddBoolToObject(o, "later", true);
+		if (H[i].label[0])
+			cJSON_AddStringToObject(o, "label", H[i].label);
 		cJSON_AddItemToArray(r, o);
 	}
 	char *txt = cJSON_PrintUnformatted(r);
@@ -91,6 +95,8 @@ void hist_init(void)
 			e->when = cJSON_IsNumber(w) ? (u64)w->valuedouble : 0;
 			e->size = cJSON_IsNumber(s) ? (u64)s->valuedouble : 0;
 			e->installed = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "installed"));
+			e->later = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "later"));
+			util_strlcpy(e->label, jstr(o, "label"), sizeof e->label);
 		}
 		cJSON_Delete(r);
 	}
@@ -98,22 +104,40 @@ void hist_init(void)
 	fclose(f);
 }
 
+static int find_locked(const char *url)
+{
+	for (int i = 0; i < n; i++)
+		if (!strcmp(H[i].url, url))
+			return i;
+	return -1;
+}
+
+/* sitio para uno nuevo: al final si cabe; si no, se aparta el descargado más viejo (lo guardado para luego no se pierde) */
+static int slot_locked(void)
+{
+	if (n < HIST_MAX)
+		return n++;
+	for (int i = n - 1; i >= 0; i--)
+		if (!H[i].later)
+			return i;
+	return n - 1;
+}
+
 void hist_add(const char *url, const char *name, const char *host, u64 size, bool installed)
 {
 	if (!ready || !url || strncmp(url, "http", 4))
 		return;
 	LightLock_Lock(&lock);
-	int at = -1;
-	for (int i = 0; i < n; i++)
-		if (!strcmp(H[i].url, url)) {
-			at = i;
-			break;
-		}
-	if (at < 0) /* uno nuevo: se aparta el más viejo si no cabe */
-		at = n < HIST_MAX ? n++ : HIST_MAX - 1;
+	int at = find_locked(url);
+	char label[sizeof H->label] = "";
+	if (at >= 0) /* ya estaba (descargado o guardado para luego): sube arriba con su nombre propio */
+		util_strlcpy(label, H[at].label, sizeof label);
+	else
+		at = slot_locked();
 	memmove(&H[1], &H[0], at * sizeof *H);
 	HistEnt *e = &H[0];
 	memset(e, 0, sizeof *e);
+	util_strlcpy(e->label, label, sizeof e->label);
 	util_strlcpy(e->url, url, sizeof e->url);
 	util_strlcpy(e->name, name && name[0] ? name : url, sizeof e->name);
 	util_strlcpy(e->host, host ? host : "", sizeof e->host);
@@ -170,4 +194,68 @@ void hist_clear(void)
 	rev++;
 	remove(HIST_PATH);
 	LightLock_Unlock(&lock);
+}
+
+bool hist_later(const char *url, const char *name, const char *host)
+{
+	if (!ready || !url || strncmp(url, "http", 4))
+		return false;
+	LightLock_Lock(&lock);
+	bool ok = find_locked(url) < 0;
+	if (ok) {
+		int at = slot_locked();
+		memmove(&H[1], &H[0], at * sizeof *H);
+		HistEnt *e = &H[0];
+		memset(e, 0, sizeof *e);
+		util_strlcpy(e->url, url, sizeof e->url);
+		util_strlcpy(e->name, name && name[0] ? name : url, sizeof e->name);
+		util_strlcpy(e->host, host ? host : "", sizeof e->host);
+		e->when = util_unix_now();
+		e->later = true;
+		rev++;
+		save_locked();
+	}
+	LightLock_Unlock(&lock);
+	return ok;
+}
+
+void hist_set_label(int i, const char *label)
+{
+	if (!ready)
+		return;
+	LightLock_Lock(&lock);
+	if (i >= 0 && i < n) {
+		util_strlcpy(H[i].label, label ? label : "", sizeof H[i].label);
+		rev++;
+		save_locked();
+	}
+	LightLock_Unlock(&lock);
+}
+
+void hist_clear_done(void)
+{
+	if (!ready)
+		return;
+	LightLock_Lock(&lock);
+	int k = 0;
+	for (int i = 0; i < n; i++)
+		if (H[i].later)
+			H[k++] = H[i];
+	n = k;
+	rev++;
+	if (n)
+		save_locked();
+	else
+		remove(HIST_PATH);
+	LightLock_Unlock(&lock);
+}
+
+int hist_find(const char *url)
+{
+	if (!ready || !url)
+		return -1;
+	LightLock_Lock(&lock);
+	int i = find_locked(url);
+	LightLock_Unlock(&lock);
+	return i;
 }

@@ -103,6 +103,10 @@ typedef struct {
 	u32  shot_rev;    /* cambia con cada captura nueva */
 	char shot_top[128], shot_bot[128]; /* sus nombres en /luma/screenshots */
 	int  shot_seen;   /* a cuántos dispositivos llegó la última */
+	u32  card_rev;    /* Enlaces → Enviar al móvil: la última tarjeta (su hora unix: la web recuerda la que ya vio) */
+	char card_tok[33];    /* para qué dispositivo es */
+	char card_path[160];  /* el PNG en la SD ("/3ds/i3DS/Tarjetas/…png") */
+	char card_title[128]; /* el nombre del enlace */
 	bool qr_min;      /* tarjeta del QR minimizada */
 	bool srv_off;     /* servidor apagado desde Ajustes */
 	u8   f_sort;      /* explorador de la consola: 0 nombre, 1 fecha, 2 tamaño, 3 tipo */

@@ -635,3 +635,41 @@ bool draw_qr(const char *text, float x, float y, float maxsize, float alpha) {
     }
     return true;
 }
+
+// el QR de un enlace con el logo de i3DS en medio: con corrección alta (aguanta que el logo tape el centro). Si el
+// texto es tan largo que los cuadritos no se verían, el QR de siempre, sin logo
+static char s_qm_text[3000];
+static uint8_t s_qm[qrcodegen_BUFFER_LEN_FOR_VERSION(27)];
+static bool s_qm_ok;
+
+bool draw_qr_mark(const char *text, float x, float y, float size, float alpha) {
+    if (strcmp(text, s_qm_text) || !s_qm_text[0]) {
+        snprintf(s_qm_text, sizeof s_qm_text, "%s", text);
+        static uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(27)];
+        s_qm_ok = qrcodegen_encodeText(text, tmp, s_qm, qrcodegen_Ecc_HIGH, 4, 27, qrcodegen_Mask_AUTO, true);
+    }
+    int n = s_qm_ok ? qrcodegen_getSize(s_qm) : 0;
+    const int quiet = 2;
+    float m = n ? floorf(size / (n + quiet * 2)) : 0;
+    if (m < 2) return draw_qr(text, x, y, size, alpha);
+    float total = m * (n + quiet * 2), ox = x + (size - total) / 2, oy = y + (size - total) / 2;
+    draw_rrect(ox - 2, oy - 2, total + 4, total + 4, 12, col_alpha(0xFFFFFFFF, alpha));
+    u32 black = col_alpha(C2D_Color32(0x1F, 0x1F, 0x1F, 0xFF), alpha);
+    // el hueco del centro: un cuadrado de unos 2/7 del código, alineado a los cuadritos
+    int h0 = (int)(n * 0.36f), h1 = n - h0;
+    for (int yy = 0; yy < n; yy++) {
+        int run = -1;
+        for (int xx = 0; xx <= n; xx++) {
+            bool hole = yy >= h0 && yy < h1 && xx >= h0 && xx < h1;
+            bool on = xx < n && !hole && qrcodegen_getModule(s_qm, xx, yy);
+            if (on && run < 0) run = xx;
+            if (!on && run >= 0) {
+                C2D_DrawRectSolid(ox + (quiet + run) * m, oy + (quiet + yy) * m, 0.5f, (xx - run) * m, m, black);
+                run = -1;
+            }
+        }
+    }
+    float hs = (h1 - h0) * m;
+    draw_mark(ox + (quiet + h0) * m + hs / 2, oy + (quiet + h0) * m + hs / 2, hs * 0.9f, alpha);
+    return true;
+}

@@ -89,6 +89,7 @@ bool kb_pin(const char *hint, char *out, int outsz);   // teclado numérico, exa
 
 // ------------------------------------------------------------ QR
 bool draw_qr(const char *text, float x, float y, float maxsize, float alpha);
+bool draw_qr_mark(const char *text, float x, float y, float size, float alpha); /* con el logo de i3DS en medio */
 int  qr_size_for(const char *text);
 
 // ------------------------------------------------------------ texto de botones (glifos del sistema)
