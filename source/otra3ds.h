@@ -43,7 +43,14 @@ int  ot_state(void);
 const char *ot_name(void);
 u32  ot_ip(void);
 bool ot_space(u64 *free_b, u64 *total_b);   /* lo libre en su SD (lo que dijo al entrar o al acabar un envío) */
-bool ot_has_session(const char *id);        /* ya se entró otra vez: no hace falta el PIN */
+bool ot_has_session(const char *id);
+/* las consolas en las que se entra sin PIN (Ajustes → Compartir): la más reciente primero, y olvidarlas */
+typedef struct {
+	char id[17], name[48];
+	u64  when; /* unix */
+} OtSess;
+int  ot_sessions(OtSess *out, int max);
+void ot_forget(const char *id);        /* ya se entró otra vez: no hace falta el PIN */
 void ot_tick(void);                         /* (cada vuelta) sigue «conectada» en la otra y nota si deja de responder */
 
 /* su SD */

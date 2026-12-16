@@ -112,16 +112,20 @@ static struct {
 	UpdLocal f[6];
 } UL;
 static void settings_top(float a);
+static bool set_is_engine(int page);  // las páginas de Ajustes por secciones
 static void settings_sub_top(float a);
 
 #define ABOUT_TEXT "Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones."
 
 enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
-enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y, PAGE_ICONS };
+enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y, PAGE_ICONS,
+       PAGE_FSET, PAGE_MSET, PAGE_CSET, PAGE_SSET, PAGE_SHAPPS, PAGE_TRUST, PAGE_OTHERS, PAGE_CCSET, PAGE_N };
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
-enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_ICONS, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
+enum { SET_CONSOLE, SET_READONLY, SET_PROTECT, SET_THEME, SET_ICONS, SET_LANG, SET_A11Y, SET_FILES, SET_MUSIC, SET_CLOUD, SET_SHARE, SET_CC,
+       SET_UPDATE, SET_ABOUT, SET_RESET, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
-enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE, DLG_SHTRUST };
+enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE, DLG_SHTRUST, DLG_RESET };
+enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_PLAYER, CC_BRIGHT, CC_TIMER, CC_THEME, CC_DL, CC_N, CC_SD = CC_N };
 
 typedef struct {
 	float off, target;
@@ -182,9 +186,8 @@ static void cl_bottom(void);
 static struct {
 	int tab, page;
 	float tab_anim;
-	List list[TAB_COUNT + 7];   // una por pestaña y por subpágina de Ajustes
+	List list[TAB_COUNT + PAGE_N - 1]; // una por pestaña y por subpágina de Ajustes
 	bool buttons;                // la última interacción fue con botones (se ve la selección)
-	float t_ro, t_prot;          // animación de los interruptores
 	int dlg_arg;
 	bool quit;
 	float splash;                // segundos de presentación (-1 = terminada)
@@ -206,7 +209,6 @@ static struct {
 	bool soon;                   // la pantalla de «próximamente» del navegador, a la vista
 	bool want_netname;           // cambiar el nombre en la red (teclado)
 	bool nav_eat;                // se cambió de carpeta en este frame: lo pulsado ya se usó
-	float t_mdns, t_fbi, t_shots; // animación de sus interruptores
 	int want_txt;                // editor de texto: 1 editar la línea, 2 añadir una debajo
 	float qr_anim;               // 1 = tarjeta del QR abierta, 0 = minimizada
 	float t_upd;                 // interruptor «Buscar al abrir»
@@ -3194,9 +3196,9 @@ static void draw_top(void)
 		}
 		else if (!f_trash_now())
 			f_sd_bar(1);
-	} else if (U.tab == TAB_SETTINGS && U.page == PAGE_MAIN)
+	} else if (U.tab == TAB_SETTINGS && set_is_engine(U.page))
 		settings_top(1);
-	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_CONN || U.page == PAGE_A11Y || U.page == PAGE_ICONS))
+	else if (U.tab == TAB_SETTINGS && (U.page == PAGE_PIN || U.page == PAGE_A11Y || U.page == PAGE_ICONS))
 		settings_sub_top(1);
 	else if (U.tab == TAB_SETTINGS)
 		app_idle_top(IC_GEAR, _("Ajustes"), NULL);
@@ -3219,20 +3221,8 @@ static void draw_top(void)
 // ------------------------------------------------------------ pantalla inferior
 static List *cur_list(void)
 {
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_LANG)
-		return &U.list[TAB_COUNT];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_ABOUT)
-		return &U.list[TAB_COUNT + 1];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_PIN)
-		return &U.list[TAB_COUNT + 2];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_UPDATE)
-		return &U.list[TAB_COUNT + 3];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_CONN)
-		return &U.list[TAB_COUNT + 4];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_A11Y)
-		return &U.list[TAB_COUNT + 5];
-	if (U.tab == TAB_SETTINGS && U.page == PAGE_ICONS)
-		return &U.list[TAB_COUNT + 6];
+	if (U.tab == TAB_SETTINGS && U.page > PAGE_MAIN && U.page < PAGE_N)
+		return &U.list[TAB_COUNT + U.page - 1];
 	return &U.list[U.tab];
 }
 
@@ -15020,66 +15010,6 @@ static void srv_set(bool on)
 
 static void ask_exit(void);
 
-static void settings_action(int i)
-{
-	switch (i) {
-	case SET_READONLY:
-		set_flag(&G.readonly);
-		toast_icon(V.readonly ? _("Modo solo lectura activado") : _("Modo solo lectura desactivado"), IC_LOCK, T.warn);
-		break;
-	case SET_PROTECT:
-		set_flag(&G.protect_sys);
-		break;
-	case SET_PIN:
-		U.page = PAGE_PIN;
-		U.list[TAB_COUNT + 2].sel = PIN_CUSTOM;
-		U.list[TAB_COUNT + 2].off = U.list[TAB_COUNT + 2].target = 0;
-		break;
-	case SET_CONN:
-		U.page = PAGE_CONN;
-		U.list[TAB_COUNT + 4].sel = 0;
-		U.list[TAB_COUNT + 4].off = U.list[TAB_COUNT + 4].target = 0;
-		break;
-	case SET_SHOTS:
-		set_flag(&G.shots_live);
-		break;
-	case SET_LANG:
-		U.page = PAGE_LANG;
-		U.list[TAB_COUNT].sel = V.lang;
-		U.list[TAB_COUNT].off = U.list[TAB_COUNT].target = 0;
-		break;
-	case SET_THEME:
-		set_flag(&G.light);
-		theme_set(!V.light);
-		break;
-	case SET_ICONS:
-		U.page = PAGE_ICONS;
-		U.list[TAB_COUNT + 6].sel = V.icon_style;
-		U.list[TAB_COUNT + 6].off = U.list[TAB_COUNT + 6].target = 0;
-		break;
-	case SET_A11Y:
-		U.page = PAGE_A11Y;
-		U.list[TAB_COUNT + 5].sel = 0;
-		U.list[TAB_COUNT + 5].off = U.list[TAB_COUNT + 5].target = 0;
-		break;
-	case SET_UPDATE:
-		U.page = PAGE_UPDATE;
-		U.list[TAB_COUNT + 3].sel = 0;
-		U.list[TAB_COUNT + 3].off = U.list[TAB_COUNT + 3].target = 0;
-		if (U.upd.st == UPD_IDLE || U.upd.st == UPD_ERROR)
-			upd_check();
-		break;
-	case SET_ABOUT:
-		U.page = PAGE_ABOUT;
-		U.list[TAB_COUNT + 1].sel = AB_APP;
-		U.list[TAB_COUNT + 1].off = U.list[TAB_COUNT + 1].target = 0;
-		break;
-	case SET_EXIT:
-		ask_exit(); // el mismo diálogo que START
-		break;
-	}
-}
-
 // tarjeta de arriba que explica algo: icono, título, texto y una línea al pie
 static void explain_top(float a, IconId ic, u32 col, const char *title, const char *desc, const char *foot, u32 fc)
 {
@@ -15340,191 +15270,6 @@ static void settings_sub_top(float a)
 			explain_top(a, IC_REFRESH, T.accent2, _("PIN aleatorio nuevo"), _("La consola genera un PIN aleatorio y un nuevo código QR; los anteriores dejan de ser válidos. Los dispositivos ya vinculados siguen conectados."), foot, T.text3);
 		return;
 	}
-	int i = U.list[TAB_COUNT + 4].sel;
-	if (i == 0 || V.srv_off) {
-		if (V.srv_off)
-			explain_top(a, IC_LOCK, T.text3, _("Servidor apagado"),
-			            _("Sin servidor no están disponibles la web, i3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad."),
-			            _("Desactivado consume menos batería. Se activa aquí o al abrir Conectar."), T.text3);
-		else
-			explain_top(a, IC_WIFI, T.ok, _("Servidor para el PC y el móvil"),
-			            _("Con el servidor activo, el móvil o el PC acceden a la consola desde el navegador para ver, subir y descargar archivos e instalar CIA."),
-			            _("Si no lo usas, puedes desactivarlo para ahorrar batería."), T.text3);
-		return;
-	}
-	i--;
-	if (i == 0) {
-		snprintf(foot, sizeof foot, V.mdns ? _("Activado: %s.local") : _("Desactivado"), V.net_name);
-		explain_top(a, IC_GLOBE, T.ok, _("Nombre en la red"),
-		            _("Permite acceder a la consola por su nombre aunque cambie su IP. Funciona en la mayoría de móviles y PC; si alguno no lo admite, usa la IP."),
-		            foot, V.mdns ? T.ok : T.text3);
-	} else if (i == 1)
-		explain_top(a, IC_LAPTOP, T.accent, _("Instalación remota (FBI)"),
-		            _("Las aplicaciones de PC diseñadas para FBI (como servefiles o sendurls) pueden enviar CIA a la consola por el puerto 5000, igual que a FBI."),
-		            V.fbi_remote ? _("Activado") : _("Desactivado"), V.fbi_remote ? T.ok : T.text3);
-	else {
-		snprintf(foot, sizeof foot, _("Ahora: %s.local"), V.net_name);
-		explain_top(a, IC_PEN, T.accent2, _("Cambiar el nombre"),
-		            _("Si tienes varias consolas, asigna un nombre distinto a cada una (por ejemplo, 3ds-salon) para distinguirlas en la red."), foot, T.text3);
-	}
-}
-
-// pantalla de arriba en Ajustes: qué hace el ajuste marcado, entero y sin prisas
-static void settings_top(float a)
-{
-	int i = U.list[TAB_SETTINGS].sel;
-	if (i < 0 || i >= SET_COUNT)
-		i = 0;
-	float y0 = BODY_Y, h = BODY_B - y0;
-	draw_shadow(CARD_X, y0 + 3, CARD_W, h, 16, col_alpha(T.shadow, a));
-	draw_surface(CARD_X, y0, CARD_W, h, 16, a);
-	static const IconId IC[SET_COUNT] = {IC_LOCK, IC_SHIELD, IC_KEY, IC_WIFI, IC_CAMERA, IC_GLOBE, IC_PALETTE, IC_GRID, IC_TEXTSIZE, IC_REFRESH, IC_INFO, IC_POWER};
-	const u32 C[SET_COUNT] = {T.warn, T.danger, T.accent2, T.ok, T.accent, T.accent, T.accent2, T.accent2, T.accent, T.ok, T.text3, T.danger};
-	const char *TT_[SET_COUNT] = {_("Solo lectura"), _("Proteger carpetas del sistema"), _("PIN"), _("Conexión"), _("Capturas al instante"),
-	                              _("Idioma"), _("Tema"), _("Iconos"), _("Accesibilidad"), _("Actualizaciones"), _("Acerca de i3DS"), _("Salir")};
-	const char *D[SET_COUNT] = {
-	    _("Con «Solo lectura», los dispositivos pueden ver y descargar archivos, pero no subir, renombrar ni eliminar."),
-	    _("Las carpetas del sistema (Nintendo 3DS, 3ds, luma, boot.firm…) no se pueden renombrar, mover ni borrar, ni desde la consola ni desde la web."),
-	    _("El PIN sirve para vincular un dispositivo sin escanear el QR. Se mantiene hasta que lo cambies; los ya vinculados siguen conectados."),
-	    _("El nombre de la consola en la red (para acceder mediante .local) y la instalación remota desde FBI."),
-	    _("Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar."),
-	    _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC."),
-	    _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC."),
-	    _("Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul."),
-	    _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS."),
-	    _("Busca versiones nuevas de i3DS y las instala sin salir de la app."),
-	    _("Versión, créditos y enlaces a la comunidad."),
-	    _("Cierra i3DS. Se detendrán las copias e instalaciones en curso."),
-	};
-	const float X = CARD_X + 16, W = CARD_W - 32;
-	float cx = X + 26, cy = y0 + 16 + 26;
-	draw_circle(cx, cy, 26, col_alpha(C[i], 0.16f * a));
-	draw_icon(IC[i], cx, cy, 24, col_alpha(C[i], a));
-	float rx = X + 66, rw = X + W - rx, y = y0 + 14;
-	text_draw_clip(TT_[i], rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 4;
-	y += text_wrap_lines(D[i], rw, TS_SUB, 4, rx, y, col_alpha(T.text2, a), true) * text_lineh(TS_SUB) + 6;
-	// el estado, si es un interruptor
-	const char *st = NULL;
-	u32 sc = T.text3;
-	if (i == SET_READONLY)
-		st = V.readonly ? _("Activado") : _("Desactivado"), sc = V.readonly ? T.warn : T.text3;
-	else if (i == SET_PROTECT)
-		st = V.protect_sys ? _("Activado") : _("Desactivado"), sc = V.protect_sys ? T.ok : T.text3;
-	else if (i == SET_SHOTS)
-		st = V.shots_live ? _("Activado") : _("Desactivado"), sc = V.shots_live ? T.ok : T.text3;
-	if (st)
-		text_draw_clip(st, rx, y0 + h - 10 - text_lineh(TS_SUB), rw, TS_SUB, col_alpha(sc, a));
-}
-
-static void settings_main(void)
-{
-	if ((g_kdown & KEY_B) && !g_dialog.open) { // en la raíz de la aplicación: al inicio
-		hm_show();
-		return;
-	}
-	List *l = cur_list();
-	tab_header(_("Ajustes"), false);
-	const float RH = 44;
-	list_update(l, SET_COUNT, RH);
-	U.t_ro = approach(U.t_ro, V.readonly ? 1 : 0, 14);
-	U.t_prot = approach(U.t_prot, V.protect_sys ? 1 : 0, 14);
-	U.t_shots = approach(U.t_shots, V.shots_live ? 1 : 0, 14);
-	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
-	for (int i = 0; i < SET_COUNT; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
-			continue;
-		bool t = row(l, i, y, RH);
-		const char *title = "", *sub = NULL, *val = NULL;
-		char vbuf[48];
-		IconId ic = IC_GEAR;
-		u32 col = T.accent;
-		bool chev = false;
-		switch (i) {
-		case SET_READONLY:
-			title = _("Solo lectura"); sub = _("Solo consulta y descarga"); ic = IC_LOCK; col = T.warn;
-			break;
-		case SET_PROTECT:
-			title = _("Proteger carpetas del sistema"); sub = _("Nintendo 3DS, luma y otras");
-			ic = IC_SHIELD; col = T.danger;
-			break;
-		case SET_PIN:
-			title = _("PIN"); sub = _("No caduca"); ic = IC_KEY; col = T.accent2; val = V.pin;
-			chev = true;
-			break;
-		case SET_CONN:
-			title = _("Conexión"); ic = IC_WIFI; col = T.ok; chev = true;
-			snprintf(vbuf, sizeof vbuf, "%s.local", V.net_name);
-			sub = V.srv_off ? _("Servidor apagado") : V.mdns ? vbuf : _("Nombre en la red y FBI remoto");
-			break;
-		case SET_SHOTS:
-			title = _("Capturas al instante"); sub = _("Aparecen al instante en la web"); ic = IC_CAMERA; col = T.accent;
-			break;
-		case SET_LANG:
-			title = _("Idioma"); ic = IC_GLOBE; chev = true;
-			snprintf(vbuf, sizeof vbuf, "%s", lang_setting_name(V.lang));
-			val = vbuf;
-			break;
-		case SET_THEME:
-			title = _("Tema"); ic = IC_PALETTE; col = T.accent2; val = V.light ? _("Claro") : _("Oscuro");
-			break;
-		case SET_ICONS:
-			title = _("Iconos"); ic = IC_GRID; col = T.accent2; chev = true; val = icon_style_name(V.icon_style);
-			break;
-		case SET_A11Y:
-			title = _("Accesibilidad"); sub = _("Texto, contraste y movimiento"); ic = IC_TEXTSIZE; col = T.accent; chev = true;
-			break;
-		case SET_UPDATE:
-			title = _("Actualizaciones"); ic = IC_REFRESH; col = T.ok; chev = true;
-			sub = U.upd.st == UPD_AVAILABLE ? _("Hay una versión nueva") : U.upd.st == UPD_LATEST ? _("i3DS está al día")
-			    : U.upd.st == UPD_CHECKING ? _("Buscando actualizaciones…") : _("Buscar versiones nuevas");
-			if (U.upd.st == UPD_AVAILABLE) {
-				snprintf(vbuf, sizeof vbuf, "v%s", U.upd.latest);
-				val = vbuf;
-			}
-			break;
-		case SET_ABOUT:
-			title = _("Acerca de i3DS"); ic = IC_INFO; col = T.text3; chev = true;
-			snprintf(vbuf, sizeof vbuf, "v%s · %s", APP_VERSION, "VENOMSHiNE");
-			sub = vbuf;
-			break;
-		case SET_EXIT:
-			title = _("Salir"); sub = _("También con START"); ic = IC_POWER; col = T.danger;
-			break;
-		}
-		row_icon(28, y + RH / 2, ic, col);
-		float right = BOT_W - 16;
-		if (i == SET_READONLY || i == SET_PROTECT || i == SET_SHOTS) {
-			toggle(right - 36, y + RH / 2 - 10, i == SET_READONLY ? U.t_ro : i == SET_PROTECT ? U.t_prot : U.t_shots);
-			right -= 46;
-		} else {
-			if (chev) {
-				draw_icon(IC_CHEV_RIGHT, right - 4, y + RH / 2, 12, T.text3);
-				right -= 16;
-			}
-			if (i == SET_UPDATE && U.upd.st == UPD_AVAILABLE && U.upd.has_file) { // la medalla de iOS
-				draw_circle(right - 9, y + RH / 2, 9, T.fill_danger);
-				text_draw_center("1", right - 9, y + RH / 2 - text_lineh(0.36f) / 2, 0.36f, 0xFFFFFFFF);
-				right -= 24;
-			}
-			if (val) {
-				float w = fminf(text_width(val, TS_BODY), 110);
-				text_draw_clip(val, right - w, y + (RH - text_lineh(TS_BODY)) / 2, 110, TS_BODY, T.text3);
-				right -= w + 10;
-			}
-		}
-		float tw = right - 50;
-		if (sub) {
-			text_draw_clip(title, 50, y + 6, tw, TS_BODY, T.text);
-			text_draw_clip(sub, 50, y + 23, tw, TS_SUB, T.text3);
-		} else {
-			text_draw_clip(title, 50, y + (RH - text_lineh(TS_BODY)) / 2, tw, TS_BODY, T.text);
-		}
-		if (t || activate(l, i))
-			settings_action(i);
-	}
-	gfx_clip_off();
 }
 
 // Ajustes → Conexión: el nombre en la red (mDNS) y la instalación remota de FBI
@@ -15536,79 +15281,6 @@ static void remote_changed(void)
 	G.rev++;
 	memcpy(&V, &G, sizeof G);
 	state_unlock();
-}
-
-static void settings_conn(void)
-{
-	List *l = cur_list();
-	tab_header(_("Conexión"), true);
-	const float RH = 48;
-	list_update(l, 4, RH);
-	static float t_srv = 1;
-	t_srv = approach(t_srv, V.srv_off ? 0 : 1, 14);
-	U.t_mdns = approach(U.t_mdns, V.mdns ? 1 : 0, 14);
-	U.t_fbi = approach(U.t_fbi, V.fbi_remote ? 1 : 0, 14);
-	for (int i = 0; i < 4; i++) {
-		float y = VIEW_Y + i * RH - l->off;
-		bool t = row(l, i, y, RH);
-		bool dim = i > 0 && V.srv_off; // sin servidor, lo demás no hace nada
-		char title[64], sub[120];
-		IconId ic;
-		u32 col;
-		if (i == 0) {
-			snprintf(title, sizeof title, "%s", _("Servidor para el PC y el móvil"));
-			if (V.srv_off)
-				snprintf(sub, sizeof sub, "%s", _("Desactivado · La Nube sigue disponible"));
-			else
-				snprintf(sub, sizeof sub, "%s", _("Activado · Web y subidas disponibles"));
-			ic = IC_WIFI, col = V.srv_off ? T.text3 : T.ok;
-		} else if (i == 1) {
-			snprintf(title, sizeof title, "%s", _("Nombre en la red"));
-			if (V.mdns && !(V.remote_ok & 1) && V.running)
-				snprintf(sub, sizeof sub, "%s", _("No se pudo activar en esta red"));
-			else
-				snprintf(sub, sizeof sub, _("Acceso por %s.local"), V.net_name);
-			ic = IC_GLOBE, col = T.ok;
-		} else if (i == 2) {
-			snprintf(title, sizeof title, "%s", _("Instalación remota (FBI)"));
-			if (V.fbi_remote && !(V.remote_ok & 2) && V.running)
-				snprintf(sub, sizeof sub, "%s", _("El puerto 5000 está ocupado"));
-			else
-				snprintf(sub, sizeof sub, "%s", _("Apps de PC para FBI · puerto 5000"));
-			ic = IC_LAPTOP, col = T.accent;
-		} else {
-			snprintf(title, sizeof title, "%s", _("Cambiar el nombre"));
-			snprintf(sub, sizeof sub, "%s", _("Útil con varias consolas, p. ej. 3ds-salon.local"));
-			ic = IC_PEN, col = T.accent2;
-		}
-		float k = dim ? 0.4f : 1;
-		row_icon(28, y + RH / 2, ic, col_alpha(col, k));
-		float right = BOT_W - 16;
-		if (i < 3) {
-			if (dim)
-				draw_rrect(right - 36, y + RH / 2 - 10, 36, 20, 10, T.surface2);
-			else
-				toggle(right - 36, y + RH / 2 - 10, i == 0 ? t_srv : i == 1 ? U.t_mdns : U.t_fbi);
-			right -= 46;
-		} else {
-			draw_icon(IC_CHEV_RIGHT, right - 4, y + RH / 2, 12, col_alpha(T.text3, k));
-			right -= 16;
-		}
-		text_draw_clip(title, 50, y + 7, right - 50, TS_BODY, col_alpha(T.text, k));
-		text_draw_clip(sub, 50, y + 25, right - 50, TS_SUB, col_alpha(T.text3, k));
-		if ((t || activate(l, i)) && !dim) {
-			if (i == 0)
-				srv_set(V.srv_off);
-			else if (i == 1) {
-				set_flag(&G.mdns);
-				remote_changed();
-			} else if (i == 2) {
-				set_flag(&G.fbi_remote);
-				remote_changed();
-			} else
-				U.want_netname = true;
-		}
-	}
 }
 
 static void settings_lang(void)
@@ -18355,6 +18027,879 @@ static void ox_qr_bottom(void)
 		ox_wait(_("Apunta la cámara de fuera"), _("al código que muestra Conectar en la otra consola."), false, false);
 	g_kdown = 0;
 	g_touch.up = false;
+}
+
+// ============================================================ Ajustes, por secciones
+// Cada página es una lista de filas agrupadas en tarjetas con su título encima, como en iOS. Las tarjetas llegan una
+// tras otra, deslizándose desde el lado por el que se entra; arriba, en grande, lo que hace la fila elegida
+enum { SG_NAV, SG_TOG, SG_TAP, SG_BTN, SG_NONE, SG_CON };
+typedef struct {
+	const char *cap;       // empieza aquí una tarjeta: su título ("" sin título); NULL, sigue la de antes
+	int kind;              // SR_*: a la derecha, «›», un interruptor, solo el dato, un botón, nada o la tarjeta de la consola
+	IconId ic;
+	const char *t, *s, *val, *btn;
+	bool on, danger, dim, badge, avatar;
+	Texture *tex;          // (el icono de una app, en vez del dibujo)
+	const char *desc, *st; // arriba: qué hace y, al pie, cómo está
+	u32 stc;
+	const char *tcap;      // arriba, en vez del título de la tarjeta
+} SRow;
+
+#define SG_MAX 100
+static struct {
+	int page;          // la que se dibujó en la vuelta anterior
+	float enter, push; // la entrada de la página (0 → 1) y desde qué lado llega (1 derecha, -1 izquierda)
+	float last;        // cuándo se dibujó Ajustes por última vez (al volver, entra otra vez)
+	float tg[SG_MAX];  // los interruptores, deslizándose
+	bool tg_ok;
+	bool ov;           // hay una hoja o el ecualizador encima: B no vuelve atrás
+	float end_y;       // dónde acaba la última tarjeta (en la pantalla)
+	// arriba: la fila elegida
+	int top_kind;
+	IconId top_ic;
+	bool top_avatar, top_danger, top_on;
+	Texture *top_tex;
+	char top_cap[64], top_t[96], top_desc[400], top_st[96];
+	u32 top_stc, top_key;
+	float top_k;
+	// la hoja para elegir el orden o cómo agrupar
+	bool sh_open, sh_just;
+	float sh_anim;
+	int sh_sel, sh_kind;
+	// Compartir: lo que ofrece esta consola (con sus iconos), las consolas vinculadas y las otras 3DS abiertas
+	ShareItem *apps;
+	Texture *atex;
+	int napps;
+	u32 apps_rev, peers_rev;
+	SharePeer peers[SHARE_PEERS];
+	int npeers;
+	OtSess sess[16];
+	int nsess;
+} SV = {.page = -1, .apps_rev = 0xFFFFFFFF, .peers_rev = 0xFFFFFFFF};
+
+static int set_depth(int p)
+{
+	return p == PAGE_MAIN ? 0 : p == PAGE_PIN || p == PAGE_SHAPPS || p == PAGE_TRUST || p == PAGE_OTHERS ? 2 : 1;
+}
+
+static bool set_is_engine(int p)
+{
+	return p == PAGE_MAIN || p == PAGE_CONN || (p >= PAGE_FSET && p < PAGE_N);
+}
+
+// a qué página se vuelve con B, y qué fila de ella abría esta
+static int set_parent(int p)
+{
+	return p == PAGE_PIN ? PAGE_CONN : p == PAGE_SHAPPS || p == PAGE_TRUST || p == PAGE_OTHERS ? PAGE_SSET : PAGE_MAIN;
+}
+
+static int set_row_of(int p)
+{
+	switch (p) {
+	case PAGE_CONN: return SET_CONSOLE;
+	case PAGE_LANG: return SET_LANG;
+	case PAGE_ABOUT: return SET_ABOUT;
+	case PAGE_UPDATE: return SET_UPDATE;
+	case PAGE_A11Y: return SET_A11Y;
+	case PAGE_ICONS: return SET_ICONS;
+	case PAGE_FSET: return SET_FILES;
+	case PAGE_MSET: return SET_MUSIC;
+	case PAGE_CSET: return SET_CLOUD;
+	case PAGE_SSET: return SET_SHARE;
+	case PAGE_CCSET: return SET_CC;
+	case PAGE_PIN: return 4; // (en Esta consola)
+	case PAGE_SHAPPS: return 0;
+	case PAGE_TRUST: return 1;
+	case PAGE_OTHERS: return 2;
+	}
+	return 0;
+}
+
+static List *set_list(int p)
+{
+	return p == PAGE_MAIN ? &U.list[TAB_SETTINGS] : &U.list[TAB_COUNT + p - 1];
+}
+
+static void set_open(int p, int sel)
+{
+	U.page = p;
+	List *l = set_list(p);
+	l->sel = sel;
+	l->off = l->target = 0;
+}
+
+// atrás (B o «‹»): a la página de la que se vino, con su fila elegida
+static void set_back(void)
+{
+	if (SV.ov)
+		return;
+	int p = U.page, q = set_parent(p);
+	U.page = q;
+	set_list(q)->sel = set_row_of(p);
+}
+
+static void sv_apps_free(void)
+{
+	if (SV.atex)
+		for (int i = 0; i < SHARE_ITEMS; i++)
+			tex_free(&SV.atex[i]);
+	free(SV.atex), free(SV.apps);
+	SV.atex = NULL, SV.apps = NULL, SV.napps = 0, SV.apps_rev = 0xFFFFFFFF;
+	SV.top_tex = NULL;
+}
+
+// lo que ofrece esta consola y las consolas vinculadas (se vuelven a leer cuando cambian)
+static void sv_share_refresh(bool apps)
+{
+	u32 r = share_rev();
+	if (r != SV.peers_rev) {
+		SV.peers_rev = r;
+		SV.npeers = share_peers(SV.peers, SHARE_PEERS);
+	}
+	if (!apps || r == SV.apps_rev)
+		return;
+	if (!SV.apps) {
+		SV.apps = malloc(sizeof(ShareItem) * SHARE_ITEMS);
+		SV.atex = calloc(SHARE_ITEMS, sizeof(Texture));
+		if (!SV.apps || !SV.atex) {
+			sv_apps_free();
+			return;
+		}
+	}
+	SV.apps_rev = r;
+	SV.top_tex = NULL;
+	for (int i = 0; i < SHARE_ITEMS; i++)
+		tex_free(&SV.atex[i]);
+	SV.napps = share_mine(SV.apps, SHARE_ITEMS);
+	for (int i = 0; i < SV.napps; i++)
+		if (SV.apps[i].has_icon)
+			tex_from_rgb565(&SV.atex[i], SV.apps[i].icon, 48, 48);
+}
+
+// al empezar la pantalla de abajo en Ajustes: al cambiar de página (o volver a Ajustes), la entrada empieza otra vez
+static void set_frame(void)
+{
+	bool back = g_time - SV.last > 0.25f;
+	if (U.page != SV.page || back) {
+		SV.push = back || SV.page < 0 || set_depth(U.page) >= set_depth(SV.page) ? 1 : -1;
+		SV.enter = 0, SV.tg_ok = false, SV.page = U.page, SV.top_key = 0xFFFFFFFF;
+		SV.sh_open = false, SV.sh_anim = 0;
+		if (U.page != PAGE_SSET && U.page != PAGE_SHAPPS)
+			sv_apps_free();
+	}
+	SV.last = g_time;
+	SV.enter = g_a11y.reduce_motion ? 1 : fminf(1, SV.enter + g_dt / 0.5f);
+	SV.ov = SV.sh_open || EQB.open;
+}
+
+// el interruptor de siempre, pero con la entrada (se desvanece con su tarjeta)
+static void stoggle(float x, float y, float anim)
+{
+	float w = 36, h = 20;
+	u32 off = col_lerp(T.surface2, T.text3, 0.45f);
+	draw_rrect(x, y, w, h, h / 2, FA(col_lerp(off, T.fill_ok, anim)));
+	if (g_a11y.shapes) {
+		if (anim > 0.5f)
+			draw_rect(x + 9, y + 6, 1.5f, h - 12, FA(0xFFFFFFFF));
+		else
+			draw_ring(x + w - 10, y + h / 2, 3.5f, 1.2f, FA(T.text));
+	}
+	draw_circle(x + 10 + (w - 20) * anim, y + h / 2, 7.5f, FA(0xFFFFFFFF));
+}
+
+// arriba se enseña la fila elegida: se copia lo que hace falta
+static void sv_top_set(const SRow *r, const char *cap)
+{
+	SV.top_kind = r->kind, SV.top_ic = r->ic, SV.top_avatar = r->avatar, SV.top_danger = r->danger, SV.top_tex = r->tex;
+	SV.top_on = r->on;
+	util_strlcpy(SV.top_cap, r->tcap ? r->tcap : cap ? cap : "", sizeof SV.top_cap);
+	f_upper(SV.top_cap);
+	util_strlcpy(SV.top_t, r->t ? r->t : "", sizeof SV.top_t);
+	util_strlcpy(SV.top_desc, r->desc ? r->desc : "", sizeof SV.top_desc);
+	util_strlcpy(SV.top_st, r->st ? r->st : "", sizeof SV.top_st);
+	SV.top_stc = r->stc ? r->stc : T.text3;
+}
+
+// la tarjeta de la consola: su baldosa con el punto del servidor, el nombre y una línea
+static void sv_console(float x, float y, float S, bool on, float a)
+{
+	sh_console_tile(x, y, S, a);
+	float r = S * 0.13f;
+	draw_circle(x + S - r * 0.6f, y + S - r * 0.6f, r + 1.5f, col_alpha(T.surface, a));
+	draw_circle(x + S - r * 0.6f, y + S - r * 0.6f, r, col_alpha(on ? T.ok : T.text3, a));
+}
+
+// la lista de una página: dibuja las tarjetas y devuelve la fila que se tocó (o se eligió con A), o -1
+static int srows(const SRow *r, int n, bool live)
+{
+	List *l = cur_list();
+	const float X = 12, W = BOT_W - 24, RH = 36, CH = 48;
+	float ys[SG_MAX], hs[SG_MAX], y = 6;
+	if (n > SG_MAX)
+		n = SG_MAX;
+	for (int i = 0; i < n; i++) {
+		if (r[i].cap && i)
+			y += 12;
+		if (r[i].cap && *r[i].cap)
+			y += 14;
+		ys[i] = y, hs[i] = r[i].kind == SG_CON ? CH : RH;
+		y += hs[i];
+	}
+	if (live)
+		list_update_v(l, n, ys, RH, y + 6, 0);
+	else
+		l->off = approach(l->off, l->target, 18);
+	if (l->sel >= n)
+		l->sel = n - 1;
+	if (l->sel < 0)
+		l->sel = 0;
+	if (!SV.tg_ok) // (al entrar, cada interruptor ya está en su sitio)
+		for (int i = 0; i < n; i++)
+			SV.tg[i] = r[i].on ? 1 : 0;
+	SV.tg_ok = true;
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float sa = g_fa, dx = 0;
+	int hit = -1, g = -1;
+	const char *cap = NULL, *selcap = NULL;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
+	for (int i = 0; i < n; i++) {
+		SV.tg[i] = g_a11y.reduce_motion ? (r[i].on ? 1 : 0) : approach(SV.tg[i], r[i].on ? 1 : 0, 14);
+		if (r[i].cap && *r[i].cap)
+			cap = r[i].cap;
+		if (i == l->sel)
+			selcap = cap;
+		if (r[i].cap || !i) { // una tarjeta nueva: llega con su título, un poco después que la de antes
+			g++;
+			float k = f_stagger(SV.enter, g);
+			g_fa = sa * k, dx = SV.push * (1 - k) * 28;
+			int e = i + 1;
+			while (e < n && !r[e].cap)
+				e++;
+			float cy = VIEW_Y + ys[i] - l->off;
+			if (r[i].cap && *r[i].cap) {
+				char c[64];
+				util_strlcpy(c, r[i].cap, sizeof c);
+				f_upper(c);
+				f_caps(c, X + 12 + dx, cy - 13, W - 24);
+			}
+			f_card(X + dx, cy, W, ys[e - 1] + hs[e - 1] - ys[i], 14);
+		}
+		float ry = VIEW_Y + ys[i] - l->off, h = hs[i], x = X + dx;
+		if (ry + h < VIEW_Y || ry > VIEW_Y + VIEW_H)
+			continue;
+		float ga = g_fa;
+		bool foc = U.buttons && l->sel == i && live;
+		if (i && !r[i].cap)
+			draw_rect(x + 42, ry, W - 46, 1, FA(T.divider));
+		if ((live && inview && !r[i].dim && touch_in(X, ry, W, h)) || foc)
+			f_hl(x + 4, ry + 2, W - 8, h - 4, 10, foc);
+		g_fa = ga * (r[i].dim ? 0.4f : 1);
+		if (r[i].kind == SG_CON) {
+			sv_console(x + 10, ry + 7, 34, r[i].on, g_fa);
+			text_draw_clip(r[i].t, x + 54, ry + 5, W - 54 - 26, 0.56f, FA(T.text));
+			g_clip_ell = true;
+			text_draw_clip(r[i].s, x + 54, ry + 27, W - 54 - 26, TS_SUB, FA(T.text3));
+			g_clip_ell = false;
+		} else if (r[i].avatar)
+			cl_avatar(x + 22, ry + h / 2, 12, g_fa);
+		else if (r[i].tex)
+			ui_tile(r[i].tex, r[i].ic, x + 10, ry + 6, 24, g_fa);
+		else {
+			draw_tile_body(x + 10, ry + 6, 24, g_fa);
+			draw_icon(r[i].ic, x + 22, ry + 18, 13, FA(r[i].danger ? T.danger : T.text));
+		}
+		float right = x + W - 10;
+		bool bt = false;
+		if (r[i].kind == SG_TOG) {
+			stoggle(right - 36, ry + h / 2 - 10, r[i].dim ? 0 : SV.tg[i]);
+			right -= 44;
+		} else if (r[i].kind == SG_BTN) {
+			float bw = text_width(r[i].btn, TS_SUB) + 18, bx = right - bw, by = ry + h / 2 - 11;
+			bool bp = live && inview && touch_in(bx - 4, ry, bw + 8, h);
+			draw_rrect(bx, by, bw, 22, 11, FA(col_alpha(T.danger, bp ? 0.24f : 0.13f)));
+			text_draw_center(r[i].btn, bx + bw / 2, by + (22 - text_lineh(TS_SUB)) / 2, TS_SUB, FA(T.danger));
+			bt = live && inview && tap(bx - 4, ry, bw + 8, h);
+			right = bx - 8;
+		} else if (r[i].kind == SG_NAV || r[i].kind == SG_CON) {
+			draw_icon(IC_CHEV_RIGHT, right - 4, ry + h / 2, 10, FA(T.text3));
+			right -= 16;
+		}
+		if (r[i].badge) { // la medalla de iOS
+			draw_circle(right - 9, ry + h / 2, 9, FA(T.fill_danger));
+			text_draw_center("1", right - 9, ry + h / 2 - text_lineh(0.36f) / 2, 0.36f, FA(0xFFFFFFFF));
+			right -= 24;
+		}
+		if (r[i].val && *r[i].val) {
+			float vw = fminf(text_width(r[i].val, TS_SUB), 120);
+			text_draw_clip(r[i].val, right - vw, ry + (h - text_lineh(TS_SUB)) / 2, vw, TS_SUB, FA(T.text3));
+			right -= vw + 8;
+		}
+		if (r[i].kind != SG_CON) {
+			float tx = x + 42, tw = right - tx;
+			u32 tc = r[i].danger ? T.danger : T.text;
+			if (r[i].s && *r[i].s) {
+				text_draw_clip(r[i].t, tx, ry + 3, tw, TS_BODY, FA(tc));
+				g_clip_ell = true;
+				text_draw_clip(r[i].s, tx, ry + 19, tw, TS_SUB, FA(T.text3));
+				g_clip_ell = false;
+			} else
+				text_draw_clip(r[i].t, tx, ry + (h - text_lineh(TS_BODY)) / 2, tw, TS_BODY, FA(tc));
+		}
+		g_fa = ga;
+		bool t = live && inview && tap(X, ry, W, h);
+		if (t)
+			l->sel = i;
+		if (r[i].kind == SG_BTN)
+			t = bt;
+		if (!r[i].dim && (t || (foc && (g_kdown & KEY_A))))
+			hit = i;
+	}
+	g_fa = sa;
+	gfx_clip_off();
+	SV.end_y = VIEW_Y + y - l->off;
+	if (n)
+		sv_top_set(&r[l->sel], selcap);
+	return hit;
+}
+
+// arriba, en Ajustes: la fila elegida en grande (su baldosa a la izquierda; qué es, el nombre, qué hace y cómo está),
+// todo centrado. Al cambiar de fila, entra con un pequeño desliz
+static void settings_top(float a)
+{
+	u32 key = (u32)U.page * 128 + (u32)cur_list()->sel;
+	if (key != SV.top_key)
+		SV.top_key = key, SV.top_k = 0;
+	SV.top_k = g_a11y.reduce_motion ? 1 : approach(SV.top_k, 1, 10);
+	float k = ease_out_cubic(SV.top_k), ox = (1 - k) * 12;
+	a *= 0.25f + 0.75f * k;
+	bool con = SV.top_kind == SG_CON;
+	const float S = 80, TT = 0.82f, MW = 230;
+	float bot = con ? SCR_H - 8 - 36 - 6 : SCR_H - 8;
+	const char *d = SV.top_desc, *st = SV.top_st;
+	int nl = *d ? text_wrap_lines(d, MW, TS_SUB, 5, 0, 0, 0, false) : 0;
+	float w = fmaxf(text_width(SV.top_cap, TS_CAPS), fminf(text_width(SV.top_t, TT), MW));
+	if (nl)
+		w = fmaxf(w, nl > 1 ? MW : fminf(text_width(d, TS_SUB), MW));
+	int ns = *st ? text_wrap_lines(st, MW, TS_SUB, 2, 0, 0, 0, false) : 0;
+	if (ns)
+		w = fmaxf(w, ns > 1 ? MW : fminf(text_width(st, TS_SUB), MW));
+	w = fminf(w, MW);
+	float th = 13 + text_lineh(TT) + 4 + nl * text_lineh(TS_SUB) + (ns ? 6 + ns * text_lineh(TS_SUB) : 0);
+	float bh = fmaxf(S, th), top = BODY_Y + 2, y0 = top + (bot - top - bh) / 2, x0 = (TOP_W - (S + 20 + w)) / 2;
+	float ix = x0, iy = y0 + (bh - S) / 2;
+	if (con)
+		sv_console(ix, iy, S, SV.top_on, a);
+	else if (SV.top_avatar) {
+		draw_tile_body(ix, iy, S, a);
+		cl_avatar(ix + S / 2, iy + S / 2, 24, a);
+	} else if (SV.top_tex)
+		ui_tile(SV.top_tex, SV.top_ic, ix, iy, S, a);
+	else
+		cl_tile(SV.top_ic, SV.top_danger ? T.danger : T.text, ix, iy, S, a);
+	float tx = x0 + S + 20 + ox, y = y0 + (bh - th) / 2;
+	text_draw_clip(SV.top_cap, tx, y, w, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(SV.top_t, tx, y, w, TT, col_alpha(SV.top_danger ? T.danger : T.text, a));
+	y += text_lineh(TT) + 4;
+	if (nl)
+		text_wrap_lines(d, MW, TS_SUB, 5, tx, y, col_alpha(T.text2, a), true), y += nl * text_lineh(TS_SUB);
+	if (ns)
+		text_wrap_lines(st, MW, TS_SUB, 2, tx, y + 6, col_alpha(SV.top_stc, a), true);
+	if (con) { // la consola: el servidor, su nombre en la red y el PIN
+		char nm[64];
+		snprintf(nm, sizeof nm, "%s.local", V.net_name);
+		const char *kk[3] = {_("Servidor"), _("En la red"), _("PIN")};
+		char K[3][32];
+		for (int i = 0; i < 3; i++)
+			util_strlcpy(K[i], kk[i], sizeof K[i]), f_upper(K[i]);
+		const char *ck[3] = {K[0], K[1], K[2]}, *cv[3] = {V.srv_off ? _("Desactivado") : _("Activado"), V.mdns ? nm : _("Desactivado"), V.pin};
+		u32 cc[3] = {V.srv_off ? T.text3 : T.ok, T.text, T.text};
+		f_top_cols(SCR_H - 8 - 36, ck, cv, cc, 3, a);
+	}
+}
+
+static const char *on_off(bool on) { return on ? _("Activado") : _("Desactivado"); }
+
+// ---- la lista de Ajustes
+static void set_main(bool live)
+{
+	if ((g_kdown & KEY_B) && live) { // en la raíz de la aplicación: al inicio
+		hm_show();
+		return;
+	}
+	tab_header(_("Ajustes"), false);
+	static SRow r[SET_COUNT];
+	memset(r, 0, sizeof r);
+	char cs[120], uv[32], ab[48];
+	snprintf(cs, sizeof cs, V.srv_off ? _("Esta consola · Servidor apagado · PIN %s") : _("Esta consola · Servidor activado · PIN %s"), V.pin);
+	r[SET_CONSOLE] = (SRow){.cap = "", .kind = SG_CON, .ic = IC_3DS, .t = V.net_name, .s = cs, .on = !V.srv_off, .tcap = _("Esta consola"),
+	                        .desc = _("Su nombre en la red, el servidor, el PIN y las capturas.")};
+	r[SET_READONLY] = (SRow){.cap = _("Protección"), .kind = SG_TOG, .ic = IC_LOCK, .t = _("Solo lectura"), .s = _("Solo consulta y descarga"),
+	                         .on = V.readonly, .st = on_off(V.readonly), .stc = V.readonly ? T.warn : T.text3,
+	                         .desc = _("Con «Solo lectura», los dispositivos pueden ver y descargar archivos, pero no subir, renombrar ni eliminar.")};
+	r[SET_PROTECT] = (SRow){.kind = SG_TOG, .ic = IC_SHIELD, .t = _("Proteger carpetas del sistema"), .s = _("Nintendo 3DS, luma y otras"),
+	                        .on = V.protect_sys, .st = on_off(V.protect_sys), .stc = V.protect_sys ? T.ok : T.text3,
+	                        .desc = _("Las carpetas del sistema (Nintendo 3DS, 3ds, luma, boot.firm…) no se pueden renombrar, mover ni borrar, ni desde la consola ni desde la web.")};
+	r[SET_THEME] = (SRow){.cap = _("Apariencia"), .kind = SG_TAP, .ic = IC_PALETTE, .t = _("Tema"), .val = V.light ? _("Claro") : _("Oscuro"),
+	                      .desc = _("Tema oscuro o claro para la consola. La web sigue el tema de tu móvil o tu PC.")};
+	r[SET_ICONS] = (SRow){.kind = SG_NAV, .ic = IC_GRID, .t = _("Iconos"), .val = icon_style_name(V.icon_style),
+	                      .desc = _("Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul.")};
+	r[SET_LANG] = (SRow){.kind = SG_NAV, .ic = IC_GLOBE, .t = _("Idioma"), .val = lang_setting_name(V.lang),
+	                     .desc = _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC.")};
+	r[SET_A11Y] = (SRow){.kind = SG_NAV, .ic = IC_TEXTSIZE, .t = _("Accesibilidad"), .s = _("Texto, contraste y movimiento"),
+	                     .desc = _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS.")};
+	r[SET_FILES] = (SRow){.cap = _("Funciones"), .kind = SG_NAV, .ic = IC_FOLDER, .t = _("Archivos"), .s = _("Orden, vista e instalar"),
+	                      .desc = _("Cómo se ordenan y se ven los archivos, y qué pasa con el CIA después de instalarlo.")};
+	r[SET_MUSIC] = (SRow){.kind = SG_NAV, .ic = IC_SPEAKER, .t = _("Música"), .s = _("Ecualizador y tapa cerrada"),
+	                      .desc = _("El ecualizador y si la música sigue sonando con la tapa cerrada.")};
+	r[SET_CLOUD] = (SRow){.kind = SG_NAV, .ic = IC_CLOUD, .t = _("Nube"), .s = _("OneDrive, capturas y partidas"),
+	                      .desc = _("Tu cuenta de OneDrive y lo que se sube solo: las capturas nuevas y las partidas.")};
+	r[SET_SHARE] = (SRow){.kind = SG_NAV, .ic = IC_SEND, .t = _("Compartir"), .s = _("Apps, confianza y otras 3DS"),
+	                      .desc = _("Las apps que compartes, las consolas de confianza y las otras 3DS en las que entras sin PIN.")};
+	r[SET_CC] = (SRow){.kind = SG_NAV, .ic = IC_MENU, .t = _("Centro de control"), .s = _("Qué botones salen"),
+	                   .desc = _("Elige qué botones salen en el centro de control. Los que quites dejan su hueco.")};
+	r[SET_UPDATE] = (SRow){.cap = _("Sistema"), .kind = SG_NAV, .ic = IC_REFRESH, .t = _("Actualizaciones"),
+	                       .s = U.upd.st == UPD_AVAILABLE ? _("Hay una versión nueva") : U.upd.st == UPD_LATEST ? _("i3DS está al día")
+	                          : U.upd.st == UPD_CHECKING ? _("Buscando actualizaciones…") : _("Buscar versiones nuevas"),
+	                       .badge = U.upd.st == UPD_AVAILABLE && U.upd.has_file,
+	                       .desc = _("Busca versiones nuevas de i3DS y las instala sin salir de la app.")};
+	if (U.upd.st == UPD_AVAILABLE) {
+		snprintf(uv, sizeof uv, "v%s", U.upd.latest);
+		r[SET_UPDATE].val = uv;
+	}
+	snprintf(ab, sizeof ab, "v%s · %s", APP_VERSION, "VENOMSHiNE");
+	r[SET_ABOUT] = (SRow){.kind = SG_NAV, .ic = IC_INFO, .t = _("Acerca de i3DS"), .s = ab, .desc = _("Versión, créditos y enlaces a la comunidad.")};
+	r[SET_RESET] = (SRow){.kind = SG_NAV, .ic = IC_UNDO, .t = _("Restablecer ajustes"), .s = _("Tus archivos no se tocan"),
+	                      .desc = _("Los ajustes vuelven a como venían. Tus archivos, el PIN y las consolas guardadas se quedan igual.")};
+	r[SET_EXIT] = (SRow){.cap = "", .kind = SG_NONE, .ic = IC_POWER, .t = _("Salir"), .s = _("También con START"), .danger = true,
+	                     .desc = _("Cierra i3DS. Se detendrán las copias e instalaciones en curso.")};
+	switch (srows(r, SET_COUNT, live)) {
+	case SET_CONSOLE: set_open(PAGE_CONN, 0); break;
+	case SET_READONLY:
+		set_flag(&G.readonly);
+		toast_icon(V.readonly ? _("Modo solo lectura activado") : _("Modo solo lectura desactivado"), IC_LOCK, T.warn);
+		break;
+	case SET_PROTECT: set_flag(&G.protect_sys); break;
+	case SET_THEME:
+		set_flag(&G.light);
+		theme_set(!V.light);
+		break;
+	case SET_ICONS: set_open(PAGE_ICONS, V.icon_style); break;
+	case SET_LANG: set_open(PAGE_LANG, V.lang); break;
+	case SET_A11Y: set_open(PAGE_A11Y, 0); break;
+	case SET_FILES: set_open(PAGE_FSET, 0); break;
+	case SET_MUSIC: set_open(PAGE_MSET, 0); break;
+	case SET_CLOUD:
+		cloud_get(&CLU.info);
+		set_open(PAGE_CSET, 0);
+		break;
+	case SET_SHARE: set_open(PAGE_SSET, 0); break;
+	case SET_CC: set_open(PAGE_CCSET, 0); break;
+	case SET_UPDATE:
+		set_open(PAGE_UPDATE, 0);
+		if (U.upd.st == UPD_IDLE || U.upd.st == UPD_ERROR)
+			upd_check();
+		break;
+	case SET_ABOUT: set_open(PAGE_ABOUT, AB_APP); break;
+	case SET_RESET:
+		dialog_open(DLG_RESET, _("¿Restablecer los ajustes?"),
+		            _("Vuelven a como venían. Tus archivos, el PIN y las consolas guardadas se quedan igual."), _("Restablecer"), true);
+		dialog_icon(IC_UNDO);
+		break;
+	case SET_EXIT: ask_exit(); break; // el mismo diálogo que START
+	}
+}
+
+// ---- Esta consola: el servidor, el nombre en la red y FBI; el PIN y las capturas
+static void set_conn(bool live)
+{
+	tab_header(_("Esta consola"), true);
+	SRow r[6];
+	memset(r, 0, sizeof r);
+	char s1[96], f1[96], f3[96], pv[16];
+	bool off = V.srv_off;
+	r[0] = (SRow){.cap = _("En la red"), .kind = SG_TOG, .ic = IC_WIFI, .t = _("Servidor para el PC y el móvil"), .on = !off,
+	              .s = off ? _("Desactivado · La Nube sigue disponible") : _("Activado · Web y subidas disponibles"),
+	              .desc = off ? _("Sin servidor no están disponibles la web, i3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.")
+	                          : _("Con el servidor activo, el móvil o el PC acceden a la consola desde el navegador para ver, subir y descargar archivos e instalar CIA."),
+	              .st = off ? _("Desactivado consume menos batería. Se activa aquí o al abrir Conectar.") : _("Si no lo usas, puedes desactivarlo para ahorrar batería.")};
+	if (V.mdns && !(V.remote_ok & 1) && V.running)
+		util_strlcpy(s1, _("No se pudo activar en esta red"), sizeof s1);
+	else
+		snprintf(s1, sizeof s1, _("Acceso por %s.local"), V.net_name);
+	snprintf(f1, sizeof f1, V.mdns ? _("Activado: %s.local") : _("Desactivado"), V.net_name);
+	r[1] = (SRow){.kind = SG_TOG, .ic = IC_GLOBE, .t = _("Nombre en la red"), .s = s1, .on = V.mdns, .dim = off, .st = f1, .stc = V.mdns ? T.ok : T.text3,
+	              .desc = _("Permite acceder a la consola por su nombre aunque cambie su IP. Funciona en la mayoría de móviles y PC; si alguno no lo admite, usa la IP.")};
+	r[2] = (SRow){.kind = SG_TOG, .ic = IC_DOWNLOAD, .t = _("Instalación remota (FBI)"), .on = V.fbi_remote, .dim = off,
+	              .s = V.fbi_remote && !(V.remote_ok & 2) && V.running ? _("El puerto 5000 está ocupado") : _("Apps de PC para FBI · puerto 5000"),
+	              .st = on_off(V.fbi_remote), .stc = V.fbi_remote ? T.ok : T.text3,
+	              .desc = _("Las aplicaciones de PC diseñadas para FBI (como servefiles o sendurls) pueden enviar CIA a la consola por el puerto 5000, igual que a FBI.")};
+	snprintf(f3, sizeof f3, _("Ahora: %s.local"), V.net_name);
+	r[3] = (SRow){.kind = SG_NAV, .ic = IC_EDIT, .t = _("Cambiar el nombre"), .s = _("Útil con varias consolas, p. ej. 3ds-salon.local"), .dim = off, .st = f3,
+	              .desc = _("Si tienes varias consolas, asigna un nombre distinto a cada una (por ejemplo, 3ds-salon) para distinguirlas en la red.")};
+	util_strlcpy(pv, V.pin, sizeof pv);
+	r[4] = (SRow){.cap = _("Para entrar"), .kind = SG_NAV, .ic = IC_KEY, .t = _("PIN"), .s = _("No caduca"), .val = pv,
+	              .desc = _("El PIN sirve para vincular un dispositivo sin escanear el QR. Se mantiene hasta que lo cambies; los ya vinculados siguen conectados.")};
+	r[5] = (SRow){.kind = SG_TOG, .ic = IC_CAMERA, .t = _("Capturas al instante"), .s = _("Aparecen al instante en la web"), .on = V.shots_live,
+	              .st = on_off(V.shots_live), .stc = V.shots_live ? T.ok : T.text3,
+	              .desc = _("Cada captura de pantalla nueva aparece al instante en la web abierta, lista para descargar.")};
+	switch (srows(r, 6, live)) {
+	case 0: srv_set(V.srv_off); break;
+	case 1:
+		set_flag(&G.mdns);
+		remote_changed();
+		break;
+	case 2:
+		set_flag(&G.fbi_remote);
+		remote_changed();
+		break;
+	case 3: U.want_netname = true; break;
+	case 4: set_open(PAGE_PIN, PIN_CUSTOM); break;
+	case 5: set_flag(&G.shots_live); break;
+	}
+}
+
+// ---- Archivos: el orden, la vista, las carpetas y qué pasa con el CIA
+static const char *const SV_SORT[4] = {N_("Nombre"), N_("Fecha"), N_("Tamaño"), N_("Tipo")};
+static const char *const SV_GROUP[5] = {N_("Ninguno"), N_("Tipo"), N_("Fecha"), N_("Tamaño"), N_("Color")};
+
+static void set_files(bool live)
+{
+	tab_header(_("Archivos"), true);
+	SRow r[6];
+	memset(r, 0, sizeof r);
+	r[0] = (SRow){.cap = _("Orden y vista"), .kind = SG_NAV, .ic = IC_SORT, .t = _("Ordenar por"), .val = _(SV_SORT[V.f_sort % 4]),
+	              .st = V.f_desc ? _("Al revés") : NULL,
+	              .desc = _("El orden de los archivos y las carpetas. Si eliges el mismo otra vez, se le da la vuelta.")};
+	r[1] = (SRow){.kind = SG_NAV, .ic = IC_LIST, .t = _("Agrupar por"), .val = _(SV_GROUP[V.f_group % 5]),
+	              .desc = _("Junta los archivos en apartados por su tipo, su fecha, su tamaño o su color.")};
+	r[2] = (SRow){.kind = SG_TAP, .ic = IC_GRID, .t = _("Vista"), .val = V.f_grid ? _("Iconos") : _("Lista"),
+	              .desc = _("Los archivos en una lista o en una cuadrícula de iconos. Tócalo para cambiar.")};
+	r[3] = (SRow){.cap = _("Carpetas"), .kind = SG_TOG, .ic = IC_SHIELD, .t = _("Separar sistema"), .s = _("Nintendo 3DS, luma y otras"), .on = V.f_sysapart,
+	              .st = on_off(V.f_sysapart), .stc = V.f_sysapart ? T.ok : T.text3,
+	              .desc = _("Las carpetas del sistema van en su propio apartado, separadas de las tuyas.")};
+	r[4] = (SRow){.kind = SG_TOG, .ic = IC_STAR, .t = _("Destacados primero"), .s = _("Los que tienen color"), .on = V.f_pin,
+	              .st = on_off(V.f_pin), .stc = V.f_pin ? T.ok : T.text3,
+	              .desc = _("Las carpetas y los archivos que destacas con un color desde la web salen arriba del todo.")};
+	r[5] = (SRow){.cap = _("Al instalar un CIA"), .kind = SG_TOG, .ic = IC_TRASH, .t = _("Borrar el .cia al terminar"), .on = V.ins_del,
+	              .st = on_off(V.ins_del), .stc = V.ins_del ? T.ok : T.text3,
+	              .desc = _("Al instalar un CIA que recibes, el archivo .cia se borra después para no ocupar espacio. También se cambia en la tarjeta de instalar.")};
+	switch (srows(r, 6, live)) {
+	case 0:
+	case 1: {
+		int k = cur_list()->sel;
+		SV.sh_kind = k, SV.sh_open = SV.sh_just = true, SV.sh_sel = k ? V.f_group : V.f_sort;
+		break;
+	}
+	case 2: f_set_view(-1, -1, -1, !V.f_grid); break;
+	case 3: f_toggle(&G.f_sysapart); break;
+	case 4: f_toggle(&G.f_pin); break;
+	case 5: set_flag(&G.ins_del); break;
+	}
+}
+
+// la hoja para elegir el orden (otra vez el mismo: al revés) o cómo agrupar
+static void set_sheet(void)
+{
+	bool grp = SV.sh_kind == 1;
+	int n = grp ? 5 : 4, cur = grp ? V.f_group : V.f_sort;
+	IconId ic[5];
+	const char *lab[5];
+	u32 col[5];
+	for (int i = 0; i < n; i++) {
+		lab[i] = _(grp ? SV_GROUP[i] : SV_SORT[i]);
+		ic[i] = i != cur ? (grp ? IC_LIST : IC_SORT) : grp ? IC_CHECK : V.f_desc ? IC_DOWN : IC_UP;
+		col[i] = i == cur ? T.accent : T.text;
+	}
+	int h = sheet_list(&SV.sh_open, &SV.sh_just, &SV.sh_anim, &SV.sh_sel, grp ? _("Agrupar por") : _("Ordenar por"), ic, lab, col, n);
+	if (h < 0)
+		return;
+	if (grp)
+		f_set_view(-1, -1, h, -1);
+	else if (h == V.f_sort)
+		f_set_view(-1, !V.f_desc, -1, -1);
+	else
+		f_set_view(h, -1, -1, -1);
+}
+
+// ---- Música: el ecualizador y la tapa cerrada
+static void set_music(bool live)
+{
+	tab_header(_("Música"), true);
+	SRow r[2];
+	memset(r, 0, sizeof r);
+	int eq = music_eq();
+	r[0] = (SRow){.cap = _("Sonido"), .kind = SG_NAV, .ic = IC_SORT, .t = _("Ecualizador"), .val = eq >= 0 && eq < MU_EQ_N ? _(EQ_NAMES[eq]) : NULL,
+	              .desc = _("Ajusta los graves, los medios y los agudos con cinco barras, o elige un preajuste. Se oye al momento.")};
+	r[1] = (SRow){.cap = _("Con la tapa cerrada"), .kind = SG_TOG, .ic = IC_SPEAKER, .t = _("Seguir sonando"), .s = _("La consola no se duerme mientras suena"),
+	              .on = V.mu_lid, .st = on_off(V.mu_lid), .stc = V.mu_lid ? T.ok : T.text3,
+	              .desc = _("Al cerrar la tapa, la música sigue sonando. Si lo apagas, se pausa y la consola se duerme.")};
+	switch (srows(r, 2, live)) {
+	case 0: EQB.open = EQB.just = true; break;
+	case 1: set_flag(&G.mu_lid); break;
+	}
+}
+
+// ---- Nube: la cuenta y lo que se sube solo
+static void set_cloud(bool live)
+{
+	tab_header(_("Nube"), true);
+	static float at = -100;
+	if (g_time - at > 1)
+		at = g_time, cloud_get(&CLU.info);
+	const CloudInfo *ci = &CLU.info;
+	bool on = ci->st == CLS_ON;
+	char fr[80] = "";
+	cl_free_text(fr, sizeof fr);
+	SRow r[3];
+	memset(r, 0, sizeof r);
+	if (on)
+		r[0] = (SRow){.cap = "OneDrive", .kind = SG_NAV, .avatar = true, .ic = IC_CLOUD, .t = ci->email[0] ? ci->email : ci->name, .s = fr,
+		              .desc = _("Tu cuenta de OneDrive. Tócala para abrir la Nube y ver tus archivos.")};
+	else
+		r[0] = (SRow){.cap = "OneDrive", .kind = SG_NAV, .ic = IC_CLOUD, .t = _("Conectar OneDrive"),
+		              .desc = _("Abre la Nube para conectar tu cuenta de OneDrive.")};
+	r[1] = (SRow){.cap = _("Subir solo"), .kind = SG_TOG, .ic = IC_CAMERA, .t = _("Las capturas nuevas"), .on = on && ci->caps, .dim = !on,
+	              .s = ci->caps ? _("Al instante, en /i3DS/Capturas") : _("Desactivado"), .st = on_off(on && ci->caps), .stc = on && ci->caps ? T.ok : T.text3,
+	              .desc = _("Cada captura de pantalla nueva se sube sola a la carpeta i3DS de OneDrive.")};
+	r[2] = (SRow){.kind = SG_TOG, .ic = IC_GAMEPAD, .t = _("Las partidas"), .on = on && ci->saves, .dim = !on,
+	              .s = ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"), .st = on_off(on && ci->saves), .stc = on && ci->saves ? T.ok : T.text3,
+	              .desc = _("Las copias de tus partidas de Checkpoint y JKSM se suben solas a la carpeta i3DS de OneDrive.")};
+	switch (srows(r, 3, live)) {
+	case 0: hm_launch(AP_CLOUD); break;
+	case 1:
+		cloud_set_caps(!ci->caps);
+		CLU.info.caps = !ci->caps;
+		break;
+	case 2: {
+		bool s = !ci->saves;
+		cloud_set_saves(s);
+		CLU.info.saves = s;
+		if (s)
+			toast_icon(_("Copia de partidas activada"), IC_GAMEPAD, T.ok);
+		break;
+	}
+	}
+}
+
+// ---- Compartir: mis apps, las de confianza y las otras 3DS abiertas
+static void set_share(bool live)
+{
+	tab_header(_("Compartir"), true);
+	sv_share_refresh(true);
+	static float st_t = -100;
+	if (g_time - st_t > 1)
+		st_t = g_time, SV.nsess = ot_sessions(SV.sess, 16);
+	int shared = 0, trusted = 0;
+	for (int i = 0; i < SV.napps; i++)
+		shared += !SV.apps[i].hidden;
+	for (int i = 0; i < SV.npeers; i++)
+		trusted += SV.peers[i].paired && SV.peers[i].trusted;
+	char v0[32], v1[16], v2[16];
+	snprintf(v0, sizeof v0, _("%d de %d"), shared, SV.napps);
+	snprintf(v1, sizeof v1, "%d", trusted);
+	snprintf(v2, sizeof v2, "%d", SV.nsess);
+	SRow r[3];
+	memset(r, 0, sizeof r);
+	r[0] = (SRow){.cap = _("Lo que compartes"), .kind = SG_NAV, .ic = IC_GEM, .t = _("Mis apps"), .val = v0,
+	              .desc = _("Elige qué apps de esta consola pueden pedirte las otras 3DS.")};
+	r[1] = (SRow){.cap = _("Otras consolas"), .kind = SG_NAV, .ic = IC_SHIELD, .t = _("De confianza"), .s = _("Lo que piden se envía sin preguntarte"), .val = v1,
+	              .desc = _("Cuando una consola de confianza te pide una app, se le envía sin preguntarte. Las demás esperan a que digas que sí.")};
+	r[2] = (SRow){.kind = SG_NAV, .ic = IC_3DS, .t = _("Otras 3DS abiertas"), .s = _("Las que se abren sin PIN"), .val = v2,
+	              .desc = _("Las 3DS en las que ya entraste desde Conectar. Mientras estén aquí, entras sin escribir su PIN ni escanear su QR.")};
+	int h = srows(r, 3, live);
+	if (h == 0)
+		set_open(PAGE_SHAPPS, 0);
+	else if (h == 1)
+		set_open(PAGE_TRUST, 0);
+	else if (h == 2)
+		set_open(PAGE_OTHERS, 0);
+}
+
+static void set_apps(bool live)
+{
+	tab_header(_("Mis apps"), true);
+	sv_share_refresh(true);
+	if (!SV.napps) {
+		g_fa = f_stagger(SV.enter, 0);
+		empty_state(IC_GEM, _("No hay apps para compartir"), _("Las apps instaladas que se pueden compartir saldrán aquí."));
+		g_fa = 1;
+		return;
+	}
+	static SRow r[SHARE_ITEMS];
+	int n = SV.napps < SHARE_ITEMS ? SV.napps : SHARE_ITEMS;
+	memset(r, 0, sizeof r);
+	for (int i = 0; i < n; i++) {
+		const ShareItem *it = &SV.apps[i];
+		r[i] = (SRow){.cap = i ? NULL : _("Las pueden pedir"), .kind = SG_TOG, .ic = IC_GEM, .tex = SV.atex[i].ok ? &SV.atex[i] : NULL, .t = it->name,
+		              .s = it->author[0] ? it->author : NULL, .on = !it->hidden, .st = it->hidden ? _("No se comparte") : _("Se comparte"),
+		              .stc = it->hidden ? T.text3 : T.ok, .tcap = _("Mis apps"),
+		              .desc = _("Si está activado, las otras 3DS pueden pedirte esta app. Si no, no la ven.")};
+	}
+	int h = srows(r, n, live);
+	if (h >= 0) {
+		ShareItem *it = &SV.apps[h];
+		it->hidden = !it->hidden;
+		share_hide(it->path, it->hidden);
+	}
+}
+
+static void set_trust(bool live)
+{
+	tab_header(_("De confianza"), true);
+	sv_share_refresh(false);
+	int idx[SHARE_PEERS], n = 0;
+	for (int i = 0; i < SV.npeers; i++)
+		if (SV.peers[i].paired)
+			idx[n++] = i;
+	if (!n) {
+		g_fa = f_stagger(SV.enter, 0);
+		empty_state(IC_SHIELD, _("Ninguna consola vinculada"), _("Vincula otra 3DS desde Compartir para poder marcarla como de confianza."));
+		g_fa = 1;
+		return;
+	}
+	SRow r[SHARE_PEERS];
+	memset(r, 0, sizeof r);
+	for (int k = 0; k < n; k++) {
+		const SharePeer *p = &SV.peers[idx[k]];
+		r[k] = (SRow){.cap = k ? NULL : _("Consolas vinculadas"), .kind = SG_TOG, .ic = IC_3DS, .t = p->name[0] ? p->name : "3DS",
+		              .s = p->online ? _("Conectada") : _("Sin conexión"), .on = p->trusted, .tcap = _("De confianza"),
+		              .st = p->trusted ? _("De confianza") : _("Pide permiso"), .stc = p->trusted ? T.ok : T.text3,
+		              .desc = _("Si está activado, cuando esta consola te pida una app, se le envía sin preguntarte.")};
+	}
+	int h = srows(r, n, live);
+	if (h < 0)
+		return;
+	const SharePeer *p = &SV.peers[idx[h]];
+	char t[120];
+	SH.trust_peer = idx[h], SH.trust_on = !p->trusted;
+	if (SH.trust_on) {
+		snprintf(t, sizeof t, _("¿Marcar «%s» como de confianza?"), p->name[0] ? p->name : "3DS");
+		dialog_open(DLG_SHTRUST, t, _("Cuando te pida una app, se enviará sin preguntarte."), _("Marcar"), false);
+	} else {
+		snprintf(t, sizeof t, _("¿Quitar «%s» de las de confianza?"), p->name[0] ? p->name : "3DS");
+		dialog_open(DLG_SHTRUST, t, _("Volverás a confirmar cada app que te pida."), _("Quitar"), false);
+	}
+	dialog_icon(IC_SHIELD);
+}
+
+static void set_others(bool live)
+{
+	tab_header(_("Otras 3DS abiertas"), true);
+	static float st_t = -100;
+	if (g_time - st_t > 1 || SV.enter < 0.05f)
+		st_t = g_time, SV.nsess = ot_sessions(SV.sess, 16);
+	int n = SV.nsess;
+	if (!n) {
+		g_fa = f_stagger(SV.enter, 0);
+		empty_state(IC_3DS, _("Ninguna 3DS abierta"), _("Cuando entres en otra 3DS desde Conectar, saldrá aquí y la próxima vez entrarás sin PIN."));
+		g_fa = 1;
+		return;
+	}
+	SRow r[16];
+	char s[16][64];
+	memset(r, 0, sizeof r);
+	for (int i = 0; i < n; i++) {
+		char w[32] = "";
+		if (SV.sess[i].when)
+			sh_when_short(SV.sess[i].when, w, sizeof w);
+		snprintf(s[i], sizeof s[i], _("Última vez: %s"), w);
+		r[i] = (SRow){.cap = i ? NULL : _("Entras sin PIN"), .kind = SG_BTN, .ic = IC_3DS, .t = SV.sess[i].name[0] ? SV.sess[i].name : "3DS",
+		              .s = SV.sess[i].when ? s[i] : NULL, .btn = _("Olvidar"), .tcap = _("Otras 3DS abiertas"),
+		              .desc = _("Mientras esté aquí, entras sin escribir su PIN ni escanear su QR.")};
+	}
+	int h = srows(r, n, live);
+	g_fa = f_stagger(SV.enter, 1);
+	wrap_center(_("Si la olvidas, la próxima vez te pedirá su PIN o su QR."), BOT_W / 2, SV.end_y + 10, 260, TS_SUB, 2, FA(T.text3));
+	g_fa = 1;
+	if (h >= 0) {
+		char m[96];
+		snprintf(m, sizeof m, _("Se olvidó «%s»"), SV.sess[h].name[0] ? SV.sess[h].name : "3DS");
+		ot_forget(SV.sess[h].id);
+		SV.nsess = ot_sessions(SV.sess, 16);
+		toast_icon(m, IC_3DS, T.text2);
+	}
+}
+
+// ---- Centro de control: qué botones salen
+static void set_cc(bool live)
+{
+	tab_header(_("Centro de control"), true);
+	static int n3 = -1;
+	if (n3 < 0) {
+		bool b = false;
+		APT_CheckNew3DS(&b);
+		n3 = b;
+	}
+	const char *nm[CC_N] = {_("Servidor"), _("Código QR"), n3 ? _("Modo rápido") : _("Reducir movimiento"), _("Sonido"), _("Reproductor"),
+	                        _("Brillo"), _("Temporizador"), _("Tema"), _("Descargas")};
+	const IconId ic[CC_N] = {IC_WIFI, IC_QR, n3 ? IC_BOLT : IC_SPARK, IC_SPEAKER, IC_NOTE, IC_BULB, IC_CLOCK, IC_PALETTE, IC_DOWNLOAD};
+	SRow r[CC_N];
+	memset(r, 0, sizeof r);
+	for (int i = 0; i < CC_N; i++) {
+		bool on = !(V.cc_hide & (1u << i));
+		r[i] = (SRow){.cap = i ? NULL : _("Botones que salen"), .kind = SG_TOG, .ic = ic[i], .t = nm[i], .on = on, .st = on ? _("Sale") : _("No sale"),
+		              .stc = on ? T.ok : T.text3, .desc = _("Si lo quitas, no sale en el centro de control y su sitio se queda vacío.")};
+	}
+	int h = srows(r, CC_N, live);
+	if (h >= 0) {
+		state_lock();
+		G.cc_hide ^= (u16)(1u << h);
+		G.dirty_cfg = true;
+		G.rev++;
+		memcpy(&V, &G, sizeof G);
+		state_unlock();
+	}
+}
+
+// Restablecer: los ajustes, como venían (los archivos, el PIN, el nombre y las consolas guardadas se quedan)
+static void set_reset(void)
+{
+	bool was_off = V.srv_off;
+	state_lock();
+	G.lang = 0, G.light = false, G.icon_style = 0;
+	G.a11y_text = 0, G.a11y_bold = G.a11y_contrast = G.a11y_motion = G.a11y_shapes = false, G.a11y_sounds = true;
+	G.readonly = false, G.protect_sys = true;
+	G.mdns = G.fbi_remote = G.shots_live = true;
+	G.qr_min = G.srv_off = false;
+	G.f_sort = 0, G.f_desc = false, G.f_group = 0, G.f_sysapart = G.f_pin = true, G.f_grid = false, G.ins_del = false;
+	G.upd_auto = true, G.mu_lid = true, G.cc_hide = 0;
+	G.remote_rev++;
+	G.dirty_cfg = true;
+	G.rev++;
+	memcpy(&V, &G, sizeof G);
+	state_unlock();
+	music_set_eq(MU_EQ_NORMAL);
+	music_eq_save();
+	i18n_apply(0);
+	theme_set(true);
+	a11y_apply();
+	if (was_off)
+		server_set_enabled(true);
+	f_reload_keep();
+	toast_icon(_("Ajustes restablecidos"), IC_UNDO, T.ok);
+}
+
+// la pantalla de abajo de las páginas de Ajustes por secciones
+static void settings_engine(void)
+{
+	bool live = !g_dialog.open && !SV.sh_open && !EQB.open;
+	switch (U.page) {
+	case PAGE_CONN: set_conn(live); break;
+	case PAGE_FSET: set_files(live); break;
+	case PAGE_MSET: set_music(live); break;
+	case PAGE_CSET: set_cloud(live); break;
+	case PAGE_SSET: set_share(live); break;
+	case PAGE_SHAPPS: set_apps(live); break;
+	case PAGE_TRUST: set_trust(live); break;
+	case PAGE_OTHERS: set_others(live); break;
+	case PAGE_CCSET: set_cc(live); break;
+	default: set_main(live); break;
+	}
+	if (U.page == PAGE_FSET)
+		set_sheet();
+	if (U.page == PAGE_MSET)
+		eq_bars();
 }
 
 // ---- Historial: lo que se ha pasado con esta consola, como un chat (lo de aquí a la derecha, lo suyo a la izquierda)
@@ -21763,7 +22308,6 @@ static void dl_view_close(void)
 // Se baja deslizando desde la esquina de arriba a la derecha de la pantalla táctil (o con L y R a la vez, sin tocar la
 // pantalla). Solo dentro de Cloud3DS: la 3DS no deja poner nada encima del sistema. El volumen va con su deslizador
 // físico y la temperatura o el uso del procesador no se pueden leer, así que no están.
-enum { CC_SERVER, CC_QR, CC_FAST, CC_SOUND, CC_PLAYER, CC_BRIGHT, CC_TIMER, CC_THEME, CC_DL, CC_N, CC_SD = CC_N };
 
 static struct {
 	bool open, pulling, n3ds_known, n3ds, fast;
@@ -21810,6 +22354,12 @@ static CcRect cc_rect(int i)
 	}
 }
 
+// Ajustes → Centro de control: los que no salen dejan su hueco (como en iOS)
+static bool cc_vis(int i)
+{
+	return i >= CC_N || !(V.cc_hide & (1u << i));
+}
+
 static bool cc_can_open(void)
 {
 	return U.splash < 0 && !guard_on() && !UR.on && !g_dialog.open && !U.want_pin;
@@ -21825,6 +22375,8 @@ static void cc_show(bool on)
 		CCP.sd_at = 0, CCP.dl_rev = ~dl_rev();
 		if (!CCP.n3ds_known)
 			APT_CheckNew3DS(&CCP.n3ds), CCP.n3ds_known = true;
+		for (int k = 0; k < CC_N && !cc_vis(CCP.sel); k++)
+			CCP.sel = (CCP.sel + 1) % CC_N;
 		wx_want();
 	}
 	sfx_play(on ? SFX_LIFT : SFX_BACK);
@@ -21903,7 +22455,7 @@ static void cc_nav(void)
 	float ax = a.x + a.w / 2, ay = a.y + a.h / 2, best = 1e9f;
 	int to = CCP.sel;
 	for (int i = 0; i < CC_N; i++) {
-		if (i == CCP.sel)
+		if (i == CCP.sel || !cc_vis(i))
 			continue;
 		CcRect b = cc_rect(i);
 		float bx = b.x + b.w / 2 - ax, by = b.y + b.h / 2 - ay;
@@ -22224,7 +22776,7 @@ static void cc_draw(float vis)
 		memset(&CCP.t, 0, sizeof CCP.t), CCP.kd = CCP.kr = 0;
 	if (CCP.open) {
 		cc_nav();
-		if (CCP.kd & KEY_A)
+		if ((CCP.kd & KEY_A) && cc_vis(CCP.sel))
 			cc_do(CCP.sel), CCP.focus = true;
 		if (CCP.t.down)
 			CCP.focus = false;
@@ -22232,8 +22784,11 @@ static void cc_draw(float vis)
 	const bool tap_ok = CCP.open;
 	// arriba a la izquierda: los cuatro botones redondos, solo con su icono
 	CcRect blk = {CC_M, CC_Y1 + oy, CC_BW, CC_H1};
-	cc_glass(blk, 22, a, false);
+	if (cc_vis(CC_SERVER) || cc_vis(CC_QR) || cc_vis(CC_FAST) || cc_vis(CC_SOUND))
+		cc_glass(blk, 22, a, false);
 	for (int i = CC_SERVER; i <= CC_SOUND; i++) {
+		if (!cc_vis(i))
+			continue;
 		CcRect r = cc_rect(i);
 		IconId ic = i == CC_SERVER ? (V.srv_off ? IC_WIFI_OFF : IC_WIFI) : i == CC_QR ? IC_QR : i == CC_FAST ? (CCP.n3ds ? IC_BOLT : IC_SPARK) : IC_SPEAKER;
 		float cx = CC_M + CC_BW / 2 + (i == CC_SERVER || i == CC_FAST ? -34 : 34), cy = CC_Y1 + 27 + (i >= CC_FAST ? 46 : 0) + oy;
@@ -22247,7 +22802,7 @@ static void cc_draw(float vis)
 			CCP.sel = i, cc_do(i);
 	}
 	// arriba a la derecha: lo que suena
-	{
+	if (cc_vis(CC_PLAYER)) {
 		CcRect r = cc_rect(CC_PLAYER), d = r;
 		d.y += oy;
 		cc_player(d, a, tap_ok, r);
@@ -22255,7 +22810,7 @@ static void cc_draw(float vis)
 			cc_focus_ring(d, 22, a);
 	}
 	// el brillo: una barra a lo ancho que se llena desde la izquierda
-	{
+	if (cc_vis(CC_BRIGHT)) {
 		CcRect r = cc_rect(CC_BRIGHT), d = r;
 		d.y += oy;
 		int lv = lcd_level();
@@ -22278,7 +22833,7 @@ static void cc_draw(float vis)
 		}
 	}
 	// el temporizador (para la música) y el tema
-	{
+	if (cc_vis(CC_TIMER)) {
 		CcRect r = cc_rect(CC_TIMER), d = r;
 		d.y += oy;
 		bool on = SLP.min != 0;
@@ -22295,9 +22850,11 @@ static void cc_draw(float vis)
 			cc_focus_ring(d, 18, a);
 		if (tap_ok && cc_tap(r))
 			CCP.sel = CC_TIMER, cc_do(CC_TIMER);
-		r = cc_rect(CC_THEME), d = r;
+	}
+	if (cc_vis(CC_THEME)) {
+		CcRect r = cc_rect(CC_THEME), d = r;
 		d.y += oy;
-		on = cc_on(CC_THEME);
+		bool on = cc_on(CC_THEME);
 		cc_glass(d, 18, a, on);
 		if (on)
 			cc_moon(d.x + d.w / 2, d.y + d.h / 2, 20, col_alpha(T.on_fill, a), col_alpha(T.fill, a));
@@ -22309,7 +22866,7 @@ static void cc_draw(float vis)
 			CCP.sel = CC_THEME, cc_do(CC_THEME);
 	}
 	// las descargas: cuántas van y pausar o seguir todas
-	{
+	if (cc_vis(CC_DL)) {
 		if (CCP.dl_rev != dl_rev()) {
 			static DlItem it[DL_MAX];
 			CCP.dl_rev = dl_rev();
@@ -22472,7 +23029,7 @@ static void draw_bottom(void)
 		tab_activity();
 	else if (U.tab == TAB_DEVICES)
 		tab_devices();
-	else if (U.page == PAGE_LANG)
+	else if (set_frame(), U.page == PAGE_LANG)
 		settings_lang();
 	else if (U.page == PAGE_ABOUT)
 		settings_about();
@@ -22480,14 +23037,12 @@ static void draw_bottom(void)
 		settings_pin();
 	else if (U.page == PAGE_UPDATE)
 		settings_update();
-	else if (U.page == PAGE_CONN)
-		settings_conn();
 	else if (U.page == PAGE_A11Y)
 		settings_a11y();
 	else if (U.page == PAGE_ICONS)
 		settings_icons();
 	else
-		settings_main();
+		settings_engine();
 	bool lf = g_touch.long_fired; // una pulsación larga ya usada no vuelve a contar al soltar
 	g_kdown = kd, g_krepeat = kr, g_touch = tc, g_touch.long_fired |= lf;
 	if (U.nav_eat) { // lo que llevó a otra carpeta no sigue en las hojas y barras de después
@@ -22544,6 +23099,10 @@ static void handle_dialog(int ctx, bool ok)
 	}
 	if (!ok)
 		return;
+	if (ctx == DLG_RESET) {
+		set_reset();
+		return;
+	}
 	if (ctx == DLG_TXTDISCARD) {
 		vw_close();
 		return;
@@ -22774,6 +23333,12 @@ static void lid_and_sleep(void)
 	PTMU_GetShellState(&open);
 	// con música sigue con la tapa cerrada (también en pausa, para poder reanudarla con L o R sin abrirla)
 	bool dl_work = dl_active() > 0; // descargas en cola o bajando (también esperando a reintentar)
+	// Ajustes → Música: si no tiene que seguir sonando, al cerrar la tapa se pausa y la consola puede dormirse
+	static bool was_open = true;
+	if (!open && was_open && !V.mu_lid && music_playing())
+		music_toggle();
+	was_open = open;
+	bool lid_music = open || V.mu_lid;
 	bool working = xfer_active() > 0 || upd_busy() || ins_busy() || dl_work;
 	// como 3dsDL: sigue despierta 30 s tras lo último, para que entre una descarga de la cola y la siguiente (o un
 	// reintento) no se duerma a medias
@@ -22781,15 +23346,15 @@ static void lid_and_sleep(void)
 	u64 now = osGetTime();
 	if (working)
 		last_work = now;
-	bool busy = working || (last_work && now - last_work < 30000) || music_playing() || (!open && mu_on());
+	bool busy = working || (last_work && now - last_work < 30000) || (lid_music && (music_playing() || (!open && mu_on())));
 	aptSetSleepAllowed(!busy);
 	led_update(!open, working);
-	music_lid(!open);
+	music_lid(!open && V.mu_lid);
 	// con música de SoundCloud o descargando, el Wi-Fi no se suelta al cerrar la tapa: el modo exclusivo de
 	// infraestructura de NDM, bloqueado, impide que el sistema lo apague (y que se ponga a buscar StreetPass); al
 	// parar (o al abrir la tapa, si solo era por las descargas), se devuelve
 	static int wifi_held; // 0 no, 1 retenido, 2 no se pudo (no se reintenta en cada vuelta)
-	bool want_wifi = (mu_on() && !strncmp(MU.s.name, "sc:", 3)) || (!open && dl_work);
+	bool want_wifi = (lid_music && mu_on() && !strncmp(MU.s.name, "sc:", 3)) || (!open && dl_work);
 	if (want_wifi && !wifi_held) {
 		wifi_held = 2;
 		if (R_SUCCEEDED(ndmuInit())) {
@@ -23430,8 +23995,7 @@ static void update(void)
 	bool editor = VW.kind == VW_TXT && U.tab == TAB_FILES;
 	// atrás: de una subpágina a Ajustes (y la pantalla de arriba vuelve al QR)
 	if (U.page != PAGE_MAIN && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
-		U.list[TAB_SETTINGS].sel = U.page == PAGE_LANG ? SET_LANG : U.page == PAGE_PIN ? SET_PIN : U.page == PAGE_UPDATE ? SET_UPDATE : U.page == PAGE_CONN ? SET_CONN : U.page == PAGE_A11Y ? SET_A11Y : U.page == PAGE_ICONS ? SET_ICONS : SET_ABOUT;
-		U.page = PAGE_MAIN;
+		set_back();
 	}
 	if ((g_kdown & KEY_START) && !(U.tab == TAB_FILES && VW.kind == VW_TXT)) // en el editor, START guarda
 		ask_exit();

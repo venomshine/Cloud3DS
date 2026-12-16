@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #define OT_FILE   APP_DIR "/otras3ds.txt" /* las sesiones guardadas: «id token», una por línea */
 #define OT_SESS   16
@@ -66,7 +67,8 @@ static struct {
 	char jdir[256];
 	char (*jtop)[2][128];
 	/* las sesiones guardadas */
-	char sid[OT_SESS][17], stok[OT_SESS][33];
+	char sid[OT_SESS][17], stok[OT_SESS][33], sname[OT_SESS][48];
+	u64 swhen[OT_SESS]; /* la última vez que se entró (unix) */
 	int ns;
 } O;
 
@@ -81,12 +83,16 @@ static void sess_load(void)
 	FILE *f = fopen(OT_FILE, "r");
 	if (!f)
 		return;
-	char l[96];
+	char l[160];
 	while (O.ns < OT_SESS && fgets(l, sizeof l, f)) {
-		char a[24], b[40];
-		if (sscanf(l, "%23s %39s", a, b) == 2 && strlen(a) < sizeof O.sid[0] && strlen(b) == 32) {
+		char a[24], b[40], nm[48] = "";
+		unsigned long long w = 0;
+		int n = sscanf(l, "%23s %39s %llu %47[^\n]", a, b, &w, nm); // (las de antes: solo «id token»)
+		if (n >= 2 && strlen(a) < sizeof O.sid[0] && strlen(b) == 32) {
 			util_strlcpy(O.sid[O.ns], a, sizeof O.sid[0]);
 			util_strlcpy(O.stok[O.ns], b, sizeof O.stok[0]);
+			util_strlcpy(O.sname[O.ns], nm[0] ? nm : "3DS", sizeof O.sname[0]);
+			O.swhen[O.ns] = n >= 3 ? (u64)w : 0;
 			O.ns++;
 		}
 	}
@@ -99,7 +105,7 @@ static void sess_save(void)
 	if (!f)
 		return;
 	for (int i = 0; i < O.ns; i++)
-		fprintf(f, "%s %s\n", O.sid[i], O.stok[i]);
+		fprintf(f, "%s %s %llu %s\n", O.sid[i], O.stok[i], (unsigned long long)O.swhen[i], O.sname[i]);
 	fclose(f);
 }
 
@@ -111,6 +117,15 @@ static int sess_find(const char *id)
 	return -1;
 }
 
+static void sess_drop(int i) /* (con el cerrojo) */
+{
+	for (int j = i; j < O.ns - 1; j++) {
+		memcpy(O.sid[j], O.sid[j + 1], sizeof O.sid[0]), memcpy(O.stok[j], O.stok[j + 1], sizeof O.stok[0]);
+		memcpy(O.sname[j], O.sname[j + 1], sizeof O.sname[0]), O.swhen[j] = O.swhen[j + 1];
+	}
+	O.ns--;
+}
+
 static void sess_set(const char *id, const char *tok) /* (con el cerrojo) tok vacío: se olvida */
 {
 	if (!id[0])
@@ -119,22 +134,45 @@ static void sess_set(const char *id, const char *tok) /* (con el cerrojo) tok va
 	if (!tok[0]) {
 		if (i < 0)
 			return;
-		for (int j = i; j < O.ns - 1; j++)
-			memcpy(O.sid[j], O.sid[j + 1], sizeof O.sid[0]), memcpy(O.stok[j], O.stok[j + 1], sizeof O.stok[0]);
-		O.ns--;
+		sess_drop(i);
 	} else {
 		if (i < 0) {
-			if (O.ns == OT_SESS) { // la más vieja se va
-				for (int j = 0; j < O.ns - 1; j++)
-					memcpy(O.sid[j], O.sid[j + 1], sizeof O.sid[0]), memcpy(O.stok[j], O.stok[j + 1], sizeof O.stok[0]);
-				O.ns--;
-			}
+			if (O.ns == OT_SESS) // la más vieja se va
+				sess_drop(0);
 			i = O.ns++;
 			util_strlcpy(O.sid[i], id, sizeof O.sid[0]);
 		}
 		util_strlcpy(O.stok[i], tok, sizeof O.stok[0]);
+		util_strlcpy(O.sname[i], O.name[0] ? O.name : "3DS", sizeof O.sname[0]);
+		O.swhen[i] = (u64)time(NULL);
 	}
 	sess_save();
+}
+
+int ot_sessions(OtSess *out, int max)
+{
+	if (!O.ok)
+		return 0;
+	lock();
+	int n = 0;
+	for (int i = O.ns - 1; i >= 0 && n < max; i--, n++) { // la más reciente, primero
+		util_strlcpy(out[n].id, O.sid[i], sizeof out[n].id);
+		util_strlcpy(out[n].name, O.sname[i], sizeof out[n].name);
+		out[n].when = O.swhen[i];
+	}
+	unlock();
+	return n;
+}
+
+void ot_forget(const char *id)
+{
+	if (!O.ok)
+		return;
+	lock();
+	sess_set(id, "");
+	if (!strcmp(O.id, id) && O.st != OTC_OK)
+		O.tok[0] = 0;
+	unlock();
 }
 
 bool ot_has_session(const char *id)
@@ -326,6 +364,9 @@ static void do_login(void)
 			got_info(j);
 			cJSON_Delete(j);
 			lock();
+			int si = sess_find(id);
+			if (si >= 0)
+				sess_set(id, O.stok[si]); // (la última vez, ahora)
 			O.last_ok = util_ms();
 			unlock();
 			set_state(OTC_OK);

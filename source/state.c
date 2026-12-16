@@ -31,6 +31,7 @@ void state_init(void)
 	util_strlcpy(G.net_name, "i3ds", sizeof G.net_name);
 	G.wifi = -1;
 	G.upd_auto = true;
+	G.mu_lid = true;
 	G.f_sysapart = G.f_pin = true;
 	pin_regen();
 }
@@ -410,6 +411,8 @@ void config_load(void)
 	G.qr_min = jbool(r, "qr_min", false);
 	G.srv_off = jbool(r, "srv_off", false);
 	G.upd_auto = jbool(r, "upd_auto", true);
+	G.mu_lid = jbool(r, "mu_lid", true);
+	G.cc_hide = (u16)jnum(r, "cc_hide", 0);
 	G.f_sort = (u8)jnum(r, "f_sort", 0) % 4;
 	G.f_desc = jbool(r, "f_desc", false);
 	G.f_group = (u8)jnum(r, "f_group", 0) % 5;
@@ -488,6 +491,8 @@ void config_save(void)
 	cJSON_AddBoolToObject(r, "qr_min", G.qr_min);
 	cJSON_AddBoolToObject(r, "srv_off", G.srv_off);
 	cJSON_AddBoolToObject(r, "upd_auto", G.upd_auto);
+	cJSON_AddBoolToObject(r, "mu_lid", G.mu_lid);
+	cJSON_AddNumberToObject(r, "cc_hide", G.cc_hide);
 	cJSON_AddNumberToObject(r, "f_sort", G.f_sort);
 	cJSON_AddBoolToObject(r, "f_desc", G.f_desc);
 	cJSON_AddNumberToObject(r, "f_group", G.f_group);

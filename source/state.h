@@ -113,6 +113,8 @@ typedef struct {
 	bool f_pin;       /* destacadas con color, arriba del todo */
 	bool f_grid;      /* vista de iconos en vez de lista */
 	bool upd_auto;    /* buscar actualizaciones al abrir */
+	bool mu_lid;      /* la música sigue con la tapa cerrada (si no, se pausa y la consola se duerme) */
+	u16  cc_hide;     /* botones del centro de control que no salen (un bit por cada uno) */
 
 	/* servidor */
 	char console[48]; /* «Mi 3DS» */
