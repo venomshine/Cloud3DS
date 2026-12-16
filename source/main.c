@@ -99,6 +99,13 @@ static struct {
 enum { QA_CLOUD, QA_CONNECT, QA_SCAN, QA_LINK, QA_WEB, QA_N };
 /* las aplicaciones del inicio (ver hm_*) */
 enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_HIST, AP_MUSIC, AP_READER, AP_SHARE, AP_SETTINGS, AP_N };
+// de dónde viene una notificación (su app en el panel)
+enum { NA_DL, NA_TITLES, NA_UPD, NA_SHARE, NA_CLOUD, NA_MUSIC, NA_SYS, NA_N };
+static void nt_post(int src, int ic, const char *title, const char *body);
+static int nt_hdr_count(float *pop);
+static bool nt_is_open(void);
+static float nt_anim(void);
+static float g_bell_x = -1, g_bell_t = -1; // dónde quedó la campanita de la cabecera (la pone en cada fotograma)
 // estilo de los iconos del inicio (Ajustes → Iconos)
 enum { IS_GRAPHITE, IS_COLOR, IS_BW, IS_MONO, IS_COUNT };
 #define AP_WEB AP_HIST // el navegador: su pantalla de «próximamente» se conserva para una versión futura
@@ -1236,6 +1243,21 @@ static void draw_header(void)
 	rx -= 6;
 	util_fmt_today(day, sizeof day);
 	text_draw_right(day, rx, 4, TS_HDR, T.text3);
+	rx -= text_width(day, TS_HDR) + 10;
+	// la campanita, con las notificaciones que no se han visto (aquí se encogen las tiras al irse)
+	{
+		float pop;
+		int nc = nt_hdr_count(&pop);
+		char cs[12];
+		snprintf(cs, sizeof cs, "%d", nc);
+		float cw = text_width(cs, TS_HDR);
+		g_bell_x = rx - cw - 2 - 6, g_bell_t = g_time;
+		if (nc > 0) {
+			float k = 1 + (g_a11y.reduce_motion ? 0 : 0.35f * sinf(fminf(pop, 1) * (float)M_PI));
+			draw_icon(IC_BELL, g_bell_x, 11, 13 * k, T.text2);
+			text_draw_right(cs, rx, 4, TS_HDR, T.text2);
+		}
+	}
 	// con un aviso en la cabecera (según su estilo), lo de siempre se aparta
 	float ha = toast_header_alpha();
 	if (ha < 1)
@@ -2338,6 +2360,7 @@ static void un_result_install(void)
 	UR.ins = true;
 	UR.secs = (util_ms() - UN.t0) / 1000;
 	UR.on = true;
+	nt_post(NA_TITLES, -1, UR.ok ? _("Instalado") : _("No se instaló"), UR.title);
 }
 
 // Cloud3DS se ha actualizado: el mismo resultado, que cuenta unos segundos y la vuelve a abrir con la versión nueva
@@ -15780,12 +15803,15 @@ static void sh_prompts(void)
 	if (x.rev != rrev || x.st != rst) {
 		if (x.st == SF_RUN && (x.rev != rrev || rst != SF_RUN))
 			snprintf(m, sizeof m, _("Recibiendo de %s"), x.who), toast_icon(m, IC_DOWNLOAD, T.accent);
-		else if (x.st == SF_DONE)
-			snprintf(m, sizeof m, _("Recibido de %s. Está en %s"), x.who, SHARE_RECV_DIR), toast_icon(m, IC_CHECK, T.ok);
-		else if (x.st == SF_NOSPACE)
-			toast_icon(_("No hay espacio en la SD para recibirlo"), IC_CLOSE, T.danger);
+		else if (x.st == SF_DONE) {
+			char b[96];
+			snprintf(m, sizeof m, _("Recibido de %s"), x.who);
+			snprintf(b, sizeof b, _("Está en %s"), SHARE_RECV_DIR);
+			nt_post(NA_SHARE, -1, m, b);
+		} else if (x.st == SF_NOSPACE)
+			nt_post(NA_SHARE, -1, _("No hay espacio en la SD para recibirlo"), x.who);
 		else if (x.st == SF_FAIL)
-			snprintf(m, sizeof m, _("No se pudo recibir de %s"), x.who), toast_icon(m, IC_CLOSE, T.danger);
+			snprintf(m, sizeof m, _("No se pudo recibir de %s"), x.who), nt_post(NA_SHARE, -1, m, NULL);
 		else if (x.st == SF_CANCELED)
 			toast_icon(_("Recepción cancelada"), IC_CLOSE, T.text2);
 		rrev = x.rev, rst = x.st;
@@ -22299,7 +22325,7 @@ static bool cc_tap(CcRect r)
 static void cc_input(void)
 {
 	slp_tick();
-	if (!CCP.open && !cc_can_open()) {
+	if (!CCP.open && (!cc_can_open() || nt_is_open())) {
 		CCP.pulling = false;
 		return;
 	}
@@ -22551,7 +22577,7 @@ static float cc_step(void)
 {
 	float target = CCP.pulling ? CCP.pull : CCP.open ? 1 : 0;
 	CCP.anim = CCP.pulling ? CCP.pull : approach(CCP.anim, target, g_a11y.reduce_motion ? 40 : 14);
-	bool vis = CCP.anim >= 0.01f;
+	bool vis = CCP.anim >= 0.01f || nt_anim() >= 0.01f; // (el panel de notificaciones usa los mismos)
 	if (vis && !CCP.blur_fail) {
 		if (!gfx_blur_init(&CCP.bt) || !gfx_blur_init(&CCP.bb))
 			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb), CCP.blur_fail = true;
@@ -22560,7 +22586,7 @@ static float cc_step(void)
 			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb);
 		CCP.blur_fail = false;
 	}
-	return vis ? CCP.anim : 0;
+	return CCP.anim >= 0.01f ? CCP.anim : 0;
 }
 
 // el tiempo: su icono (sol o luna, con nube, lluvia, nieve o rayo)
@@ -22822,6 +22848,790 @@ static void cc_draw(float vis)
 	}
 	// el asa: desliza hacia arriba (o B) para cerrar
 	draw_rrect(BOT_W / 2 - 18, SCR_H - 7 + oy * 0.2f, 36, 4, 2, col_alpha(T.text2, a));
+}
+
+
+// ------------------------------------------------------------ Notificaciones (como en iOS)
+// Lo que pasa mientras se hace otra cosa (una descarga que acaba, una versión nueva, algo recibido…) baja arriba como
+// una tira, se queda unos segundos y se encoge hacia la campanita de la cabecera, que cuenta las que no se han visto.
+// Se guardan en un panel que se baja desde la esquina de arriba a la izquierda de la pantalla táctil (o con L y abajo),
+// como el centro de control por la derecha; arriba, mientras, la hora y el tiempo. Se guardan en la SD.
+
+#define NT_MAX 40
+#define NT_FILE APP_DIR "/notificaciones.dat"
+#define NB_IN 0.4f   // la tira baja
+#define NB_HOLD 4.4f // y se queda hasta aquí
+#define NB_OUT 0.45f // luego se encoge hacia la campanita
+
+typedef struct {
+	u32 id;
+	s8 src, ic; // NA_*; ic: un icono propio en una ficha (-1: el de la app)
+	bool seen;
+	u64 at; // segundos (util_unix_now)
+	char title[64], body[128];
+	float k, sx; // en el panel: cuánto se ve (al borrarse se va a 0) y lo deslizado a la izquierda
+	bool gone;
+	float gone_at; // (Borrar todo: unas detrás de otras)
+} Ntf;
+
+static struct {
+	Ntf n[NT_MAX];
+	int cnt;
+	u32 next;
+	int unseen;
+	bool dirty, loaded;
+	float dirty_t, pop;
+	struct {
+		Ntf n;
+		float t;
+		bool on;
+	} nb[2]; // la tira de delante y la de detrás (si llega otra mientras se ve una)
+} NT;
+
+static struct {
+	bool open, pulling, focus;
+	float anim, pull, ot, scroll, s0;
+	int sel, exp_src, mode, hit; // mode: 0 nada, 1 desplazando, 2 deslizando una tarjeta
+	u32 kd, kr;
+	Touch t;
+} NTP = {.exp_src = -1, .hit = -1};
+
+enum { NR_MUSIC, NR_CAP, NR_LESS, NR_CARD, NR_STACK };
+typedef struct {
+	u8 kind;
+	s8 src;
+	int ni, more; // NR_CARD / NR_STACK: la notificación (la más nueva del montón) y cuántas más hay
+	const char *cap;
+	float y, h;
+} NRow;
+#define NR_MAX (NT_MAX * 2 + 8)
+static NRow NR[NR_MAX];
+static int NRn;
+
+static const char *nt_app_name(int src)
+{
+	switch (src) {
+	case NA_DL: return _("Descargas");
+	case NA_TITLES: return _("Títulos");
+	case NA_UPD: return "i3DS";
+	case NA_SHARE: return _("Compartir");
+	case NA_CLOUD: return _("Nube");
+	case NA_MUSIC: return _("Música");
+	default: return _("Sistema");
+	}
+}
+static int nt_app(int src)
+{
+	switch (src) {
+	case NA_DL: return AP_DL;
+	case NA_TITLES: return AP_TITLES;
+	case NA_SHARE: return AP_SHARE;
+	case NA_CLOUD: return AP_CLOUD;
+	case NA_MUSIC: return AP_MUSIC;
+	default: return AP_SETTINGS;
+	}
+}
+
+static bool nt_is_open(void)
+{
+	return NTP.open || NTP.anim >= 0.01f;
+}
+static float nt_anim(void)
+{
+	return NTP.anim;
+}
+
+static void nt_save(void)
+{
+	NT.dirty = false;
+	FILE *f = fopen(NT_FILE, "wb");
+	if (!f)
+		return;
+	u32 hd[2] = {0x3146544E, 0}; // «NTF1»
+	for (int i = 0; i < NT.cnt; i++)
+		hd[1] += !NT.n[i].gone;
+	fwrite(hd, sizeof hd, 1, f);
+	for (int i = 0; i < NT.cnt; i++) {
+		if (NT.n[i].gone)
+			continue;
+		Ntf c = NT.n[i];
+		c.k = 1, c.sx = 0;
+		fwrite(&c, sizeof c, 1, f);
+	}
+	fclose(f);
+}
+static void nt_load(void)
+{
+	NT.loaded = true;
+	FILE *f = fopen(NT_FILE, "rb");
+	if (!f)
+		return;
+	u32 hd[2];
+	if (fread(hd, sizeof hd, 1, f) == 1 && hd[0] == 0x3146544E)
+		for (u32 i = 0; i < hd[1] && NT.cnt < NT_MAX; i++) {
+			Ntf c;
+			if (fread(&c, sizeof c, 1, f) != 1)
+				break;
+			c.title[sizeof c.title - 1] = c.body[sizeof c.body - 1] = 0;
+			c.k = 1, c.sx = 0, c.gone = false;
+			NT.n[NT.cnt++] = c;
+			NT.next = c.id > NT.next ? c.id : NT.next;
+			NT.unseen += !c.seen;
+		}
+	fclose(f);
+}
+static void nt_touch_file(void)
+{
+	NT.dirty = true;
+	NT.dirty_t = g_time;
+}
+
+static void nt_remove(int i)
+{
+	if (i < 0 || i >= NT.cnt)
+		return;
+	NT.unseen -= !NT.n[i].seen;
+	memmove(&NT.n[i], &NT.n[i + 1], (NT.cnt - i - 1) * sizeof NT.n[0]);
+	NT.cnt--;
+	nt_touch_file();
+}
+
+// la tira llegó a la campanita (o se quitó): ya cuenta en la cabecera
+static void nb_land(int s)
+{
+	if (!NT.nb[s].on)
+		return;
+	NT.nb[s].on = false;
+	NT.pop = 1;
+}
+
+static void nb_push(const Ntf *n)
+{
+	if (NT.nb[0].on && NT.nb[0].t < NB_HOLD) { // se ve otra: esa pasa detrás
+		nb_land(1);
+		NT.nb[1] = NT.nb[0];
+	} else
+		nb_land(0);
+	NT.nb[0].n = *n, NT.nb[0].t = 0, NT.nb[0].on = true;
+}
+
+// un aviso nuevo: se guarda y, si el panel no está abierto, baja como una tira
+static void nt_post(int src, int ic, const char *title, const char *body)
+{
+	if (!NT.loaded)
+		nt_load();
+	if (src == NA_UPD) // (la misma versión nueva no se avisa dos veces, aunque se abra la app otra vez)
+		for (int i = 0; i < NT.cnt; i++)
+			if (NT.n[i].src == NA_UPD && !strcmp(NT.n[i].title, title))
+				return;
+	if (NT.cnt == NT_MAX)
+		nt_remove(0);
+	Ntf *n = &NT.n[NT.cnt++];
+	memset(n, 0, sizeof *n);
+	n->id = ++NT.next, n->src = src, n->ic = ic, n->at = util_unix_now(), n->k = 1;
+	util_strlcpy(n->title, title, sizeof n->title);
+	util_strlcpy(n->body, body ? body : "", sizeof n->body);
+	if (NTP.open)
+		n->seen = true;
+	else {
+		NT.unseen++;
+		nb_push(n);
+	}
+	nt_touch_file();
+}
+
+// lo que la cabecera enseña: las no vistas, menos las que aún bajan como tira
+static int nt_hdr_count(float *pop)
+{
+	*pop = NT.pop;
+	int c = NT.unseen - NT.nb[0].on - NT.nb[1].on;
+	return c < 0 ? 0 : c;
+}
+
+static void nt_ago(u64 at, char *out, size_t n)
+{
+	u64 now = util_unix_now();
+	u64 d = now > at ? now - at : 0;
+	if (d < 60)
+		util_strlcpy(out, _("ahora"), n);
+	else if (d < 3600)
+		snprintf(out, n, _("%d min"), (int)(d / 60));
+	else if (d < 86400 && at / 86400 == now / 86400)
+		snprintf(out, n, _("%d h"), (int)(d / 3600));
+	else
+		util_fmt_when(out, n, at);
+}
+
+// el icono de la app: su ficha del inicio (o el logo, o un símbolo en una ficha gris)
+static void nt_icon(const Ntf *n, float x, float y, float s, float a)
+{
+	if (n->src == NA_UPD)
+		draw_mark(x + s / 2, y + s / 2, s, a);
+	else if (n->ic >= 0) {
+		draw_rrect(x, y, s, s, s * 0.3f, col_alpha(T.dark ? col_hex(0x3A3A3C) : 0xFFFFFFFF, a));
+		if (!T.dark)
+			draw_rrect_outline(x, y, s, s, s * 0.3f, 0.8f, col_alpha(RGBA(0, 0, 0, 26), a));
+		draw_icon((IconId)n->ic, x + s / 2, y + s / 2, s * 0.56f, col_alpha(T.text, a));
+	} else
+		ap_icon_body(V.icon_style, nt_app(n->src), x, y, s, a);
+}
+
+// el cristal: arriba, casi macizo (no hay difuminado); en el panel, translúcido sobre lo difuminado
+static void nt_glass(float x, float y, float w, float h, float r, float a, bool top)
+{
+	if (top) {
+		draw_shadow(x, y + 3, w, h, r, col_alpha(T.shadow, a));
+		draw_rrect(x, y, w, h, r, col_alpha(T.dark ? RGBA(44, 44, 48, 255) : RGBA(250, 250, 252, 255), a * 0.97f));
+	} else
+		draw_rrect(x, y, w, h, r, col_alpha(T.dark ? RGBA(62, 62, 66, 255) : 0xFFFFFFFF, a * (T.dark ? 0.84f : 0.88f)));
+	draw_rrect_outline(x, y, w, h, r, 0.8f, col_alpha(0xFFFFFFFF, a * (T.dark ? 0.16f : 0.86f)));
+}
+
+// una tarjeta: el icono, la app y cuándo arriba, el título y una línea (s: a escala, para la tira que se encoge)
+static void nt_card(const Ntf *n, float x, float y, float w, float h, float s, float a, bool top, int more, bool sel)
+{
+	nt_glass(x, y, w, h, 16 * s, a, top);
+	float ta = a * clampf((s - 0.45f) / 0.3f, 0, 1); // (muy pequeña, solo el cristal)
+	if (ta < 0.01f)
+		return;
+	float ic = 30 * s, ix = x + 10 * s;
+	nt_icon(n, ix, y + (h - ic) / 2, ic, ta);
+	float tx = ix + ic + 10 * s, tw = x + w - 12 * s - tx;
+	char cap[48], when[32];
+	util_strlcpy(cap, nt_app_name(n->src), sizeof cap);
+	if (n->src != NA_UPD)
+		f_upper(cap);
+	if (top)
+		util_strlcpy(when, _("ahora"), sizeof when);
+	else
+		nt_ago(n->at, when, sizeof when);
+	float ww = text_width(when, TS_SUB * s);
+	text_draw_clip(cap, tx, y + 6 * s, tw - ww - 8 * s, TS_CAPS * s, col_alpha(T.text3, ta));
+	text_draw_right(when, x + w - 12 * s, y + 5 * s, TS_SUB * s, col_alpha(T.text3, ta));
+	text_draw_clip(n->title, tx, y + 17 * s, tw, TS_BODY * s, col_alpha(T.text, ta));
+	float bw = tw;
+	if (more) {
+		char m[24];
+		snprintf(m, sizeof m, _("%d más"), more);
+		float mw = text_width(m, TS_SUB);
+		text_draw_right(m, x + w - 12, y + h - 16, TS_SUB, col_alpha(T.text3, ta));
+		bw -= mw + 8;
+	}
+	if (n->body[0])
+		text_draw_clip(n->body, tx, y + 33 * s, bw, TS_SUB * s, col_alpha(T.text2, ta));
+	if (sel)
+		draw_rrect_outline(x - 2, y - 2, w + 4, h + 4, 18, 2, col_alpha(T.text, a));
+}
+
+// ---- arriba: las tiras
+
+static void nb_draw_one(int s, float t, float a0, bool behind)
+{
+	const Ntf *n = &NT.nb[s].n;
+	const float W = TOP_W - 24, H = 52;
+	bool hdr = g_bell_t == g_time && g_bell_x > 0; // (en las pantallas sin cabecera: se va hacia arriba)
+	float x = 12, y = 6, sc = 1, a = a0;
+	if (g_a11y.reduce_motion) {
+		a *= fminf(clampf(t / 0.2f, 0, 1), clampf((NB_HOLD + NB_OUT - t) / 0.3f, 0, 1));
+	} else if (t < NB_IN) {
+		float p = t / NB_IN;
+		y = -60 + 66 * ease_out_back(p);
+		a *= fminf(1, p * 2.5f);
+	} else if (t > NB_HOLD) {
+		float e = clampf((t - NB_HOLD) / NB_OUT, 0, 1);
+		e *= e;
+		if (hdr) {
+			sc = 1 - 0.85f * e;
+			float cx = TOP_W / 2 + (g_bell_x - TOP_W / 2) * e, cy = 32 + (11 - 32) * e;
+			x = cx - W * sc / 2, y = cy - H * sc / 2;
+			a *= 1 - 0.9f * e;
+		} else
+			y = 6 - 66 * e, a *= 1 - e;
+	}
+	if (behind) { // la de detrás: más estrecha y un poco más abajo, solo el cristal
+		nt_glass(x + 12 * sc, y + 10 * sc, (W - 24) * sc, H * sc, 16 * sc, a * 0.9f, true);
+		return;
+	}
+	nt_card(n, x, y, W * sc, H * sc, sc, a, true, 0, false);
+}
+
+static void nt_draw_top(void)
+{
+	NT.pop = approach(NT.pop, 0, 5);
+	if (!NT.nb[0].on)
+		return;
+	NT.nb[0].t += g_dt;
+	float t = NT.nb[0].t;
+	if (t >= NB_HOLD + NB_OUT) {
+		nb_land(1), nb_land(0);
+		return;
+	}
+	if (NT.nb[1].on)
+		nb_draw_one(1, t, 1, true);
+	nb_draw_one(0, t, 1, false);
+}
+
+// ---- abajo: el panel
+static bool nt_can_open(void)
+{
+	return cc_can_open() && !CCP.open && CCP.anim < 0.01f;
+}
+
+static void nt_show(bool on)
+{
+	if (on == NTP.open)
+		return;
+	NTP.open = on;
+	NTP.pulling = false;
+	if (on) {
+		for (int i = 0; i < NT.cnt; i++)
+			NT.n[i].seen = true;
+		if (NT.unseen)
+			NT.unseen = 0, nt_touch_file();
+		NT.nb[0].on = NT.nb[1].on = false;
+		NTP.ot = 0, NTP.scroll = 0, NTP.sel = -1, NTP.exp_src = -1, NTP.mode = 0;
+		wx_want();
+	}
+	sfx_play(on ? SFX_LIFT : SFX_BACK);
+}
+
+// cada vuelta: abrirlo (desde arriba a la izquierda, o L y abajo) y, abierto, quedarse con la entrada
+static void nt_input(void)
+{
+	if (!NT.loaded)
+		nt_load();
+	if (!NTP.open && !nt_can_open()) {
+		NTP.pulling = false;
+		return;
+	}
+	bool ld = (g_kheld & KEY_L) && (g_kdown & KEY_DOWN);
+	if (!NTP.open) {
+		if (ld) {
+			nt_show(true);
+			NTP.focus = true;
+			g_kdown = g_kheld = g_krepeat = 0;
+			return;
+		}
+		if (g_touch.held && g_touch.sy <= 18 && g_touch.sx <= 120 && g_touch.y - g_touch.sy >= 10)
+			NTP.pulling = true;
+		if (!NTP.pulling)
+			return;
+		NTP.pull = clampf((g_touch.y - g_touch.sy) / 140.0f, 0, 1);
+		if (g_touch.up || !g_touch.held) {
+			NTP.pulling = false;
+			if (NTP.pull > 0.3f)
+				nt_show(true), NTP.focus = false;
+		}
+		memset(&g_touch, 0, sizeof g_touch);
+		return;
+	}
+	NTP.kd = g_kdown, NTP.kr = g_krepeat, NTP.t = g_touch;
+	g_kdown = g_kheld = g_krepeat = 0;
+	memset(&g_touch, 0, sizeof g_touch);
+	if (!cc_can_open() || (NTP.kd & (KEY_B | KEY_START | KEY_SELECT)) || ld)
+		nt_show(false);
+	else
+		wx_want();
+}
+
+static float nt_step(void)
+{
+	float target = NTP.pulling ? NTP.pull : NTP.open ? 1 : 0;
+	NTP.anim = NTP.pulling ? NTP.pull : approach(NTP.anim, target, g_a11y.reduce_motion ? 40 : 14);
+	if (NTP.open)
+		NTP.ot += g_dt;
+	return NTP.anim >= 0.01f ? NTP.anim : 0;
+}
+
+static bool nt_today(u64 at)
+{
+	return at / 86400 == util_unix_now() / 86400;
+}
+
+// las filas del panel: lo que suena, y por día (hoy y antes) las notificaciones juntas por app, la más nueva delante
+static void nt_rows(void)
+{
+	NRn = 0;
+	float y = 0;
+#define NR_ADD(k, s, i, m, c, hh) (NR[NRn] = (NRow){k, s, i, m, c, y, hh}, y += hh, NRn++)
+	if (mu_on())
+		NR_ADD(NR_MUSIC, -1, -1, 0, NULL, 56);
+	for (int sec = 0; sec < 2; sec++) {
+		bool any = false, done[NA_N] = {0};
+		for (int i = NT.cnt - 1; i >= 0; i--) {
+			const Ntf *n = &NT.n[i];
+			if (nt_today(n->at) != (sec == 0) || done[n->src])
+				continue;
+			done[n->src] = true;
+			if (!any) {
+				any = true;
+				NR_ADD(NR_CAP, -1, -1, 0, sec == 0 ? _("Hoy") : _("Antes"), 18);
+			}
+			int members[NT_MAX], m = 0;
+			for (int j = i; j >= 0; j--)
+				if (NT.n[j].src == n->src && nt_today(NT.n[j].at) == (sec == 0))
+					members[m++] = j;
+			float k0 = NT.n[members[0]].k;
+			if (NTP.exp_src == n->src && m > 1) {
+				NR_ADD(NR_LESS, n->src, -1, 0, nt_app_name(n->src), 26);
+				for (int q = 0; q < m; q++)
+					NR_ADD(NR_CARD, n->src, members[q], 0, NULL, 58 * NT.n[members[q]].k);
+			} else if (m > 1) {
+				int p = m - 1 > 2 ? 2 : m - 1;
+				NR_ADD(NR_STACK, n->src, members[0], m - 1, NULL, (50 + 5 * p + 4 + 8) * k0);
+			} else
+				NR_ADD(NR_CARD, n->src, members[0], 0, NULL, 58 * k0);
+		}
+	}
+#undef NR_ADD
+}
+
+static bool nr_sel_ok(int i)
+{
+	return i >= 0 && i < NRn && NR[i].kind != NR_CAP;
+}
+
+// borrar una tarjeta (o todo su montón)
+static void nt_kill_row(int r)
+{
+	if (r < 0 || r >= NRn)
+		return;
+	if (NR[r].kind == NR_CARD)
+		NT.n[NR[r].ni].gone = true, NT.n[NR[r].ni].gone_at = g_time;
+	else if (NR[r].kind == NR_STACK) {
+		bool today = nt_today(NT.n[NR[r].ni].at);
+		for (int i = 0; i < NT.cnt; i++)
+			if (NT.n[i].src == NR[r].src && nt_today(NT.n[i].at) == today)
+				NT.n[i].gone = true, NT.n[i].gone_at = g_time;
+	}
+	sfx_play(SFX_BACK);
+}
+
+static void nt_clear_all(void)
+{
+	for (int i = 0, k = 0; i < NT.cnt; i++)
+		if (!NT.n[i].gone)
+			NT.n[i].gone = true, NT.n[i].gone_at = g_time + (g_a11y.reduce_motion ? 0 : 0.04f * k++);
+	NTP.exp_src = -1;
+	sfx_play(SFX_BACK);
+}
+
+// tocar una notificación: se va a donde pasó (y se quita)
+static void nt_open_item(int i)
+{
+	Ntf n = NT.n[i];
+	nt_remove(i);
+	nt_show(false);
+	switch (n.src) {
+	case NA_UPD:
+		hm_launch(AP_SETTINGS);
+		set_open(PAGE_UPDATE, 0);
+		break;
+	case NA_SHARE: sh_open_in_files(SHARE_RECV_DIR); break;
+	case NA_SYS:
+		if (n.ic == IC_ARCHIVE)
+			hm_launch(AP_FILES);
+		break;
+	default: hm_launch(nt_app(n.src)); break;
+	}
+}
+
+static void nt_activate(int r)
+{
+	if (!nr_sel_ok(r))
+		return;
+	switch (NR[r].kind) {
+	case NR_MUSIC: music_toggle(); break;
+	case NR_LESS: NTP.exp_src = -1, sfx_play(SFX_BACK); break;
+	case NR_STACK: NTP.exp_src = NR[r].src, sfx_play(SFX_OK); break;
+	default: nt_open_item(NR[r].ni); break;
+	}
+}
+
+#define NT_Y0 40.0f
+static int nt_row_at(float y)
+{
+	for (int i = 0; i < NRn; i++)
+		if (y >= NT_Y0 - NTP.scroll + NR[i].y && y < NT_Y0 - NTP.scroll + NR[i].y + NR[i].h)
+			return i;
+	return -1;
+}
+
+static void nt_music(float y, float a, bool tap_ok)
+{
+	nt_glass(12, y, 296, 46, 16, a, false);
+	mu_sync_cover();
+	if (MU.cover.ok)
+		draw_texture_round(&MU.cover, 22, y + 7, 32, 32, 7, a);
+	else {
+		draw_rrect(22, y + 7, 32, 32, 7, col_alpha(T.surface2, a));
+		cc_note(38, y + 23, col_alpha(MU_ACC, a));
+	}
+	char cap[32];
+	util_strlcpy(cap, _("Ahora suena"), sizeof cap);
+	f_upper(cap);
+	text_draw_clip(cap, 64, y + 7, 180, TS_CAPS, col_alpha(T.text3, a));
+	const char *ti = MU.s.title[0] ? MU.s.title : MU.s.name;
+	text_draw_clip(ti, 64, y + 17, 176, TS_BODY, col_alpha(T.text, a));
+	float tw = text_width(ti, TS_BODY);
+	if (MU.s.artist[0] && tw < 150)
+		text_draw_clip(MU.s.artist, 64 + tw + 8, y + 19, 176 - tw - 8, TS_SUB, col_alpha(T.text2, a));
+	float f = MU.s.dur_ms ? clampf((float)mu_pos() / MU.s.dur_ms, 0, 1) : 0;
+	draw_rrect(64, y + 37, 176, 3, 1.5f, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.2f : 0.12f)));
+	if (f > 0)
+		draw_rrect(64, y + 37, fmaxf(3, 176 * f), 3, 1.5f, col_alpha(MU_ACC, a));
+	mu_icon(262, y + 23, 16, MU.s.st == MU_PLAY, col_alpha(T.text, a));
+	cc_skip(290, y + 23, 0.8f, true, col_alpha(T.text, a));
+	const Touch *t = &NTP.t;
+	if (!tap_ok || !t->up || t->drag || t->sy < y || t->sy >= y + 46)
+		return;
+	if (t->sx >= 248 && t->sx < 276)
+		music_toggle();
+	else if (t->sx >= 276)
+		music_next();
+	else {
+		nt_show(false);
+		if (U.app != AP_MUSIC || hm_is_open())
+			hm_launch(AP_MUSIC);
+	}
+}
+
+// una píldora de cristal con su texto; true si se toca
+static bool nt_pill(float rx, float y, float h, const char *lab, float a, bool tap_ok)
+{
+	float w = text_width(lab, TS_SUB) + 22, x = rx - w;
+	nt_glass(x, y, w, h, h / 2, a, false);
+	text_draw_center_clip(lab, x + w / 2, y + (h - text_lineh(TS_SUB)) / 2, w - 8, TS_SUB, col_alpha(T.text, a));
+	const Touch *t = &NTP.t;
+	return tap_ok && t->up && !t->drag && t->sx >= x - 4 && t->sx < x + w + 4 && t->sy >= y - 4 && t->sy < y + h + 4;
+}
+
+static void nt_draw(float vis)
+{
+	// lo que se borró: se desliza y se cierra su hueco; ya del todo, fuera
+	for (int i = NT.cnt - 1; i >= 0; i--) {
+		Ntf *n = &NT.n[i];
+		if (n->gone && g_time >= n->gone_at) {
+			n->sx = approach(n->sx, -(float)BOT_W, g_a11y.reduce_motion ? 40 : 12);
+			if (n->sx < -BOT_W * 0.6f || g_a11y.reduce_motion)
+				n->k = approach(n->k, 0, g_a11y.reduce_motion ? 40 : 16);
+			if (n->k < 0.02f)
+				nt_remove(i);
+		} else if (!(NTP.mode == 2 && NTP.hit >= 0 && NTP.hit < NRn && NR[NTP.hit].ni == i))
+			n->sx = approach(n->sx, 0, 18);
+	}
+	if (NT.dirty && g_time - NT.dirty_t > 2 && !xfer_active())
+		nt_save();
+	if (vis <= 0) {
+		NTP.mode = 0;
+		return;
+	}
+	float e = ease_out_cubic(vis), a = e;
+	gfx_blur_end(&CCP.bb, g_bot, e);
+	gfx_clip_off();
+	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, e * (CCP.bb.ok ? (T.dark ? 0.5f : 0.45f) : 0.94f)));
+	float oy = g_a11y.reduce_motion ? 0 : -(1 - e) * 36;
+	if (!NTP.open && !NTP.pulling)
+		memset(&NTP.t, 0, sizeof NTP.t), NTP.kd = NTP.kr = 0;
+	const bool tap_ok = NTP.open;
+	nt_rows();
+	float total = NRn ? NR[NRn - 1].y + NR[NRn - 1].h : 0, maxs = fmaxf(0, total - (SCR_H - NT_Y0) + 12);
+	// la cruceta: de fila en fila (las etiquetas no), A abre, X borra, Y borra todo
+	if (NTP.open) {
+		int dy = (NTP.kr & KEY_DOWN) ? 1 : (NTP.kr & KEY_UP) ? -1 : 0;
+		if (dy) {
+			NTP.focus = true;
+			int s = NTP.sel;
+			if (!nr_sel_ok(s))
+				s = dy > 0 ? -1 : NRn;
+			for (int q = s + dy; q >= 0 && q < NRn; q += dy)
+				if (nr_sel_ok(q)) {
+					NTP.sel = q, sfx_play(SFX_MOVE);
+					break;
+				}
+		}
+		if (NTP.focus && !nr_sel_ok(NTP.sel))
+			for (int q = 0; q < NRn; q++)
+				if (nr_sel_ok(q)) {
+					NTP.sel = q;
+					break;
+				}
+		if ((NTP.kd & KEY_A) && nr_sel_ok(NTP.sel))
+			nt_activate(NTP.sel);
+		else if ((NTP.kd & KEY_X) && nr_sel_ok(NTP.sel) && (NR[NTP.sel].kind == NR_CARD || NR[NTP.sel].kind == NR_STACK))
+			nt_kill_row(NTP.sel);
+		else if ((NTP.kd & KEY_Y) && NT.cnt)
+			nt_clear_all();
+		if (dy && nr_sel_ok(NTP.sel)) { // que se vea la elegida
+			float ry = NR[NTP.sel].y, rh = NR[NTP.sel].h;
+			if (ry < NTP.scroll + 4)
+				NTP.scroll = fmaxf(0, ry - 4);
+			else if (ry + rh > NTP.scroll + SCR_H - NT_Y0 - 14)
+				NTP.scroll = ry + rh - (SCR_H - NT_Y0 - 14);
+		}
+		if (NTP.t.down)
+			NTP.focus = false;
+	}
+	// el dedo: arriba y abajo desplaza, a la izquierda sobre una tarjeta la borra, un toque la abre
+	const Touch *t = &NTP.t;
+	if (tap_ok) {
+		if (t->down)
+			NTP.mode = 0, NTP.s0 = NTP.scroll, NTP.hit = t->sy >= NT_Y0 ? nt_row_at(t->sy) : -1;
+		if (t->held && t->drag && NTP.mode == 0) {
+			int dx = t->x - t->sx, dyy = t->y - t->sy;
+			bool card = NTP.hit >= 0 && (NR[NTP.hit].kind == NR_CARD || NR[NTP.hit].kind == NR_STACK);
+			NTP.mode = card && dx < 0 && abs(dx) > abs(dyy) ? 2 : 1;
+		}
+		if (t->held && NTP.mode == 1)
+			NTP.scroll = clampf(NTP.s0 - (t->y - t->sy), 0, maxs);
+		if (t->held && NTP.mode == 2 && NTP.hit < NRn) {
+			float d = fminf(0, (float)(t->x - t->sx));
+			NT.n[NR[NTP.hit].ni].sx = d;
+			if (NR[NTP.hit].kind == NR_STACK) // (el montón entero)
+				for (int i = 0; i < NT.cnt; i++)
+					if (NT.n[i].src == NR[NTP.hit].src && nt_today(NT.n[i].at) == nt_today(NT.n[NR[NTP.hit].ni].at))
+						NT.n[i].sx = d;
+		}
+		if (t->up) {
+			if (NTP.mode == 2 && NTP.hit >= 0 && NTP.hit < NRn && t->x - t->sx < -90)
+				nt_kill_row(NTP.hit);
+			else if (NTP.mode == 1 && t->sy - t->y > 30 && (t->sy >= SCR_H - 22 || maxs < 1 || NTP.s0 >= maxs - 1))
+				nt_show(false); // hacia arriba desde la raya de abajo (o sin nada más que ver): se cierra
+			NTP.mode = 0;
+		}
+	}
+	nt_rows(); // (lo de arriba puede haber quitado alguna)
+	total = NRn ? NR[NRn - 1].y + NR[NRn - 1].h : 0, maxs = fmaxf(0, total - (SCR_H - NT_Y0) + 12);
+	NTP.scroll = clampf(NTP.scroll, 0, maxs);
+	// la cabecera: el título y «Borrar todo»
+	text_draw(_("Notificaciones"), 14, 9 + oy, TS_TITLE, col_alpha(T.text, a));
+	if (NT.cnt) {
+		char lab[48];
+		snprintf(lab, sizeof lab, NTP.focus && U.buttons ? "%s %s" : "%s%s", NTP.focus && U.buttons ? GLYPH_Y : "", _("Borrar todo"));
+		if (nt_pill(BOT_W - 14, 8 + oy, 24, lab, a, tap_ok))
+			nt_clear_all();
+	}
+	// las filas
+	gfx_clip(0, NT_Y0 - 2, BOT_W, SCR_H - NT_Y0 + 2);
+	int vi = 0;
+	for (int i = 0; i < NRn; i++) {
+		NRow *r = &NR[i];
+		float y = NT_Y0 - NTP.scroll + r->y + oy;
+		if (y > SCR_H || y + r->h < NT_Y0 - 60)
+			continue;
+		// al abrir, unas detrás de otras: se aclaran y suben un poco
+		float st = g_a11y.reduce_motion ? 1 : ease_out_cubic(clampf((NTP.ot - vi++ * 0.04f) / 0.25f, 0, 1));
+		float ra = a * (NTP.open ? st : 1);
+		y += (1 - (NTP.open ? st : 1)) * 10;
+		bool sel = NTP.focus && U.buttons && NTP.sel == i;
+		switch (r->kind) {
+		case NR_MUSIC:
+			nt_music(y, ra, tap_ok && NTP.mode == 0);
+			if (sel)
+				draw_rrect_outline(10, y - 2, 300, 50, 18, 2, col_alpha(T.text, ra));
+			break;
+		case NR_CAP: {
+			char c[32];
+			util_strlcpy(c, r->cap, sizeof c);
+			f_upper(c);
+			text_draw(c, 20, y + 2, TS_CAPS, col_alpha(T.text2, ra));
+			break;
+		}
+		case NR_LESS: {
+			char c[48];
+			util_strlcpy(c, r->cap, sizeof c);
+			if (r->src != NA_UPD)
+				f_upper(c);
+			text_draw(c, 20, y + 7, TS_CAPS, col_alpha(T.text2, ra));
+			if (nt_pill(BOT_W - 14, y + 2, 20, _("Mostrar menos"), ra, tap_ok && NTP.mode == 0))
+				NTP.exp_src = -1, sfx_play(SFX_BACK);
+			if (sel)
+				draw_rrect_outline(BOT_W - 14 - text_width(_("Mostrar menos"), TS_SUB) - 24, y, text_width(_("Mostrar menos"), TS_SUB) + 26, 24, 12, 2, col_alpha(T.text, ra));
+			break;
+		}
+		default: {
+			Ntf *n = &NT.n[r->ni];
+			float k = n->k, ca = ra * fminf(1, k * 1.5f);
+			if (k < 0.05f)
+				break;
+			const float x = 12, w = BOT_W - 24, h = 50;
+			int peek = r->kind == NR_STACK ? (r->more > 2 ? 2 : r->more) : 0;
+			// detrás, lo que se ha deslizado deja ver el rojo de «Borrar»
+			if (n->sx < -1) {
+				draw_rrect(x, y, w, h, 16, col_alpha(T.fill_danger, ca));
+				float bx = x + w - fminf(40, -n->sx / 2);
+				draw_icon(IC_TRASH, bx, y + 18, 14, col_alpha(0xFFFFFFFF, ca));
+				text_draw_center(_("Borrar"), bx, y + 28, TS_SUB, col_alpha(0xFFFFFFFF, ca));
+			}
+			float cx = x + n->sx;
+			for (int q = peek; q > 0; q--) // los de debajo del montón asoman
+				nt_glass(cx + 8 * q, y + h - 10 + 5 * q, w - 16 * q, 14, 10, ca, false);
+			nt_card(n, cx, y, w, h, 1, ca, false, r->kind == NR_STACK ? r->more : 0, sel);
+			if (tap_ok && NTP.mode == 0 && t->up && !t->drag && t->sy >= y && t->sy < y + h && t->sy >= NT_Y0) {
+				bool stack = r->kind == NR_STACK;
+				nt_activate(i);
+				if (!stack) // (se abrió y se quitó: las filas de después ya no valen)
+					i = NRn;
+			}
+			break;
+		}
+		}
+	}
+	gfx_clip_off();
+	if (maxs > 0) { // la barra de desplazamiento
+		float vh = SCR_H - NT_Y0, bh = fmaxf(20, vh * vh / (total + 12)), by = NT_Y0 + (vh - bh) * (NTP.scroll / maxs);
+		draw_rrect(BOT_W - 5, by + oy, 3, bh, 1.5f, col_alpha(T.text3, a * 0.7f));
+	}
+	if (!NT.cnt && !mu_on()) { // sin avisos
+		float cy = 102 + oy;
+		draw_circle(BOT_W / 2, cy, 24, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.08f)));
+		draw_icon(IC_BELL, BOT_W / 2, cy, 24, col_alpha(T.text, a));
+		text_draw_center(_("Sin notificaciones"), BOT_W / 2, cy + 34, TS_BODY, col_alpha(T.text, a));
+		text_draw_center(_("Aquí se guardan los avisos al ocultarse"), BOT_W / 2, cy + 52, TS_SUB, col_alpha(T.text3, a));
+	}
+	draw_rrect(BOT_W / 2 - 18, SCR_H - 7 + oy, 36, 4, 2, col_alpha(T.text2, a)); // la raya de abajo: hacia arriba, se cierra
+}
+
+// ---- de dónde salen: lo que se comprueba cada poco (la batería, la SD y la nube)
+static void nt_poll(void)
+{
+	static float bat_t = -10, sd_t = -30, cl_t = -10;
+	static bool bat_warned, sd_warned, cl_fail;
+	if (g_time - bat_t > 5 || g_time < bat_t) {
+		bat_t = g_time;
+		bool chg = false;
+		int pct = util_battery(&chg);
+		if (pct >= 0 && !chg && pct <= 10 && !bat_warned) {
+			char b[80];
+			snprintf(b, sizeof b, _("Queda un %d %%. Conecta el cargador."), pct);
+			nt_post(NA_SYS, IC_BOLT, _("Batería baja"), b);
+			bat_warned = true;
+		} else if (chg || pct >= 20)
+			bat_warned = false;
+	}
+	if (g_time - sd_t > 60 || g_time < sd_t) {
+		sd_t = g_time;
+		u64 fr = 0, tot = 0;
+		if (fsx_space(&fr, &tot) && tot) {
+			if (fr < 500ull << 20 && !sd_warned) {
+				char s[24], b[80];
+				util_fmt_size(s, sizeof s, fr);
+				snprintf(b, sizeof b, _("Quedan %s libres"), s);
+				nt_post(NA_SYS, IC_ARCHIVE, _("SD casi llena"), b);
+				sd_warned = true;
+			} else if (fr > 1024ull << 20)
+				sd_warned = false;
+		}
+	}
+	if (g_time - cl_t > 1 || g_time < cl_t) {
+		cl_t = g_time;
+		static CloudInfo ci;
+		cloud_get(&ci);
+		bool f = ci.st == CLS_ON && ci.sync_fail;
+		if (f && !cl_fail)
+			nt_post(NA_CLOUD, -1, _("No se pudo subir"), ci.sync_name[0] ? ci.sync_name : NULL);
+		cl_fail = f;
+	}
 }
 
 static void draw_bottom(void)
@@ -23209,9 +24019,16 @@ static void dl_notify_poll(void)
 			bool ok = !it[i].err[0] && it[i].hash_ok != 0;
 			sfx_play(ok ? SFX_DONE : SFX_ERROR);
 			led_finished(ok);
+			char b[160], sz[24];
+			util_fmt_size(sz, sizeof sz, it[i].total ? it[i].total : it[i].done);
+			snprintf(b, sizeof b, "%s · %s", it[i].name[0] ? it[i].name : it[i].host, sz);
+			nt_post(NA_DL, -1, ok ? _("Descarga terminada") : _("La comprobación no coincide"), b);
 		} else if (it[i].st == DL_FAIL && !(it[i].tries < DL_RETRIES && (!strcmp(it[i].err, "offline") || !strcmp(it[i].err, "net")))) {
 			sfx_play(SFX_ERROR); // (no si va a reintentarlo sola)
 			led_finished(false);
+			char b[200];
+			snprintf(b, sizeof b, "%s: %s", it[i].name[0] ? it[i].name : it[i].host, dl_err_text(it[i].err));
+			nt_post(NA_DL, -1, _("No se pudo descargar"), b);
 		}
 	}
 	pn = 0;
@@ -24054,7 +24871,7 @@ int main(int argc, char **argv)
 		if (U.upd.st == UPD_AVAILABLE && U.upd_seen != U.upd.rev && !(U.tab == TAB_SETTINGS && U.page == PAGE_UPDATE)) {
 			char ttl[64];
 			snprintf(ttl, sizeof ttl, _("i3DS %s ya está disponible"), U.upd.latest);
-			banner_show(IC_DOWNLOAD, T.fill, ttl, _("Instálala desde Ajustes → Actualizaciones."));
+			nt_post(NA_UPD, -1, ttl, _("Instálala desde Ajustes → Actualizaciones."));
 		}
 		if (U.upd.st == UPD_AVAILABLE)
 			U.upd_seen = U.upd.rev;
@@ -24065,23 +24882,28 @@ int main(int argc, char **argv)
 		sh_prompts();
 		WHERE("centro de control");
 		cc_input();
+		nt_input();
+		nt_poll();
 		WHERE("update");
 		update();
 
 		WHERE("empezar a dibujar");
 		gfx_frame_begin();
-		float ccv = cc_step(); // (con el centro de control, las dos pantallas se dibujan en una textura y se difuminan)
+		float ntv = nt_step(), ccv = cc_step(); // (con el centro de control o las notificaciones, las dos pantallas se dibujan en una textura y se difuminan)
+		float bv = fmaxf(ccv, ntv);
 		WHERE("pantalla de arriba");
-		if (ccv > 0)
+		if (bv > 0)
 			gfx_blur_begin(&CCP.bt, g_top);
 		draw_top();
-		if (ccv > 0)
-			cc_top(ccv);
+		if (bv > 0)
+			cc_top(bv); // (arriba, con los dos: la hora y el tiempo)
+		nt_draw_top(); // (las tiras de aviso, encima de todo)
 		WHERE("pantalla de abajo");
-		if (ccv > 0)
+		if (bv > 0)
 			gfx_blur_begin(&CCP.bb, g_bot);
 		draw_bottom();
 		cc_draw(ccv); // (encima de todo, en la de abajo)
+		nt_draw(ntv);
 		WHERE("terminar de dibujar");
 		gfx_frame_end();
 
@@ -24095,6 +24917,8 @@ int main(int argc, char **argv)
 	}
 
 	wd_stop();
+	if (NT.dirty)
+		nt_save();
 	if (UN.busy) { // apagando a mitad de desinstalar: se espera a que AM termine
 		threadJoin(UN.thr, U64_MAX);
 		threadFree(UN.thr);

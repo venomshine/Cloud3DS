@@ -311,6 +311,15 @@ void draw_icon(IconId id, float cx, float cy, float s, u32 c) {
         L(-9, 10, 6, -7);
         break;
     }
+    case IC_BELL: // la campanita, rellena: la cúpula, la falda que se abre, el borde y el badajo
+        draw_circle(cx, cy - 2.5f * k, 6 * k, c);
+        draw_rect(cx - 6 * k, cy - 2.5f * k, 12 * k, 5 * k, c);
+        draw_tri(cx - 6 * k, cy + 2.5f * k, cx + 6 * k, cy + 2.5f * k, cx + 8 * k, cy + 6 * k, c);
+        draw_tri(cx - 6 * k, cy + 2.5f * k, cx + 8 * k, cy + 6 * k, cx - 8 * k, cy + 6 * k, c);
+        draw_rrect(cx - 9 * k, cy + 5.5f * k, 18 * k, 2.2f * k, 1.1f * k, c);
+        draw_circle(cx, cy + 9 * k, 2.2f * k, c);
+        draw_circle(cx, cy - 8.8f * k, 1.3f * k, c);
+        break;
     case IC_3DS: { // la consola, con el logo de la app: un cuadrado redondeado con dos huecos, uno encima de otro
         float f = 18.0f / 14.0f, o = -9;
         draw_rrect_outline(cx + o * k, cy + o * k, 18 * k, 18 * k, 4 * f * k, 2.5f * f * k, c);

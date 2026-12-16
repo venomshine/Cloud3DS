@@ -75,7 +75,6 @@ void toast_icon(const char *msg, int ic, u32 col);   // con icono y color propio
 void toast_draw_top(void);
 void toast_draw_float(void);      // abajo, en una píldora (sobre páginas web)
 float toast_header_alpha(void);
-void banner_show(int ic, u32 col, const char *title, const char *text); // notificación estilo iOS (arriba, 6 s)   // 1 sin aviso; baja mientras el aviso ocupa la cabecera
 
 typedef struct { bool open; float anim; char title[64]; char msg[300]; char ok[24]; int ctx; bool danger; int icon; } Dialog; // icon: 0, o un icono en un círculo arriba (dialog_icon)
 extern Dialog g_dialog;
