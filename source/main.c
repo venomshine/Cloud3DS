@@ -16454,69 +16454,93 @@ static void rc_draw(const RBook *b, float x, float y, float w, float h, float r)
 	draw_icon(rd_kind_icon(b->kind), x + w / 2, y + h / 2, fminf(w, h) * 0.4f, rd_kind_col(b->kind));
 }
 
-// arriba: lo elegido con su portada en grande, el nombre y por dónde va (o, sin nada, la biblioteca); sobre una luz
-// del color del Lector
+// arriba, sin nada elegido: la ficha del Lector y cuántos documentos hay de cada tipo
+static void rl_top_none(void)
+{
+	int found, cnt[RK_N] = {0};
+	bool sc = rlib_scanning(&found);
+	if (!RL.nlib && !sc) {
+		app_idle_top(IC_BOOK, _("No hay documentos"), _("Copia PDF, CBZ, EPUB, DOCX o TXT a la SD (por ejemplo, a /Books o a /Manga) y aparecerán aquí."));
+		return;
+	}
+	for (int i = 0; i < RL.nlib; i++)
+		if (RL.lib[i].kind < RK_N)
+			cnt[RL.lib[i].kind]++;
+	const float x = 26, y = BODY_Y + 12, S = 84, tx = x + S + 20, tw = TOP_W - 22 - tx;
+	ui_tile(NULL, IC_BOOK, x, y, S, 1);
+	text_draw_clip(_("LECTOR"), tx, y + 4, tw, TS_CAPS, T.text3);
+	text_draw_clip(_("Tu biblioteca"), tx, y + 17, tw, 0.72f, T.text);
+	char l1[96];
+	if (sc)
+		snprintf(l1, sizeof l1, _("Buscando documentos en la SD… %d"), found);
+	else
+		snprintf(l1, sizeof l1, RL.nlib == 1 ? _("1 documento en la SD") : _("%d documentos en la SD"), RL.nlib);
+	text_draw_clip(l1, tx, y + 17 + text_lineh(0.72f), tw, TS_BODY, T.text2);
+	// cuántos de cada tipo, en su tarjeta
+	const float cy = y + S + 16, ch = 50, cw = (TOP_W - 2 * x) / RK_N;
+	draw_shadow(x, cy + 3, TOP_W - 2 * x, ch, 14, T.shadow);
+	draw_surface(x, cy, TOP_W - 2 * x, ch, 14, 1);
+	const char *kn[RK_N] = {"PDF", _("MANGA"), "EPUB", "DOCX", "TXT"};
+	for (int k = 0; k < RK_N; k++) {
+		float mx = x + k * cw + cw / 2;
+		char v[16];
+		snprintf(v, sizeof v, "%d", cnt[k]);
+		text_draw_center(kn[k], mx, cy + 9, TS_CAPS, T.text3);
+		text_draw_center(v, mx, cy + 23, 0.52f, T.text);
+		if (k)
+			draw_rect(x + k * cw, cy + 12, 1, 26, T.divider);
+	}
+	wrap_center(_("Se lee con la consola girada, como un libro"), TOP_W / 2, cy + ch + 16, TOP_W - 60, TS_SUB, 1, T.text3);
+}
+
+// arriba: lo elegido con su portada, el título y, en su tarjeta, por dónde vas (sin botones: todo se hace abajo)
 static void rl_top(void)
 {
 	rl_build();
 	rc_pump();
-	u32 c = ap_col(AP_READER);
-	st_aurora(24, c);
 	const RBook *b = rl_selected();
-	const float x = 24, y = 40, CW = 112, CH = 158;
-	if (b) {
-		draw_rrect(x + 2, y + 6, CW - 4, CH, 6, 0x70000000);
-		rc_draw(b, x, y, CW, CH, 6);
-		float tx = x + CW + 18, tw = TOP_W - tx - 18, ty = y + 6;
-		char v[200], sz[24], tb[128];
-		util_fmt_size(sz, sizeof sz, b->size);
-		snprintf(v, sizeof v, "%s · %s", rd_kind_name(b->kind), sz);
-		st_label(v, tx, ty, 2, 0.4f, st_shift(c, 0, 1, 1));
-		ty += 19;
-		ty += text_wrap_lines(rb_title(b, tb, sizeof tb), tw, 0.78f, 3, tx, ty, 0xFFFFFFFF, true) * text_lineh(0.78f) + 6;
-		char d[256];
-		rl_parent(b->path, d, sizeof d);
-		text_draw_clip(d, tx, ty, tw, TS_SUB, 0x90FFFFFF);
-		ty += text_lineh(TS_SUB) + 10;
-		if (b->last && b->pages > 0) {
-			snprintf(v, sizeof v, _("Página %d de %d"), b->page + 1, b->pages);
-			text_draw(v, tx, ty, TS_BODY, 0xE0FFFFFF);
-			char pc[16];
-			snprintf(pc, sizeof pc, "%d %%", (b->page + 1) * 100 / b->pages);
-			text_draw_right(pc, tx + tw, ty, TS_BODY, st_shift(c, 0, 1, 1));
-			ty += text_lineh(TS_BODY) + 4;
-			draw_rrect(tx, ty, tw, 5, 2.5f, 0x30FFFFFF);
-			draw_rrect(tx, ty, fmaxf(5, tw * (b->page + 1) / (float)b->pages), 5, 2.5f, st_shift(c, 0, 1, 1));
-			ty += 14;
-			f_fmt_date(sz, sizeof sz, b->last);
-			snprintf(v, sizeof v, _("Última lectura: %s"), sz);
-			text_draw_clip(v, tx, ty, tw, TS_SUB, 0x90FFFFFF);
-		} else
-			text_draw(_("Sin empezar"), tx, ty, TS_BODY, 0x90FFFFFF);
-		char hint[96];
-		snprintf(hint, sizeof hint, _("%s Leer · %s Opciones"), GLYPH_A, GLYPH_Y);
-		text_draw_right(hint, TOP_W - 16, SCR_H - 18, TS_SUB, 0x80FFFFFF);
+	if (!b) {
+		rl_top_none();
 		return;
 	}
-	draw_rrect(x, y, CW, CH, 8, st_shift(c, 0, 0.35f, 1));
-	draw_icon(IC_BOOK, x + CW / 2, y + CH / 2, 44, 0xE0FFFFFF);
-	float tx = x + CW + 18, tw = TOP_W - tx - 18, ty = y + 6;
-	st_label(_("Lector"), tx, ty, 2, 0.4f, st_shift(c, 0, 1, 1));
-	ty += 19;
-	ty += text_wrap_lines(_("Biblioteca de lectura"), tw, 0.78f, 2, tx, ty, 0xFFFFFFFF, true) * text_lineh(0.78f) + 4;
-	char l1[96];
-	snprintf(l1, sizeof l1, RL.nlib == 1 ? _("1 documento") : _("%d documentos"), RL.nlib);
-	text_draw_clip(l1, tx, ty, tw, TS_SUB, 0xB0FFFFFF);
-	ty += text_lineh(TS_SUB) + 6;
-	int found;
-	if (rlib_scanning(&found)) {
-		char l2[96];
-		snprintf(l2, sizeof l2, _("Buscando documentos en la SD… %d"), found);
-		text_draw_clip(l2, tx, ty, tw, TS_SUB, st_shift(c, 0, 1, 1));
-		ty += text_lineh(TS_SUB) + 6;
+	const float x = 26, y = BODY_Y + 6, CW = 100, CH = 142;
+	draw_shadow(x, y + 3, CW, CH, 8, T.shadow);
+	rc_draw(b, x, y, CW, CH, 8);
+	const float tx = x + CW + 20, tw = TOP_W - 22 - tx;
+	float ty = y + 4;
+	text_draw_clip(b->last ? _("SEGUIR LEYENDO") : _("SIN EMPEZAR"), tx, ty, tw, TS_CAPS, T.text3);
+	ty += 13;
+	char tb[128], d[256], sz[24], v[96];
+	ty += text_wrap_lines(rb_title(b, tb, sizeof tb), tw, 0.78f, 2, tx, ty, T.text, true) * text_lineh(0.78f) + 2;
+	rl_parent(b->path, d, sizeof d);
+	text_draw_clip(d, tx, ty, tw, TS_BODY, T.text2);
+	ty += text_lineh(TS_BODY) + 8;
+	util_fmt_size(sz, sizeof sz, b->size);
+	snprintf(v, sizeof v, "%s · %s", rd_kind_name(b->kind), sz);
+	float cx = tx + ui_chip(tx, ty, v, rd_kind_icon(b->kind), true, T.text2, 0, true, 1) + 6;
+	if (b->last) {
+		char when[48];
+		util_fmt_when(when, sizeof when, b->last);
+		if (cx + ui_chip(0, 0, when, IC_CLOCK, true, 0, 0, false, 1) <= TOP_W - 22)
+			ui_chip(cx, ty, when, IC_CLOCK, true, T.text2, 0, true, 1);
 	}
-	text_wrap_lines(_("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT. Se lee con la consola girada a la izquierda (el Circle Pad abajo), con zoom y manga de derecha a izquierda."), tw,
-	                TS_SUB, 5, tx, ty, 0x90FFFFFF, true);
+	// por dónde vas
+	const float ch = 40, cy = SCR_H - 10 - ch, cw = TOP_W - 2 * x;
+	draw_shadow(x, cy + 3, cw, ch, 14, T.shadow);
+	draw_surface(x, cy, cw, ch, 14, 1);
+	if (b->pages > 0 && b->last) {
+		snprintf(v, sizeof v, _("Página %d de %d"), b->page + 1, b->pages);
+		text_draw_clip(v, x + 14, cy + 7, cw - 80, TS_SUB, T.text2);
+		snprintf(v, sizeof v, "%d %%", (b->page + 1) * 100 / b->pages);
+		text_draw_right(v, x + cw - 14, cy + 7, TS_SUB, T.text);
+		draw_metal_bar(x + 14, cy + 26, cw - 28, 5, (b->page + 1) / (float)b->pages, 1);
+	} else {
+		if (b->pages > 0)
+			snprintf(v, sizeof v, b->pages == 1 ? _("Sin empezar · 1 página") : _("Sin empezar · %d páginas"), b->pages);
+		else
+			util_strlcpy(v, _("Sin empezar"), sizeof v);
+		text_draw_center_clip(v, TOP_W / 2, cy + (ch - text_lineh(TS_SUB)) / 2, cw - 28, TS_SUB, T.text2);
+	}
 }
 
 static void rl_bottom(void)
@@ -16564,16 +16588,24 @@ static void rl_bottom(void)
 	rc_pump();
 	List *l = &RL.l;
 	int cnt = RL.n;
-	const float RH = 50;
+	const float RH = 44, RL_CAP = 20, CX = 12, CW = BOT_W - 24;
 	bool grid = RL.tab == RLT_RECENT; // (lo reciente: las portadas en cuadrícula, con lo leído debajo)
-	if (!grid)
-		list_update(l, cnt, RH);
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
+	if (!grid) { // (con el título de la tarjeta encima)
+		static float ys[RLIB_MAX];
+		int m = cnt < RLIB_MAX ? cnt : RLIB_MAX;
+		for (int i = 0; i < m; i++)
+			ys[i] = RL_CAP + i * RH;
+		list_update_v(l, m, ys, RH, RL_CAP + m * RH + 8, 0);
+		if (l->sel == 0 && U.buttons && (g_krepeat & KEY_UP))
+			l->target = 0;
+	}
 	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
 	if (grid && cnt) {
 		const int C = 4;
-		const float M = 12, G = 10, CW = (BOT_W - 2 * M - (C - 1) * G) / C, CHC = CW * 1.41f, CH = CHC + 26;
+		const float M = 14, G = 12, CW = (BOT_W - 2 * M - (C - 1) * G) / C, CHC = CW * 1.42f, CH = CHC + 24, TOP = 22;
 		int rows = (cnt + C - 1) / C;
-		float total = rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0);
+		float total = TOP + rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0);
 		if (U.buttons && !sheet && !g_dialog.open) {
 			u32 k = g_krepeat;
 			if ((k & KEY_RIGHT) && l->sel + 1 < cnt)
@@ -16591,8 +16623,10 @@ static void rl_bottom(void)
 					hdr_enter();
 			}
 			if (k & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
-				float cy = 8 + (l->sel / C) * (CH + 8);
-				if (cy - 8 < l->target)
+				float cy = TOP + (l->sel / C) * (CH + 8);
+				if (l->sel < C)
+					l->target = 0; // (con su título)
+				else if (cy - 8 < l->target)
 					l->target = cy - 8;
 				if (cy + CH + 8 > l->target + VIEW_H)
 					l->target = cy + CH + 8 - VIEW_H;
@@ -16602,27 +16636,29 @@ static void rl_bottom(void)
 			l->target -= g_touch.y - g_touch.py, l->off = l->target;
 		l->target = clampf(l->target, 0, fmaxf(0, total - VIEW_H));
 		l->off = approach(l->off, l->target, 18);
+		text_draw(_("SEGUIR LEYENDO"), 24, VIEW_Y + 4 - l->off, TS_CAPS, T.text3);
 		for (int i = 0; i < cnt; i++) {
-			float x = M + (i % C) * (CW + G), y = VIEW_Y + 8 + (i / C) * (CH + 8) - l->off;
+			float x = M + (i % C) * (CW + G), y = VIEW_Y + TOP + (i / C) * (CH + 8) - l->off;
 			if (y + CH < VIEW_Y || y > VIEW_Y + VIEW_H)
 				continue;
 			const RBook *b = &RL.lib[RL.ix[i]];
 			bool foc = U.buttons && l->sel == i, pr = touch_in(x, y, CW, CH) && g_touch.sy >= VIEW_Y;
-			draw_shadow(x + 2, y + 3, CW - 4, CHC, 5, T.shadow);
-			rc_draw(b, x, y, CW, CHC, 5);
+			draw_shadow(x, y + 2, CW, CHC, 6, T.shadow);
+			rc_draw(b, x, y, CW, CHC, 6);
 			if (pr)
-				draw_rrect(x, y, CW, CHC, 5, 0x30000000);
+				draw_rrect(x, y, CW, CHC, 6, 0x30000000);
 			if (foc)
-				draw_rrect_outline(x - 3, y - 3, CW + 6, CHC + 6, 7, 2, T.accent);
+				draw_rrect_outline(x - 4, y - 4, CW + 8, CHC + 8, 9, 2, T.accent);
+			if (b->pages > 0 && b->page + 1 >= b->pages) { // terminado
+				draw_circle(x + CW - 9, y + CHC - 9, 7, T.surface);
+				draw_icon(IC_CHECK, x + CW - 9, y + CHC - 9, 9, T.ok);
+			}
 			char tb[128];
 			g_clip_ell = !foc;
-			text_draw_clip(rb_title(b, tb, sizeof tb), x, y + CHC + 4, CW, 0.38f, T.text);
+			text_draw_clip(rb_title(b, tb, sizeof tb), x, y + CHC + 5, CW, 0.36f, T.text);
 			g_clip_ell = false;
-			if (b->pages > 0) { // lo leído
-				float py = y + CHC + 6 + text_lineh(0.38f);
-				draw_rrect(x, py, CW, 3, 1.5f, T.surface2);
-				draw_rrect(x, py, fmaxf(3, CW * (b->page + 1) / (float)b->pages), 3, 1.5f, ap_col(AP_READER));
-			}
+			if (b->pages > 0) // lo leído, con el brillo del banner
+				draw_metal_bar(x, y + CHC + 7 + text_lineh(0.36f), CW, 3, (b->page + 1) / (float)b->pages, 1);
 			if (!sheet && !g_dialog.open && g_touch.sy >= VIEW_Y && tap(x, y, CW, CH)) {
 				if (l->sel == i || !U.buttons) // (un toque abre; con la cruceta, A)
 					rv_open(b->path, AP_READER);
@@ -16643,43 +16679,63 @@ static void rl_bottom(void)
 			            sc ? _("Se analiza la tarjeta SD. La primera vez puede tardar unos minutos.")
 			               : _("Copia PDF, CBZ, EPUB, DOCX o TXT a la SD (por ejemplo, a /Books o a /Manga) y aparecerán aquí."));
 	}
+	// todos: una tarjeta con una fila por documento (su portada, el título, el tipo y lo leído)
 	for (int i = 0; i < (grid ? 0 : cnt); i++) {
-		float y = VIEW_Y + i * RH - l->off;
+		float y = VIEW_Y + RL_CAP + i * RH - l->off;
+		if (!i) {
+			char hd[48];
+			snprintf(hd, sizeof hd, cnt == 1 ? _("1 DOCUMENTO") : _("%d DOCUMENTOS"), cnt);
+			text_draw(hd, CX + 12, y - RL_CAP + 4, TS_CAPS, T.text3);
+			float h = cnt * RH, top = fmaxf(y, VIEW_Y - 20), bot = fminf(y + h, VIEW_Y + VIEW_H + 20);
+			if (bot > top) { // (solo lo que se ve de la tarjeta, que puede ser muy larga)
+				draw_shadow(CX, top + 3, CW, bot - top, 14, T.shadow);
+				draw_surface(CX, top, CW, bot - top, 14, 1);
+			}
+		}
 		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
 			continue;
-		bool was = l->sel == i;
-		bool t = row(l, i, y, RH);
-		if (!U.buttons && l->sel == i)
-			draw_rrect(6, y + 1, BOT_W - 12, RH - 2, 10, T.surface);
-		char t1[256], t2[200];
 		const RBook *b = &RL.lib[RL.ix[i]];
-		{
-			char tb[128], sz[24];
-			util_strlcpy(t1, rb_title(b, tb, sizeof tb), sizeof t1);
-			util_fmt_size(sz, sizeof sz, b->size);
-			if (b->last && b->pages > 0)
-				snprintf(t2, sizeof t2, _("%s · %s · página %d de %d"), rd_kind_name(b->kind), sz, b->page + 1, b->pages);
-			else
-				snprintf(t2, sizeof t2, "%s · %s", rd_kind_name(b->kind), sz);
-		}
-		rc_draw(b, 16, y + 5, 29, RH - 10, 3); // (su portada, pequeña)
-		const float tx = 56;
-		g_clip_ell = l->sel != i;
-		text_draw_clip(t1, tx, y + 8, BOT_W - tx - 36, TS_BODY, T.text);
-		text_draw_clip(t2, tx, y + 26, BOT_W - tx - 36, TS_SUB, T.text3);
+		bool was = l->sel == i;
+		bool press = inview && !sheet && touch_in(CX, y, CW, RH), focus = U.buttons && was && !g_dialog.open;
+		if (press || focus || (!U.buttons && was))
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
+		if (focus)
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 2, T.accent);
+		else if (i && !press && !was && l->sel != i - 1)
+			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
+		bool t = inview && !sheet && !g_dialog.open && tap(CX, y, CW, RH);
+		if (t)
+			l->sel = i;
+		draw_shadow(CX + 12, y + 7, 22, RH - 14, 3, T.shadow);
+		rc_draw(b, CX + 12, y + 6, 22, RH - 12, 3);
+		char t1[128], tb[128], sz[24], t2[96];
+		util_strlcpy(t1, rb_title(b, tb, sizeof tb), sizeof t1);
+		util_fmt_size(sz, sizeof sz, b->size);
+		if (b->last && b->pages > 0)
+			snprintf(t2, sizeof t2, _("%s · pág. %d de %d"), sz, b->page + 1, b->pages);
+		else if (b->pages > 0)
+			snprintf(t2, sizeof t2, _("%s · sin empezar"), sz);
+		else
+			util_strlcpy(t2, sz, sizeof t2);
+		const float tx = 58, rx = CX + CW - (was ? 82 : 58);
+		g_clip_ell = !was;
+		text_draw_clip(t1, tx, y + 6, rx - tx - 4, TS_BODY, T.text);
 		g_clip_ell = false;
-		if (b->last && b->pages > 0) { // lo leído, en una línea fina debajo
-			float pw = BOT_W - tx - 44;
-			draw_rect(tx, y + RH - 6, pw, 2, T.surface2);
-			draw_rect(tx, y + RH - 6, pw * (b->page + 1) / (float)b->pages, 2, ap_col(AP_READER));
-		} else if (!was && l->sel != i + 1 && i + 1 < cnt)
-			draw_rect(tx, y + RH - 0.5f, BOT_W - tx - 10, 1, col_alpha(T.text3, 0.18f));
-		if (l->sel == i) {
-			draw_circle(BOT_W - 26, y + RH / 2, 11, col_alpha(T.accent, 0.3f));
-			draw_icon(IC_DOTS, BOT_W - 26, y + RH / 2, 14, T.accent);
-		}
-		bool open = (t && was) || activate(l, i);
-		if (t && was && g_touch.px > BOT_W - 44)
+		// el tipo, en una etiqueta discreta, y el tamaño
+		const char *kn = rd_kind_name(b->kind);
+		float kw = text_width(kn, 0.30f) + 10;
+		draw_rrect(tx, y + 24, kw, 13, 4, col_alpha(T.text, T.dark ? 0.16f : 0.10f));
+		text_draw(kn, tx + 5, y + 24 + (13 - text_lineh(0.30f)) / 2, 0.30f, T.text2);
+		text_draw_clip(t2, tx + kw + 6, y + 24 + (13 - text_lineh(TS_SUB)) / 2, rx - tx - kw - 10, TS_SUB, T.text3);
+		if (b->last && b->pages > 0) // lo leído, en pequeño
+			draw_metal_bar(rx + 4, y + RH / 2 - 1.5f, 30, 3, (b->page + 1) / (float)b->pages, 1);
+		if (was) { // el elegido: sus opciones
+			draw_circle(CX + CW - 20, y + RH / 2, 11, col_alpha(T.accent, 0.22f));
+			draw_icon(IC_DOTS, CX + CW - 20, y + RH / 2, 14, T.accent);
+		} else
+			draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
+		bool open = (t && was) || (!sheet && activate(l, i));
+		if (t && was && g_touch.px > CX + CW - 36)
 			RL.om = RL.om_just = true, RL.om_sel = 0, RL.om_i = i;
 		else if (open)
 			rv_open(b->path, AP_READER);
@@ -16689,36 +16745,96 @@ static void rl_bottom(void)
 		RL.om = RL.om_just = true, RL.om_sel = 0, RL.om_i = l->sel;
 	if (sheet)
 		g_kdown = kd, g_krepeat = kr, g_touch = tc;
-	{ // opciones de un documento
+	{ // opciones de un documento: su portada, Seguir (o Leer) y Desde el inicio en botones, e Ir a la carpeta
 		const RBook *b = RL.om_i >= 0 && RL.om_i < RL.n ? &RL.lib[RL.ix[RL.om_i]] : NULL;
-		IconId ic[4];
-		const char *lab[4];
-		u32 col[4];
-		int act[4], n = 0;
-		char title[128] = "";
-		if (b) {
-			char tb[128];
-			util_strlcpy(title, rb_title(b, tb, sizeof tb), sizeof title);
-			ic[n] = IC_BOOK, lab[n] = b->last ? _("Continuar la lectura") : _("Leer"), col[n] = T.accent, act[n++] = 0;
-			if (b->last)
-				ic[n] = IC_UNDO, lab[n] = _("Leer desde el principio"), col[n] = T.text, act[n++] = 1;
-			ic[n] = IC_FOLDER, lab[n] = _("Ir a la carpeta"), col[n] = T.text, act[n++] = 2;
-		}
-		if (!n)
+		if (!b)
 			RL.om = false;
-		int r = sheet_list(&RL.om, &RL.om_just, &RL.om_anim, &RL.om_sel, title, ic, lab, col, n);
-		if (r >= 0 && b) {
-			char path[256];
-			util_strlcpy(path, b->path, sizeof path);
-			if (act[r] == 1)
-				rlib_progress(path, 0, b->pages, NULL);
-			if (act[r] <= 1)
-				rv_open(path, AP_READER);
-			else {
-				char d[256];
-				rl_parent(path, d, sizeof d);
-				hm_launch(AP_FILES);
-				f_load(d);
+		RL.om_anim = approach(RL.om_anim, RL.om ? 1 : 0, 16);
+		if (RL.om_anim > 0.01f && b) {
+			g_sheets_now++;
+			float a = ease_out_cubic(RL.om_anim);
+			draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
+			const float X = 6, W = BOT_W - 12, h = 156, P = 14;
+			float y = SCR_H - h - 6 + (1 - a) * 40;
+			draw_shadow(X, y + 3, W, h, 22, col_alpha(T.shadow, a));
+			draw_surface(X, y, W, h, 22, 1);
+			draw_rrect(BOT_W / 2 - 18, y + 6, 36, 4, 2, T.divider);
+			char tb[128], sz[24], sub[96];
+			draw_shadow(X + P, y + 19, 30, 42, 4, T.shadow);
+			rc_draw(b, X + P, y + 18, 30, 42, 4);
+			text_draw_clip(rb_title(b, tb, sizeof tb), X + P + 42, y + 20, W - 2 * P - 42, TS_TITLE, T.text);
+			util_fmt_size(sz, sizeof sz, b->size);
+			if (b->last && b->pages > 0)
+				snprintf(sub, sizeof sub, _("%s · %s · página %d de %d"), rd_kind_name(b->kind), sz, b->page + 1, b->pages);
+			else
+				snprintf(sub, sizeof sub, "%s · %s", rd_kind_name(b->kind), sz);
+			text_draw_clip(sub, X + P + 42, y + 42, W - 2 * P - 42, TS_SUB, T.text2);
+			if (RL.om) {
+				bool fresh = RL.om_just;
+				RL.om_just = false;
+				// lo que se puede hacer: 0 seguir (o leer), 1 desde el inicio (si ya se empezó), 2 ir a la carpeta
+				int acts[3], n = 0;
+				acts[n++] = 0;
+				if (b->last)
+					acts[n++] = 1;
+				acts[n++] = 2;
+				if (RL.om_sel >= n)
+					RL.om_sel = 0;
+				if (U.buttons && !fresh) {
+					if (g_krepeat & (KEY_DOWN | KEY_RIGHT)) RL.om_sel = (RL.om_sel + 1) % n;
+					if (g_krepeat & (KEY_UP | KEY_LEFT)) RL.om_sel = (RL.om_sel + n - 1) % n;
+				}
+				int run = -1;
+				const float by = y + 72, bh = 36, bw = n == 3 ? (W - 2 * P - 8) / 2 : W - 2 * P;
+				for (int k = 0; k < n - 1; k++) { // los botones
+					float bx = X + P + k * (bw + 8);
+					bool prim = k == 0, p = touch_in(bx, by, bw, bh);
+					u32 bg = prim ? T.fill : T.surface2, fg = prim ? T.on_fill : T.text;
+					draw_button_body(bx, by, bw, bh, 13, bg, p, 1);
+					if (!prim)
+						draw_rrect_outline(bx, by, bw, bh, 13, 1, col_alpha(fg, 0.22f));
+					if (U.buttons && RL.om_sel == k)
+						draw_rrect_outline(bx - 3, by - 3, bw + 6, bh + 6, 15, 2, T.accent);
+					const char *lab = acts[k] == 1 ? _("Desde el inicio") : b->last ? _("Seguir") : _("Leer");
+					text_draw_center_clip(lab, bx + bw / 2, by + (bh - text_lineh(TS_BODY)) / 2, bw - 12, TS_BODY, fg);
+					if (!fresh && tap(bx, by, bw, bh))
+						run = acts[k];
+				}
+				{ // ir a la carpeta, como una fila
+					float ry = by + bh + 8, rx = X + P - 4, rw = W - 2 * P + 8, rh = 30;
+					bool hl = touch_in(rx, ry, rw, rh) || (U.buttons && RL.om_sel == n - 1);
+					if (hl)
+						draw_rrect(rx, ry, rw, rh, 10, T.surface2);
+					if (U.buttons && RL.om_sel == n - 1)
+						draw_rrect_outline(rx, ry, rw, rh, 10, 1.5f, T.accent);
+					draw_icon(IC_FOLDER, rx + 14, ry + rh / 2, 12, T.text2);
+					text_draw_clip(_("Ir a la carpeta"), rx + 28, ry + (rh - text_lineh(TS_BODY)) / 2, rw - 50, TS_BODY, T.text);
+					draw_icon(IC_CHEV_RIGHT, rx + rw - 12, ry + rh / 2, 11, T.text3);
+					if (!fresh && tap(rx, ry, rw, rh))
+						run = 2;
+				}
+				if (!fresh && U.buttons && (g_kdown & KEY_A))
+					run = acts[RL.om_sel];
+				if (!fresh && run < 0 && ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y)))
+					RL.om = false;
+				else if (run >= 0)
+					RL.om = false;
+				g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+				g_touch.up = false;
+				if (run >= 0) {
+					char path[256];
+					util_strlcpy(path, b->path, sizeof path);
+					if (run == 1)
+						rlib_progress(path, 0, b->pages, NULL);
+					if (run <= 1)
+						rv_open(path, AP_READER);
+					else {
+						char d[256];
+						rl_parent(path, d, sizeof d);
+						hm_launch(AP_FILES);
+						f_load(d);
+					}
+				}
 			}
 		}
 	}
@@ -16983,7 +17099,7 @@ static void rv_spinner(float cx, float cy)
 static void rv_top(void)
 {
 	rv_poll();
-	draw_rect(0, 0, TOP_W, SCR_H, 0xFF202020);
+	draw_rect(0, 0, TOP_W, SCR_H, 0xFF151517);
 	if (RV.st == RD_ERROR) {
 		char e[32];
 		rd_state(NULL, NULL, e, sizeof e);
@@ -17010,6 +17126,22 @@ static void rv_top(void)
 			rv_spinner(TOP_W - 24, 24);
 		}
 	}
+	// al pasar de página: «42 / 180» en una pastilla de cristal abajo de la página, que se va sola
+	if (RV.pages > 0 && RV.st != RD_ERROR) {
+		float t = (util_ms() - RV.hud_t) / 1000.0f, ha = t < 1.2f ? 1 : t < 1.6f ? 1 - (t - 1.2f) / 0.4f : 0;
+		if (ha > 0) {
+			char pg[32];
+			snprintf(pg, sizeof pg, "%d / %d", RV.page + 1, RV.pages);
+			float w = text_width(pg, TS_SUB) + 24, PW = SCR_H, PH = TOP_W; // (girada, como se lee)
+			C2D_Flush();
+			C2D_ViewReset();
+			C2D_ViewTranslate(TOP_W, 0), C2D_ViewRotateDegrees(90);
+			draw_rrect(PW / 2 - w / 2, PH - 34, w, 22, 11, col_alpha(0xD81E1E20, ha));
+			text_draw_center(pg, PW / 2, PH - 23 - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(0xFFF0F0F0, ha));
+			C2D_Flush();
+			C2D_ViewReset();
+		}
+	}
 	toast_draw_float();
 }
 
@@ -17022,53 +17154,98 @@ static void rv_exit_doc(void)
 		hm_launch(ret);
 }
 
-// los controles (en el menú)
-static int rv_legend(const char **out)
+// los controles (en el menú): la tecla y lo que hace
+static int rv_legend(const char **key, const char **what)
 {
-	static char l[5][96];
 	int n = 0;
-	snprintf(l[n++], sizeof l[0], _("Cruceta ← →: pasar página"));
-	snprintf(l[n++], sizeof l[0], RV.reflow ? _("Cruceta ↑ ↓: tamaño de la letra") : _("Cruceta ↑ ↓: zoom"));
+	key[n] = _("Cruceta ← →"), what[n++] = _("Pasar página");
+	key[n] = _("Cruceta ↑ ↓"), what[n++] = RV.reflow ? _("Tamaño de la letra") : _("Zoom");
 	if (!RV.reflow)
-		snprintf(l[n++], sizeof l[0], _("Circle Pad: moverse por la página"));
-	snprintf(l[n++], sizeof l[0], _("Tocar la pantalla: menú · %s Salir"), GLYPH_B);
-	for (int i = 0; i < n; i++)
-		out[i] = l[i];
+		key[n] = _("Circle Pad"), what[n++] = _("Moverte por la página");
 	return n;
+}
+
+// la barra para ir a otra página (deslizando el dedo: la página se elige al soltar)
+#define RVS_X 16.0f
+#define RVS_W (RF_W - 32)
+#define RVS_Y 262.0f
+static struct {
+	bool on;
+	int pg;
+} RVS;
+static int rvs_page(float x)
+{
+	if (RV.pages <= 1)
+		return 0;
+	float f = clampf((x - RVS_X) / RVS_W, 0, 1);
+	return (int)lroundf(f * (RV.pages - 1));
 }
 
 // la pantalla de abajo: el documento, la página y el mapa de la página con lo que se ve arriba
 static void rv_map(void)
 {
 	const float W = RF_W, H = RF_H;
-	char pg[32];
-	snprintf(pg, sizeof pg, "%d / %d", RV.page + 1, RV.pages);
-	float pw = text_width(pg, TS_SUB);
-	text_draw_clip(RV.name, 10, 8, W - pw - 30, TS_SUB, 0xFFB0B0B0);
+	const u32 dim = 0xFF8E8E93;
+	int shown = RVS.on ? RVS.pg : RV.page;
+	const char *kn = rd_kind_name(rd_kind(RV.path));
+	char cap[96];
 	if (RV.pages > 0)
-		text_draw(pg, W - 10 - pw, 8, TS_SUB, 0xFFE0E0E0);
-	float mx = 10, my = 30, mw = W - 20, mh = H - 30 - 34;
-	draw_rrect(mx, my, mw, mh, 12, 0xFF262626);
+		snprintf(cap, sizeof cap, _("%s · PÁGINA %d DE %d"), kn, shown + 1, RV.pages);
+	else
+		util_strlcpy(cap, kn, sizeof cap);
+	text_draw_clip(cap, 12, 10, W - 24, TS_CAPS, dim);
+	text_draw_clip(RV.name, 12, 22, W - 24, TS_TITLE, 0xFFF0F0F0);
+	// el mapa, en su tarjeta: lo que no se ve arriba, oscurecido
+	const float mx = 10, my = 50, mw = W - 20, mh = 198;
+	draw_rrect(mx, my, mw, mh, 16, 0xFF1C1C1E);
+	draw_rrect_outline(mx, my, mw, mh, 16, 1, 0x1CFFFFFF);
 	RvView v;
 	if (rv_view(&v)) {
-		float k = fminf((mw - 16) / v.W, (mh - 16) / v.H), pw2 = floorf(v.W * k), ph = floorf(v.H * k);
-		float px = floorf(mx + (mw - pw2) / 2), py = floorf(my + (mh - ph) / 2);
+		const float ah = mh - 34;
+		float k = fminf((mw - 20) / v.W, ah / v.H), pw2 = floorf(v.W * k), ph = floorf(v.H * k);
+		float px = floorf(mx + (mw - pw2) / 2), py = floorf(my + 10 + (ah - ph) / 2);
 		rf_end(); // (la miniatura: la textura ya va girada, se dibuja sin girar)
 		float sx, sy, sw, sh;
 		rf_rect(px, py, pw2, ph, &sx, &sy, &sw, &sh);
-		draw_texture(&RV.tex, sx, sy, sw, sh, 0.9f);
+		draw_texture(&RV.tex, sx, sy, sw, sh, 1);
 		rf_begin();
-		if (v.vw < v.W || v.vh < v.H)
-			draw_rrect_outline(px + v.x * k, py + v.y * k, v.vw * k, v.vh * k, 3, 2, T.accent);
+		if (v.vw < v.W || v.vh < v.H) {
+			float vx = px + v.x * k, vy = py + v.y * k, vw = v.vw * k, vh = v.vh * k;
+			const u32 sh2 = 0x80000000;
+			draw_rect(px, py, pw2, vy - py, sh2);
+			draw_rect(px, vy + vh, pw2, py + ph - vy - vh, sh2);
+			draw_rect(px, vy, vx - px, vh, sh2);
+			draw_rect(vx + vw, vy, px + pw2 - vx - vw, vh, sh2);
+			draw_rrect_outline(vx - 1, vy - 1, vw + 2, vh + 2, 3, 2, 0xF0FFFFFF);
+		}
 	} else if (RV.st == RD_OPEN || RV.st == RD_OPENING)
 		rv_spinner(mx + mw / 2, my + mh / 2);
-	text_draw_center_clip(_("Toca la pantalla para abrir el menú"), W / 2, H - 26, W - 20, TS_SUB, 0xFF8A8A8A);
+	if (RV.pages > 0) {
+		char pc[16];
+		snprintf(pc, sizeof pc, "%d %%", (shown + 1) * 100 / RV.pages);
+		text_draw_right(pc, mx + mw - 12, my + mh - 20, TS_SUB, dim);
+		// la barra de las páginas
+		float f = RV.pages > 1 ? shown / (float)(RV.pages - 1) : 1, kx = RVS_X + RVS_W * f;
+		draw_rrect(RVS_X, RVS_Y, RVS_W, 5, 2.5f, 0xFF3A3A3C);
+		draw_rrect(RVS_X, RVS_Y, fmaxf(5, RVS_W * f), 5, 2.5f, 0xFFE5E5EA);
+		draw_circle(kx, RVS_Y + 3.5f, RVS.on ? 9 : 7.5f, 0x50000000);
+		draw_circle(kx, RVS_Y + 2.5f, RVS.on ? 8 : 6.5f, 0xFFFFFFFF);
+	}
+	char hint[96];
+	snprintf(hint, sizeof hint, _("Toca para el menú · %s Salir"), GLYPH_B);
+	text_draw_center_clip(hint, W / 2, H - 28, W - 20, TS_SUB, dim);
 }
 
 static void rv_bottom(void)
 {
-	draw_rect(0, 0, BOT_W, SCR_H, 0xFF202020);
+	draw_rect(0, 0, BOT_W, SCR_H, 0xFF151517);
 	RfTouch tc = rf_touch();
+	// la barra de las páginas: al deslizar se ve a cuál se iría; al soltar, se va
+	bool in_bar = RV.pages > 1 && !RV.menu && !g_dialog.open && RV.st != RD_ERROR && tc.sy >= RVS_Y - 16 && tc.sy <= RVS_Y + 20 &&
+	              tc.sx >= RVS_X - 12 && tc.sx <= RVS_X + RVS_W + 12;
+	RVS.on = in_bar && tc.held;
+	if (RVS.on)
+		RVS.pg = rvs_page(tc.x);
 	rf_begin();
 	if (RV.st != RD_ERROR)
 		rv_map();
@@ -17085,6 +17262,10 @@ static void rv_bottom(void)
 	}
 	if (g_kdown & KEY_B) {
 		rv_exit_doc();
+		return;
+	}
+	if (in_bar && tc.up) {
+		rv_go(rvs_page(tc.x));
 		return;
 	}
 	if ((tc.up && !tc.drag) || (g_kdown & (KEY_X | KEY_START))) { // tocar la pantalla: el menú
@@ -17116,7 +17297,8 @@ static void rv_bottom(void)
 	}
 }
 
-// el menú: tocar una opción la hace; tocar fuera, lo cierra. Al final, los controles
+// el menú, como una hoja que sube: el sentido de lectura, ir a una página, cerrar y los controles.
+// Tocar una opción la hace; tocar fuera de la hoja (o B), la cierra
 static void rv_menu(void)
 {
 	RfTouch tc = rf_touch();
@@ -17128,61 +17310,99 @@ static void rv_menu(void)
 	}
 	RV.menu_anim = approach(RV.menu_anim, 1, 14);
 	enum { M_RTL, M_PAGE, M_CLOSE };
-	struct { IconId ic; const char *t; const char *v; int act; } it[4];
-	int n = 0;
-	static char pg[48];
-	it[n++] = (typeof(it[0])){IC_UNDO, _("Sentido de lectura"), RV.rtl ? _("Derecha a izquierda (manga)") : _("Izquierda a derecha"), M_RTL};
-	if (RV.pages > 1) {
-		snprintf(pg, sizeof pg, _("%d de %d"), RV.page + 1, RV.pages);
-		it[n++] = (typeof(it[0])){IC_LIST, _("Ir a la página…"), pg, M_PAGE};
-	}
-	it[n++] = (typeof(it[0])){IC_CLOSE, _("Cerrar el documento"), NULL, M_CLOSE};
+	int it[3], n = 0;
+	it[n++] = M_RTL;
+	if (RV.pages > 1)
+		it[n++] = M_PAGE;
+	it[n++] = M_CLOSE;
 	if (g_krepeat & RK_DOWN)
 		RV.menu_sel = (RV.menu_sel + 1) % n, U.buttons = true;
 	if (g_krepeat & RK_UP)
 		RV.menu_sel = (RV.menu_sel + n - 1) % n, U.buttons = true;
 	if (RV.menu_sel >= n)
 		RV.menu_sel = n - 1;
-	const float W = RF_W, H = RF_H, RH = 40;
-	float a = RV.menu_anim, y0 = 34;
-	draw_rect(0, 0, W, H, col_alpha(0xF0181818, a));
-	text_draw_clip(RV.name, 12, 10, W - 24, TS_SUB, col_alpha(0xFFB0B0B0, a));
-	int run = -1;
-	bool hit = false;
-	for (int i = 0; i < n; i++) {
-		float y = y0 + i * RH;
-		bool sel = U.buttons && RV.menu_sel == i;
-		bool pr = tc.held && rf_in(&tc, 6, y, W - 12, RH);
-		draw_rrect(6, y + 1, W - 12, RH - 4, 10, col_alpha(sel || pr ? 0xFF3A3A3A : 0xFF2A2A2A, a));
-		u32 c = it[i].act == M_CLOSE ? T.danger : 0xFFE6E6E6;
-		draw_icon(it[i].ic, 24, y + RH / 2 - 1, 14, col_alpha(c, a));
-		if (it[i].v) {
-			text_draw_clip(it[i].t, 42, y + 4, W - 54, TS_BODY, col_alpha(c, a));
-			text_draw_clip(it[i].v, 42, y + 5 + text_lineh(TS_BODY), W - 54, TS_SUB, col_alpha(T.accent, a));
-		} else
-			text_draw_clip(it[i].t, 42, y + (RH - 2 - text_lineh(TS_BODY)) / 2, W - 54, TS_BODY, col_alpha(c, a));
-		if (rf_tap(&tc, 6, y, W - 12, RH))
-			run = i, RV.menu_sel = i, hit = true;
+	const char *lk[4], *lw[4];
+	int nl = rv_legend(lk, lw);
+	const float W = RF_W, H = RF_H, X = 6, SW = W - 12, IX = 14, IW = W - 28, LR = 18;
+	const u32 fg = 0xFFEBEBEB, dim = 0xFF8E8E93, red = col_hex(0xFF453A), acc = T.dark ? T.accent : col_hex(0x0A84FF);
+	float h = 18 + 14 + 24 + 12 + (RV.pages > 1 ? 38 : 0) + 32 + 16 + 14 + nl * LR + 8 + 12;
+	float a = ease_out_cubic(RV.menu_anim), y = H - h - 4 + (1 - a) * 30;
+	draw_rect(0, 0, W, H, col_alpha(0xA0000000, a));
+	draw_rrect(X, y, SW, h, 20, col_alpha(0xFF1C1C1E, a));
+	draw_rrect_outline(X, y, SW, h, 20, 1, col_alpha(0x1CFFFFFF, a));
+	draw_rrect(W / 2 - 18, y + 6, 36, 4, 2, col_alpha(0xFF48484A, a));
+	int run = -1, sel = U.buttons ? RV.menu_sel : -1;
+	float cy = y + 18;
+	// el sentido de lectura, como un control segmentado
+	text_draw(_("SENTIDO DE LECTURA"), IX + 4, cy, TS_CAPS, col_alpha(dim, a));
+	cy += 14;
+	{
+		const float hw = IW / 2;
+		const char *o[2] = {_("Izq. → der."), _("Manga ←")};
+		draw_rrect(IX, cy, IW, 24, 12, col_alpha(0xFF2C2C2E, a));
+		draw_rrect(IX + 2 + (RV.rtl ? hw : 0), cy + 2, hw - 4, 20, 10, col_alpha(0xFF4A4A4E, a));
+		for (int k = 0; k < 2; k++) {
+			bool on = (k == 1) == RV.rtl;
+			text_draw_center_clip(o[k], IX + k * hw + hw / 2, cy + 12 - text_lineh(TS_SUB) / 2, hw - 8, TS_SUB, col_alpha(on ? 0xFFFFFFFF : dim, a));
+			if (rf_tap(&tc, IX + k * hw, cy - 4, hw, 32))
+				RV.rtl = k == 1;
+		}
+		if (sel == 0)
+			draw_rrect_outline(IX - 3, cy - 3, IW + 6, 30, 15, 2, acc);
+		if (sel == 0 && (g_kdown & (RK_LEFT | RK_RIGHT)))
+			RV.rtl = !RV.rtl;
+		cy += 24 + 12;
 	}
-	if (g_kdown & KEY_A)
-		run = RV.menu_sel;
-	// los controles
-	const char *lg[5];
-	int nl = rv_legend(lg);
-	float lh = text_lineh(TS_SUB) + 3, ly = H - nl * lh - 10;
-	text_draw(_("Controles"), 12, ly - lh - 4, TS_SUB, col_alpha(0xFFE0E0E0, a));
-	for (int i = 0; i < nl; i++)
-		text_draw_clip(lg[i], 12, ly + i * lh, W - 24, TS_SUB, col_alpha(0xFF9A9A9A, a));
+	for (int i = 1; i < n; i++) {
+		if (it[i] == M_PAGE) { // ir a una página
+			bool pr = tc.held && rf_in(&tc, IX, cy, IW, 34);
+			if (pr || sel == i)
+				draw_rrect(IX, cy, IW, 34, 10, col_alpha(0xFF2C2C2E, a));
+			if (sel == i)
+				draw_rrect_outline(IX, cy, IW, 34, 10, 2, acc);
+			draw_icon(IC_LIST, IX + 12, cy + 17, 13, col_alpha(fg, a));
+			text_draw_clip(_("Ir a la página…"), IX + 28, cy + 17 - text_lineh(TS_BODY) / 2, IW - 110, TS_BODY, col_alpha(fg, a));
+			char pg[32];
+			snprintf(pg, sizeof pg, _("%d de %d"), RV.page + 1, RV.pages);
+			text_draw_right(pg, IX + IW - 22, cy + 17 - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(dim, a));
+			draw_icon(IC_CHEV_RIGHT, IX + IW - 10, cy + 17, 10, col_alpha(dim, a));
+			if (rf_tap(&tc, IX, cy, IW, 34))
+				run = M_PAGE;
+			cy += 38;
+		} else { // cerrar el documento, en rojo
+			bool pr = tc.held && rf_in(&tc, IX, cy, IW, 32);
+			draw_rrect(IX, cy, IW, 32, 13, col_alpha(red, (pr ? 0.30f : 0.16f) * a));
+			draw_rrect_outline(IX, cy, IW, 32, 13, 1, col_alpha(red, 0.32f * a));
+			if (sel == i)
+				draw_rrect_outline(IX - 3, cy - 3, IW + 6, 38, 15, 2, acc);
+			text_draw_center_clip(_("Cerrar el documento"), W / 2, cy + 16 - text_lineh(TS_BODY) / 2, IW - 16, TS_BODY, col_alpha(red, a));
+			if (rf_tap(&tc, IX, cy, IW, 32))
+				run = M_CLOSE;
+			cy += 32 + 16;
+		}
+	}
+	// los controles, en su tarjeta
+	text_draw(_("CONTROLES"), IX + 4, cy, TS_CAPS, col_alpha(dim, a));
+	cy += 14;
+	draw_rrect(IX, cy, IW, nl * LR + 8, 12, col_alpha(0xFF2C2C2E, a));
+	for (int i = 0; i < nl; i++) {
+		float ry = cy + 4 + i * LR + (LR - text_lineh(TS_SUB)) / 2;
+		text_draw_clip(lk[i], IX + 10, ry, IW / 2, TS_SUB, col_alpha(fg, a));
+		text_draw_right(lw[i], IX + IW - 10, ry, TS_SUB, col_alpha(dim, a));
+	}
+	if ((g_kdown & KEY_A) && sel > 0)
+		run = it[sel];
+	else if ((g_kdown & KEY_A) && sel == 0)
+		RV.rtl = !RV.rtl;
 	g_kdown &= ~(KEY_A | KEY_X | KEY_START);
-	if ((tc.up && !tc.drag && !hit) || (g_kdown & KEY_B)) { // tocar fuera de una opción (o B): se cierra
+	if ((tc.up && !tc.drag && tc.sy < y) || (g_kdown & KEY_B)) { // tocar fuera de la hoja (o B): se cierra
 		g_kdown &= ~KEY_B;
 		RV.menu = false;
 		return;
 	}
 	if (run < 0)
 		return;
-	switch (it[run].act) {
-	case M_RTL: RV.rtl = !RV.rtl; break;
+	switch (run) {
 	case M_PAGE: RV.menu = false, RV.want_page = true; break;
 	default: rv_exit_doc();
 	}
