@@ -3892,4 +3892,37 @@ TR = {
     'Cómo se ven los iconos del inicio: en grafito, con su color, en blanco y negro o todos en azul.':
         ('How the home screen icons look: graphite, in their own colors, black and white, or all in blue.',
          'ホーム画面のアイコンの見た目：グラファイト、アプリごとの色、白黒、すべて青から選べます。'),
+    'Descarga':
+        ('Download',
+         'ダウンロード'),
+    'Descargado · %s':
+        ('Downloaded · %s',
+         'ダウンロード完了 · %s'),
+    'Sin conexión: se reintentará':
+        ('No connection: it will retry',
+         '接続なし：再試行します'),
+    'No se descargó':
+        ("Couldn't download",
+         'ダウンロードできませんでした'),
+    'Guardado en %s':
+        ('Saved to %s',
+         '%s に保存しました'),
+    'Puedes seguir usando i3DS':
+        ('You can keep using i3DS',
+         'i3DSをそのまま使えます'),
+    'Minimízala y seguirá descargándose en Descargas. Se guarda en %s.':
+        ('Minimize it and it keeps downloading in Downloads. It is saved to %s.',
+         '最小化してもダウンロードで続きます。保存先：%s'),
+    'Minimizar':
+        ('Minimize',
+         '最小化'),
+    'La descarga sigue en Descargas':
+        ('The download continues in Downloads',
+         'ダウンロードは「ダウンロード」で続きます'),
+    'Descarga cancelada':
+        ('Download canceled',
+         'ダウンロードをキャンセルしました'),
+    'Ver la descarga':
+        ('View download',
+         'ダウンロードを表示'),
 }

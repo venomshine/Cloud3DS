@@ -2376,6 +2376,238 @@ static bool rv_is_open(void);
 static u32 ap_col(int i);
 static void ap_icon_body(int style, int i, float x, float y, float s, float a);
 
+// ---- la pantalla de descarga, como en 3dsDL: una sola barra, sea lo que sea lo que baja. Se puede minimizar (sigue en
+// segundo plano y se vuelve a abrir desde Descargas). Al acabar, si es un CIA, la consola pregunta si instalarlo y la
+// instalación va aparte, con su propia pantalla y su barra; si no, se dice dónde quedó
+static const char *dl_err_text(const char *e);
+static struct {
+	bool open;     // en pantalla
+	bool res;      // enseñando cómo acabó (no era un CIA, o falló)
+	u32 id;        // cuál
+	u32 auto_id;   // la última que se abrió sola (una vez por descarga)
+	float anim;
+	DlItem d;      // lo último que se sabe de ella
+	u32 rev;
+	u64 t0;        // cuándo se abrió (para el tiempo)
+	u64 secs;      // lo que tardó
+	int gen;       // el nombre y el icono del CIA, en cuanto pasan por la red
+	bool has_icon;
+	Texture icon;
+	char title[64];
+} DW;
+
+static void dw_show(const DlItem *d)
+{
+	DW.open = true, DW.res = false;
+	DW.id = d->id, DW.d = *d;
+	DW.rev = ~dl_rev(), DW.t0 = util_ms(), DW.secs = 0;
+	DW.gen = -1, DW.has_icon = false, DW.title[0] = 0;
+}
+
+static bool dw_retrying(const DlItem *d)
+{
+	return d->st == DL_FAIL && d->tries < DL_RETRIES && (!strcmp(d->err, "offline") || !strcmp(d->err, "net"));
+}
+
+// cada vuelta: la que empieza (pedida desde la consola) se abre sola; la que está en pantalla, al día
+static void dw_poll(void)
+{
+	DW.anim = approach(DW.anim, DW.open && !guard_on() ? 1 : 0, g_a11y.reduce_motion ? 40 : 10);
+	u32 r = dl_rev();
+	if (r == DW.rev)
+		return;
+	DW.rev = r;
+	static DlItem it[DL_MAX];
+	int n = dl_list(it, DL_MAX);
+	for (int i = 0; i < n && !DW.open; i++)
+		if (it[i].st == DL_RUN && (it[i].after & DLA_STREAM) && it[i].id > DW.auto_id) {
+			DW.auto_id = it[i].id;
+			dw_show(&it[i]);
+			DW.rev = r;
+		}
+	if (!DW.open || DW.res)
+		return;
+	const DlItem *d = NULL;
+	for (int i = 0; i < n && !d; i++)
+		if (it[i].id == DW.id)
+			d = &it[i];
+	if (!d || d->st == DL_CANCELED) { // quitada o cancelada
+		DW.open = false;
+		return;
+	}
+	DW.d = *d;
+	if (d->st == DL_DONE) {
+		DW.secs = (util_ms() - DW.t0) / 1000;
+		if (d->after_done && (d->after & DLA_INSTALL) && !d->err[0]) // era un CIA: ahora la consola pregunta si instalarlo
+			DW.open = false;
+		else
+			DW.res = true;
+	} else if (d->st == DL_FAIL && !dw_retrying(d))
+		DW.res = true;
+}
+
+// el nombre: el del CIA (en cuanto se sabe), el del archivo o el del servidor
+static const char *dw_name(void)
+{
+	return DW.title[0] ? DW.title : DW.d.name[0] ? DW.d.name : DW.d.host;
+}
+
+static void dw_top(void)
+{
+	float a = ease_out_cubic(DW.anim);
+	draw_rect(0, 0, TOP_W, SCR_H, DW.anim > 0.99f ? T.bg : col_alpha(T.bg, a));
+	const DlItem *d = &DW.d;
+	const float cx = TOP_W / 2, lh = text_lineh(TS_SUB), lt = text_lineh(TS_TITLE);
+	static InsReq si;
+	int gen = 0;
+	if ((d->after & DLA_STREAM) && ins_stream_info(&si, &gen) && gen != DW.gen) { // si es un CIA, su nombre y su icono
+		DW.gen = gen;
+		if (si.title[0])
+			util_strlcpy(DW.title, si.title, sizeof DW.title);
+		if (si.has_icon)
+			DW.has_icon = tex_from_rgb565(&DW.icon, si.icon, 48, 48);
+	}
+	if (DW.res) { // cómo acabó: el icono con su marca, el nombre y dónde quedó (o por qué no)
+		bool ok = d->st == DL_DONE;
+		text_draw(_("Descarga"), 14, 8, TS_SUB, col_alpha(T.text2, a));
+		const float S = 76, ix = cx - S / 2, iy = 40;
+		un_icon(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
+		float bx = ix + S - 6, by = iy + S - 6;
+		draw_circle(bx, by, 15, col_alpha(T.bg, a));
+		draw_circle(bx, by, 12, col_alpha(ok ? T.fill_ok : T.fill_danger, a));
+		draw_icon(ok ? IC_CHECK : IC_CLOSE, bx, by, 14, col_alpha(0xFFFFFFFF, a));
+		un_title(dw_name(), cx, iy + S + 14, a);
+		char l[160], sz[24];
+		util_fmt_size(sz, sizeof sz, d->total);
+		if (ok)
+			snprintf(l, sizeof l, _("Descargado · %s"), sz);
+		else
+			util_strlcpy(l, dl_err_text(d->err), sizeof l);
+		wrap_center(l, cx, iy + S + 18 + lt, TOP_W - 60, TS_SUB, 2, col_alpha(ok ? T.ok : T.danger, a));
+		if (ok && DW.secs) {
+			char t[48];
+			snprintf(t, sizeof t, _("Tardó %d:%02d"), (int)(DW.secs / 60), (int)(DW.secs % 60));
+			text_draw_center(t, cx, SCR_H - 24, TS_SUB, col_alpha(T.text3, a));
+		}
+		return;
+	}
+	// arriba, cómo va; luego el icono con su anillo, el nombre, de dónde viene, la barra y la velocidad
+	const char *label = d->st == DL_PAUSED ? _("En pausa") : d->st == DL_QUEUED ? _("En cola") : dw_retrying(d) ? _("Sin conexión: se reintentará") : _("Descargando");
+	text_draw(label, 14, 8, TS_SUB, col_alpha(T.text2, a));
+	char el[24];
+	u64 s = (util_ms() - DW.t0) / 1000;
+	snprintf(el, sizeof el, "%llu:%02llu", (unsigned long long)(s / 60), (unsigned long long)(s % 60));
+	text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
+	const float ry = SCR_H - 8 - lh, ly = ry - 2 - lh, by = ly - 10;
+	const float y0 = 14 + lh, room = by - 10 - y0 - (8 + lt + 4 + lh);
+	const float S = clampf(room, 44, 76), ix = cx - S / 2, iy = y0 + fmaxf(0, room - S) / 2; // (centrado en lo que sobra)
+	un_icon(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
+	static float shown;
+	float f = d->total ? clampf((float)((double)d->done / d->total), 0, 1) : 0;
+	un_ease(&shown, f);
+	draw_rrect(ix, iy, S, S, S * 0.23f, col_alpha(0xFF000000, 0.5f * a));
+	float rcy = iy + S / 2, rr = S * 0.26f;
+	draw_ring(cx, rcy, rr, 3.5f, col_alpha(0xFFFFFFFF, 0.35f * a));
+	if (d->total)
+		draw_arc(cx, rcy, rr, 3.5f, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * fmaxf(0.02f, shown), col_alpha(0xFFFFFFFF, a));
+	else if (d->st == DL_RUN)
+		un_spinner(cx, rcy, rr * 0.7f, 0xFFFFFFFF, a);
+	un_title(dw_name(), cx, iy + S + 8, a);
+	char from[96];
+	snprintf(from, sizeof from, _("de %s"), d->host);
+	text_draw_center_clip(from, cx, iy + S + 8 + lt + 4, TOP_W - 60, TS_SUB, col_alpha(T.text2, a));
+	float bw = 300, bx = cx - bw / 2;
+	draw_rrect(bx, by, bw, 6, 3, col_alpha(T.surface2, a));
+	if (d->total)
+		draw_rrect(bx, by, fmaxf(6, bw * shown), 6, 3, col_alpha(d->st == DL_RUN ? T.accent : T.text3, a));
+	char l[120], r[64], d1[24], d2[24], pc[16] = "";
+	util_fmt_size(d1, sizeof d1, d->done), util_fmt_size(d2, sizeof d2, d->total);
+	if (d->total) {
+		snprintf(l, sizeof l, _("%s de %s"), d1, d2);
+		snprintf(pc, sizeof pc, "%d %%", (int)(f * 100));
+	} else
+		util_strlcpy(l, d->done ? d1 : _("Preparando…"), sizeof l);
+	float pw = pc[0] ? text_width(pc, TS_SUB) : 0;
+	text_draw_clip(l, bx, ly, bw - pw - 10, TS_SUB, col_alpha(T.text, a));
+	if (pc[0])
+		text_draw_right(pc, bx + bw, ly, TS_SUB, col_alpha(T.text, a));
+	r[0] = 0;
+	if (d->st == DL_RUN)
+		un_rate(d->done, d->total, r, sizeof r);
+	if (r[0])
+		text_draw_center_clip(r, cx, ry, bw, TS_SUB, col_alpha(T.text3, a));
+}
+
+// abajo: dónde se guarda, y Minimizar o Cancelar; al acabar, el resultado
+static void dw_card(void)
+{
+	if (DW.anim < 0.01f)
+		return;
+	float a = ease_out_cubic(DW.anim);
+	draw_rect(0, 0, BOT_W, SCR_H, DW.anim > 0.99f ? T.bg : col_alpha(T.bg, a * 0.93f));
+	const float cx = BOT_W / 2, lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
+	const DlItem *d = &DW.d;
+	if (DW.res) {
+		bool ok = d->st == DL_DONE;
+		draw_circle(cx, 60, 26, col_alpha(ok ? T.fill_ok : T.fill_danger, a));
+		draw_icon(ok ? IC_CHECK : IC_CLOSE, cx, 60, 26, col_alpha(0xFFFFFFFF, a));
+		text_draw_center(ok ? _("Descargado") : _("No se descargó"), cx, 98, TS_TITLE, col_alpha(T.text, a));
+		char m[300];
+		if (ok)
+			snprintf(m, sizeof m, _("Guardado en %s"), d->path[0] ? d->path : d->dir);
+		else
+			util_strlcpy(m, dl_err_text(d->err), sizeof m);
+		wrap_center(m, cx, 98 + lt + 4, BOT_W - 40, TS_BODY, 3, col_alpha(T.text2, a));
+		if (ok)
+			un_button(GLYPH_A, _("Aceptar"), T.on_fill, T.fill, U.buttons, a);
+		else {
+			un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Cerrar"), T.text, T.surface2, false, a);
+			un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_A, _("Reintentar"), T.on_fill, T.fill, U.buttons, a);
+		}
+		return;
+	}
+	float bottom = UN_BY - 10;
+	float icy = clampf(bottom - 3 * lb - lt - 4 - 36 - 26, 30, 54);
+	draw_circle(cx, icy, 26, col_alpha(T.accent, 0.14f * a));
+	draw_icon(IC_DOWNLOAD, cx, icy, 26, col_alpha(T.accent, a));
+	float ty = icy + 36;
+	text_draw_center(_("Puedes seguir usando i3DS"), cx, ty, TS_TITLE, col_alpha(T.text, a));
+	char m[300];
+	snprintf(m, sizeof m, _("Minimízala y seguirá descargándose en Descargas. Se guarda en %s."), d->dir);
+	int ml = (int)((bottom - (ty + lt + 4)) / lb);
+	wrap_center(m, cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
+	un_button_at(UN_BX, UN_B2W, GLYPH_B, _("Minimizar"), T.text, T.surface2, false, a);
+	un_button_at(UN_BX + UN_B2W + 10, UN_B2W, GLYPH_X, _("Cancelar"), T.danger, col_alpha(T.danger, 0.16f), false, a);
+}
+
+static bool dw_input(void)
+{
+	if (!DW.open || guard_on() || g_dialog.open || U.ins_pend)
+		return false;
+	bool tap = g_touch.up && !g_touch.drag;
+	bool tap_l = tap && touch_in(UN_BX, UN_BY, UN_B2W, UN_BH), tap_r = tap && touch_in(UN_BX + UN_B2W + 10, UN_BY, UN_B2W, UN_BH);
+	if (DW.res) {
+		if (DW.d.st == DL_DONE) {
+			if ((g_kdown & (KEY_A | KEY_B)) || (tap && touch_in(UN_BX, UN_BY, UN_BW, UN_BH)))
+				DW.open = false;
+		} else if ((g_kdown & KEY_A) || tap_r) { // otra vez, en la misma pantalla
+			dl_op(DW.id, DL_RESUME);
+			DW.res = false, DW.t0 = util_ms(), DW.rev = ~dl_rev();
+		} else if ((g_kdown & KEY_B) || tap_l)
+			DW.open = false;
+	} else if ((g_kdown & KEY_B) || tap_l) {
+		DW.open = false;
+		toast_icon(_("La descarga sigue en Descargas"), IC_DOWNLOAD, T.accent);
+	} else if ((g_kdown & KEY_X) || tap_r) {
+		dl_op(DW.id, DL_CANCEL);
+		DW.open = false;
+		toast_icon(_("Descarga cancelada"), IC_CLOSE, T.text2);
+	}
+	g_kdown = g_kheld = g_krepeat = 0;
+	memset(&g_touch, 0, sizeof g_touch);
+	return true;
+}
+
 static void soon_top(void);
 static void soon_bottom(void);
 static void draw_top(void)
@@ -2387,6 +2619,11 @@ static void draw_top(void)
 	}
 	if (UN.anim > 0.99f || un_screen()) { // instalando o borrando (o su resultado): solo esa pantalla (lo de debajo podría esperar a la SD)
 		un_top();
+		return;
+	}
+	if (DW.anim > 0.99f) { // descargando (sin minimizar): su pantalla
+		dw_top();
+		toast_draw_top();
 		return;
 	}
 	if (U.soon) { // el navegador, próximamente
@@ -2423,6 +2660,8 @@ static void draw_top(void)
 	}
 	if (hm_is_open()) { // el inicio por aplicaciones
 		hm_top();
+		if (DW.anim > 0.01f)
+			dw_top();
 		if (UN.anim > 0.01f)
 			un_top();
 		if (U.fade > 0) {
@@ -2482,6 +2721,8 @@ static void draw_top(void)
 			app_idle_top(IC_DEVICES, _("Dispositivos"), _("Elige un dispositivo para ver su información y sus permisos."));
 	} else
 		activity_top();
+	if (DW.anim > 0.01f)
+		dw_top();
 	if (UN.anim > 0.01f)
 		un_top();
 	toast_draw_top();
@@ -7262,13 +7503,15 @@ static void ds_draw(void)
 	IconId ic[6] = {0};
 	const char *lab[6] = {0};
 	u32 col[6] = {0};
-	enum { A_PAUSE, A_RESUME, A_CANCEL, A_REMOVE, A_INSTALL, A_UNZIP, A_FOLDER, A_INSECURE };
+	enum { A_PAUSE, A_RESUME, A_CANCEL, A_REMOVE, A_INSTALL, A_UNZIP, A_FOLDER, A_INSECURE, A_VIEW };
 	if (d) {
 		size_t l = strlen(d->name);
 		bool isdir;
 		u64 fsz;
 		bool there = d->st == DL_DONE && d->path[0] && fsx_stat(d->path, &isdir, &fsz) == 0; // pudo borrarse (rechazar la instalación lo borra)
 		bool cia = there && ((l > 4 && !strcasecmp(d->name + l - 4, ".cia")) || (l > 5 && !strcasecmp(d->name + l - 5, ".zcia"))), zip = there && l > 4 && !strcasecmp(d->name + l - 4, ".zip");
+		if (d->st == DL_RUN || d->st == DL_QUEUED || d->st == DL_PAUSED) // (la pantalla de descarga, otra vez)
+			acts[n] = A_VIEW, ic[n] = IC_DOWNLOAD, lab[n] = _("Ver la descarga"), col[n++] = T.accent;
 		if (d->st == DL_RUN)
 			acts[n] = A_PAUSE, ic[n] = IC_CLOCK, lab[n] = _("Pausar"), col[n++] = T.text;
 		if (d->st == DL_PAUSED || d->st == DL_FAIL)
@@ -7291,6 +7534,10 @@ static void ds_draw(void)
 		return;
 	switch (acts[r]) {
 	case A_PAUSE: dl_op(d->id, DL_PAUSE); break;
+	case A_VIEW:
+		DS.open = false;
+		dw_show(d);
+		break;
 	case A_INSECURE:
 		U.dlg_arg = (int)d->id;
 		dialog_open(DLG_DLINSECURE, _("¿Descargar sin comprobar el certificado?"),
@@ -14130,6 +14377,7 @@ static void hm_bottom(void)
 		hm_launch(hm_app(HM.sel));
 	music_sheet();
 	qrs_draw();
+	dw_card();
 	install_card();
 	un_card();
 	dialog_draw();
@@ -15683,6 +15931,11 @@ static void draw_bottom(void)
 		un_card();
 		return;
 	}
+	if (DW.anim > 0.99f) {
+		dw_card();
+		dialog_draw();
+		return;
+	}
 	if (U.soon) {
 		soon_bottom();
 		return;
@@ -15813,6 +16066,7 @@ static void draw_bottom(void)
 	music_sheet();
 	qa_draw();
 	qrs_draw();
+	dw_card();
 	install_card();
 	un_card();
 	dialog_draw();
@@ -16188,6 +16442,7 @@ static void update(void)
 		return;
 	}
 	un_poll();
+	dw_poll();
 	tl_poll();
 	static bool home_blocked, was_g;
 	bool g = guard_on();
@@ -16214,6 +16469,8 @@ static void update(void)
 		memset(&g_touch, 0, sizeof g_touch);
 		return;
 	}
+	if (dw_input()) // la pantalla de descarga: Minimizar, Cancelar o Aceptar
+		return;
 	if (U.fade > 0)
 		U.fade = fmaxf(0, U.fade - g_dt * 3.5f);
 	// la ventana del QR no se queda: en cuanto se hace otra cosa, vuelve a la tira

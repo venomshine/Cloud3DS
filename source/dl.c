@@ -1744,28 +1744,17 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	util_strlcpy(url, ce ? ce : url0, sizeof url);
 	curl_easy_cleanup(c);
 	u64 total = j->snap->total;
-	if (j->smode == SM_PROBE) { // (pedido desde la consola: un CIA se instala mientras baja, en orden; lo demás, partido)
+	if (j->smode == SM_PROBE) { // (pedido desde la consola: lo que puede ser un CIA se mira al acabar, por si se instala)
 		char nm[256];
 		util_strlcpy(nm, j->cd_name, sizeof nm);
 		if (!nm[0])
 			name_from_url(url, nm, sizeof nm);
 		const char *dot = strrchr(nm, '.');
 		if (!dot || !strcasecmp(dot, ".cia") || strlen(dot) > 6) {
-			/* Como 3dsDL: si el servidor acepta rangos y cabe en la SD, se baja en varias conexiones y luego se instala
-			 * desde la SD en trozos grandes (escribir en AM dentro de la descarga, con una sola conexión, no pasaba de
-			 * 1 MB/s). Si no se puede partir o no cabe, se instala mientras baja, como antes */
-			u64 fr = 0, tot = 0;
-			bool fits = fsx_space(&fr, &tot) && fr > total + 4u * 1024 * 1024;
-			if (pr == CURLE_OK && j->status == 206 && total >= PAR_MIN && total <= DL_MAX_FILE && fits) {
-				util_log("dl: «%s» puede ser un CIA: en varias conexiones a la SD y luego se instala", nm);
-				j->autoins = true;
-				ins_info_reset();
-				ins_fetch_set(true); // (la pantalla de instalación, desde ya; dl_thread la quita al acabar)
-			} else {
-				util_log("dl: «%s» puede ser un CIA: una conexión, instalándolo mientras baja", nm);
-				j->status = 0, j->snap->total = 0;
-				return false;
-			}
+			/* Como 3dsDL: primero se descarga, sea lo que sea (en varias conexiones si se puede), y al acabar, si es
+			 * un CIA, la consola pregunta si instalarlo. Ya no se instala mientras baja: no se sabía aún si era una app */
+			util_log("dl: «%s» puede ser un CIA: a la SD, y al acabar se pregunta", nm);
+			j->autoins = true;
 		}
 	}
 	if (pr != CURLE_OK || j->status != 206 || total < PAR_MIN) {
@@ -1916,6 +1905,8 @@ static void run(DlItem *s)
 	// pedido desde la consola, sin suma que comprobar y desde el principio: un .cia se instala mientras baja
 	if ((s->after & DLA_STREAM) && (s->after & DLA_INSTALL) && !s->hash[0] && !j.base)
 		j.smode = SM_PROBE;
+	if (s->after & DLA_STREAM) // (su nombre y su icono, si es un CIA, para la pantalla de descarga)
+		ins_info_reset();
 	state_lock();
 	j.xid = xfer_begin(XF_FETCH, s->name[0] ? s->name : s->host, s->host, s->total);
 	state_unlock();
@@ -1928,6 +1919,8 @@ static void run(DlItem *s)
 	char eff[1024] = "";
 	// grande, desde el principio y para guardar (no para instalar mientras baja): en varias conexiones si se puede
 	bool par = !j.base && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
+	if (!par && j.smode == SM_PROBE) // (con una conexión, igual: a la SD, y al acabar se mira si es un CIA)
+		j.smode = SM_FILE, j.autoins = true;
 	// las descargas, como en FBI: sin comprobar el certificado (muchas consolas no aceptan los de algunos servidores y
 	// la descarga no empezaba). Las peticiones con la sesión de OneDrive (dl_request) sí lo comprueban
 	int hr = par ? HC_OK : hc_ready ? hc_body(&j, url, false, &code, eff, sizeof eff) : HC_NOCONN;
@@ -2065,10 +2058,8 @@ static void run(DlItem *s)
 			if (s->hash_ok != 0 && (s->after & DLA_INSTALL) && cia && strlen(s->path) < 256) {
 				char err[24] = "";
 				int iid = ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err);
-				if (iid < 0)
+				if (iid < 0) // (si no, queda pendiente: la consola pregunta si instalarlo, como 3dsDL)
 					util_strlcpy(s->err, err, sizeof s->err);
-				else if (j.autoins) // pedido aquí: se instala ya, sin preguntar otra vez, y el .cia se borra al acabar
-					ins_decide(iid, INS_ACCEPT_DEL);
 				s->after_done = true;
 			} else if (s->hash_ok != 0 && (s->after & DLA_UNZIP) && zip) {
 				for (int k = 0; k < 600 && !D.quit; k++) { // si hay otro ZIP en marcha, se espera a que acabe

@@ -19,7 +19,7 @@
 
 enum { DL_QUEUED, DL_RUN, DL_PAUSED, DL_DONE, DL_FAIL, DL_CANCELED };
 enum { DLA_NONE = 0, DLA_INSTALL = 1, DLA_UNZIP = 2, DLA_STREAM = 4 }; /* se pueden juntar: lo que toque según sea .cia o .zip.
- * DLA_STREAM (solo pedido desde la propia consola): un .cia se instala mientras baja, sin guardarlo */
+ * DLA_STREAM: pedido desde la propia consola (su pantalla de descarga; al acabar, si es un CIA, se pregunta si instalarlo) */
 enum { DL_PAUSE, DL_RESUME, DL_CANCEL, DL_REMOVE, DL_INSECURE };
 
 typedef struct {
