@@ -227,6 +227,11 @@ static void parse_ua(const char *ua, char *name, size_t n, int *kind)
 {
 	const char *os = "Navegador";
 	*kind = 1;
+	if (strstr(ua, "i3DS-Console")) { // otra 3DS con i3DS, desde Conectar
+		util_strlcpy(name, "Nintendo 3DS", n);
+		*kind = 3;
+		return;
+	}
 	if (strstr(ua, "iPhone"))
 		os = "iPhone", *kind = 0;
 	else if (strstr(ua, "iPad"))
@@ -420,7 +425,21 @@ static int add_dev(const char *ua, const char *ip)
 {
 	int slot = -1;
 	u64 oldest = ~0ull;
-	for (int i = 0; i < MAX_DEVICES; i++) {
+	/* otra 3DS (Conectar): viene con su nombre; si ya estaba, se reutiliza su sitio */
+	char cname[48] = "";
+	bool again = false;
+	const char *cn = strstr(ua, "i3DS-Console") ? strstr(ua, "console=") : NULL;
+	if (cn) {
+		cn += 8;
+		size_t l = strcspn(cn, ")");
+		snprintf(cname, sizeof cname, "%.*s", (int)(l < sizeof cname ? l : sizeof cname - 1), cn);
+		for (int i = 0; cname[0] && i < MAX_DEVICES; i++)
+			if (G.dev[i].used && G.dev[i].kind == 3 && strcmp(G.dev[i].name, cname) == 0) {
+				slot = i, again = true;
+				break;
+			}
+	}
+	for (int i = 0; !again && i < MAX_DEVICES; i++) {
 		if (!G.dev[i].used) {
 			slot = i;
 			break;
@@ -436,6 +455,10 @@ static int add_dev(const char *ua, const char *ip)
 	util_rand_hex(d->token, 32);
 	parse_ua(ua, d->model, sizeof d->model, &d->kind);
 	util_strlcpy(d->name, d->model, sizeof d->name); /* hasta que se encuentre su nombre en la red */
+	if (cname[0]) {
+		util_strlcpy(d->name, cname, sizeof d->name);
+		d->named = NAME_FOUND;
+	}
 	util_strlcpy(d->ip, ip, sizeof d->ip);
 	d->created = d->last_seen = util_unix_now();
 	d->last_ms = util_ms();

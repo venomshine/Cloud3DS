@@ -31,6 +31,7 @@
 #include "reader.h"
 #include "mlib.h"
 #include "share.h"
+#include "otra3ds.h"
 #include "live.h"
 #include "titles.h"
 #include "remote.h"
@@ -363,7 +364,7 @@ static void ev_info(const Event *e, char *title, size_t tn, char *sub, size_t sn
 
 static IconId dev_icon(const Device *d)
 {
-	return d->kind == 0 ? IC_PHONE : d->kind == 2 ? IC_TABLET : IC_LAPTOP;
+	return d->kind == 0 ? IC_PHONE : d->kind == 2 ? IC_TABLET : d->kind == 3 ? IC_3DS : IC_LAPTOP;
 }
 
 // lista de dispositivos: los conectados primero
@@ -1900,6 +1901,10 @@ static bool device_top(float a);
 
 static bool qrs_is_open(void);
 static void qr_top(void);
+static bool ox_is_open(void); // (Conectar: abrir otra 3DS)
+static void ox_top(void);
+static void ox_bottom(void);
+static void ox_qr_bottom(void);
 
 // ------------------------------------------------------------ desinstalar (en un hilo)
 // AM_DeleteTitle no dice cuánto lleva: se enseñan las partes (juego, actualización, DLC) con la que
@@ -3160,6 +3165,8 @@ static void draw_top(void)
 		update_top();
 	else if (U.ins_pend)
 		install_top(1);
+	else if (U.app == AP_CONNECT && ox_is_open())
+		ox_top();
 	else if (U.app == AP_CONNECT) {
 		const Xfer *xs[1];
 		bool busy = visible_xfers(xs, 1) > 0;
@@ -3791,12 +3798,18 @@ static void qrs_open(void);
 
 // Conectar: el inicio y sus secciones (Actividad · Dispositivos), también con L y R
 static int segmented(float x, float y, float w, float h, const char *const *opts, int n, int cur, bool focus);
+static float f_hpill(float rx, const char *t, IconId ic, bool has_ic, u32 fg, u32 bg, bool *hit);
+static void ox_open(void);
 static void conn_header(void)
 {
 	tab_header_w("", false, 0);
+	bool ot; // a la derecha, con el logo de la app: abrir otra 3DS
+	f_hpill(BOT_W - 8, NULL, IC_3DS, true, T.text, 0, &ot);
+	if (ot)
+		ox_open();
 	const char *opts[2] = {_("Actividad"), _("Dispositivos")};
 	int cur = U.tab == TAB_DEVICES;
-	const float x = 40, y = 5, w = 168, h = 22, sw = w / 2;
+	const float w = 168, x = (BOT_W - w) / 2, y = 5, h = 22, sw = w / 2;
 	draw_rrect(x, y, w, h, h / 2, T.dark ? T.surface2 : col_hex(0xE5E5EA));
 	for (int k = 0; k < 2; k++) {
 		float sx = x + k * sw;
@@ -3829,8 +3842,8 @@ static void conn_activity(void)
 		return;
 	}
 	conn_header();
-	if (V.hist_n) { // borrar la actividad: arriba a la derecha (también con Y)
-		float cx = BOT_W - 24, cy = 16;
+	if (V.hist_n) { // borrar la actividad: arriba a la derecha, junto al botón de la otra consola (también con Y)
+		float cx = BOT_W - 8 - 26 - 6 - 13, cy = 16;
 		bool p = touch_in(cx - 14, cy - 14, 28, 28);
 		draw_circle(cx, cy, 12, p ? col_alpha(T.danger, 0.30f) : col_alpha(T.danger, 0.14f));
 		draw_icon(IC_TRASH, cx, cy, 13, T.danger);
@@ -4191,7 +4204,19 @@ static void conn_devices(void)
 			draw_circle(CX + 35, y + 31, 4, T.ok);
 		}
 		char sub[128], when[24];
-		if (on)
+		if (on && d->kind == 3) { // otra 3DS dentro de esta (desde su Conectar): qué hace
+			util_strlcpy(sub, _("Viendo tu SD"), sizeof sub);
+			for (int k = 0; k < MAX_XFERS; k++) {
+				const Xfer *x = &V.xfers[k];
+				if (x->st == XS_RUNNING && (x->kind == XF_DOWNLOAD || x->kind == XF_UPLOAD) && !strcmp(x->device, d->name)) {
+					char w[96];
+					snprintf(w, sizeof w, x->kind == XF_DOWNLOAD ? _("Trayendo %s") : _("Enviándote %s"), x->name);
+					util_strlcpy(sub + strlen(sub), " · ", sizeof sub - strlen(sub));
+					util_strlcpy(sub + strlen(sub), w, sizeof sub - strlen(sub));
+					break;
+				}
+			}
+		} else if (on)
 			snprintf(sub, sizeof sub, d->ip[0] ? "%s · %s" : "%s", _("Conectado"), d->ip);
 		else if (d->last_seen) {
 			util_fmt_when(when, sizeof when, d->last_seen);
@@ -6863,6 +6888,7 @@ static struct {
 	Texture tex;
 	float flash;
 	char dest[512];
+	bool ox;             // leyendo el código de otra 3DS (Conectar): lo leído va a la otra 3DS, no a Descargas
 } QRS;
 
 static bool qrs_is_open(void)
@@ -6902,6 +6928,7 @@ static void qrs_close(void)
 	free(QRS.px);
 	QRS.px = NULL;
 	QRS.open = false;
+	QRS.ox = false;
 }
 
 // lo leído: los enlaces que traiga (separados por espacios o líneas)
@@ -6973,7 +7000,7 @@ static void qr_top(void)
 	QRS.flash = approach(QRS.flash, QRS.st == 1 ? 1 : 0, 8);
 	draw_rrect_outline(x0, y0, S, S, 20, 2 + QRS.flash, col_lerp(0xFFFFFFFF, T.ok, QRS.flash));
 	const char *msg = cs == QRC_FAIL ? _("No se pudo abrir la cámara") : cs == QRC_STARTING ? _("Abriendo la cámara…")
-	                : QRS.st == 1 ? _("Código leído") : _("Apunta la cámara al código QR");
+	                : QRS.st == 1 ? _("Código leído") : QRS.ox ? _("Apunta a su código") : _("Apunta la cámara al código QR");
 	bool ok = QRS.st == 1;
 	float mw = text_width(msg, TS_BODY) + 30 + (ok ? 14 : 0), mx = TOP_W / 2 - mw / 2;
 	draw_rrect(mx, SCR_H - 34, mw, 24, 12, col_alpha(0xFF000000, 0.6f));
@@ -6989,6 +7016,10 @@ static void qrs_draw(void)
 {
 	if (!QRS.open)
 		return;
+	if (QRS.ox) {
+		ox_qr_bottom();
+		return;
+	}
 	if (QRS.st == 0) {
 		char t[1024];
 		if (qrcam_take(t, sizeof t)) {
@@ -17224,6 +17255,1108 @@ static void sh_files(void)
 	}
 }
 
+// ---------------------------------------------------------------- Conectar: abrir otra 3DS
+// La tarjeta SD de otra consola con i3DS en la misma Wi-Fi, desde Conectar (el botón con el logo):
+// se elige en la lista de su Wi-Fi (o se escanea su código QR, que no pide PIN), se entra con su PIN y
+// se ve su SD como en Archivos. Lo elegido se trae a /i3DS/Recibidos; con «Enviar aquí», lo de esta SD
+// va a la carpeta suya que se está viendo. Cada pantalla entra deslizándose y con un fundido.
+enum { OXS_PICK, OXS_PIN, OXS_JOIN, OXS_SD, OXS_PUSH, OXS_LOST };
+#define OX_LS  600 /* lo que se enseña de una carpeta */
+#define OX_SEL 64  /* lo que se elige de una vez */
+static struct {
+	bool open;
+	int scr;
+	float enter;  // la entrada de la pantalla (0 → 1)
+	int push;     // por qué lado llega: 1 desde la derecha (entrar), -1 desde la izquierda (volver)
+	u32 top_key;  // arriba: cambia lo que se enseña → entra deslizándose
+	float top_k;
+	SharePeer peers[SHARE_PEERS];
+	int np, av[SHARE_PEERS], na;
+	u32 prev;
+	List pl, fl, ll;
+	u32 ip;
+	int port;
+	char id[17], name[48];
+	char pin[5];
+	int pin_err;   // 1 PIN equivocado, 2 demasiados intentos
+	float shake;   // las cajitas del PIN, al fallar
+	int kf;        // la tecla del teclado con la cruceta
+	float kp[12];  // lo pulsado, que se apaga poco a poco
+	int lst;       // el estado de la conexión que se vio
+	FsxEntry *re;  // su carpeta
+	int nre;
+	char rpath[256];
+	bool rload, rfail;
+	u32 rrev;
+	char (*sel)[256]; // lo elegido suyo (con su ruta: se mantiene al cambiar de carpeta)
+	bool seldir[OX_SEL];
+	u64 selsz[OX_SEL];
+	int nsel;
+	FsxEntry *le;  // (enviando) una carpeta de aquí
+	int nle;
+	char ldir[256];
+	bool lerr, lok;
+	char (*lsel)[256];
+	bool lseldir[OX_SEL];
+	u64 lselsz[OX_SEL];
+	int nlsel;
+	float pill;
+	int xst;       // lo que se trae o se envía, como se vio
+	bool xpush;
+} OX;
+
+static bool ox_is_open(void) { return OX.open; }
+
+static void ox_go(int scr, int push)
+{
+	OX.scr = scr, OX.enter = 0, OX.push = push;
+}
+
+static void ox_open(void)
+{
+	if (!OX.sel)
+		OX.sel = malloc(OX_SEL * sizeof *OX.sel);
+	if (!OX.lsel)
+		OX.lsel = malloc(OX_SEL * sizeof *OX.lsel);
+	if (!OX.re)
+		OX.re = malloc(OX_LS * sizeof *OX.re);
+	if (!OX.le)
+		OX.le = malloc(OX_LS * sizeof *OX.le);
+	if (!OX.sel || !OX.lsel || !OX.re || !OX.le)
+		return;
+	OX.open = true;
+	OX.prev = ~0u;
+	OX.lst = ot_state();
+	if (OX.lst == OTC_OK) // (seguía dentro de su SD)
+		ox_go(OXS_SD, 1);
+	else {
+		OX.pl.sel = 0, OX.pl.off = OX.pl.target = 0;
+		ox_go(OXS_PICK, 1);
+		share_discover();
+	}
+}
+
+static void ox_close(void)
+{
+	OX.open = false;
+	g_kdown = 0;
+}
+
+static void ox_peers(void)
+{
+	if (share_rev() == OX.prev)
+		return;
+	OX.prev = share_rev();
+	OX.np = share_peers(OX.peers, SHARE_PEERS);
+	OX.na = 0;
+	for (int i = 0; i < OX.np; i++)
+		if (OX.peers[i].online && OX.peers[i].ip)
+			OX.av[OX.na++] = i;
+}
+
+static void ox_ip_text(u32 ip, char *out, size_t n)
+{
+	struct in_addr ia = {ip};
+	util_strlcpy(out, inet_ntoa(ia), n);
+}
+
+static void ox_join(const char *pin, const char *key)
+{
+	OX.lst = OTC_JOIN;
+	ot_connect(OX.ip, OX.port, OX.id, OX.name, pin, key);
+	ox_go(OXS_JOIN, 1);
+}
+
+static void ox_pick(int pi)
+{
+	const SharePeer *p = &OX.peers[pi];
+	OX.ip = p->ip, OX.port = p->port;
+	util_strlcpy(OX.id, p->id, sizeof OX.id);
+	util_strlcpy(OX.name, p->name, sizeof OX.name);
+	OX.nsel = OX.nlsel = 0;
+	util_strlcpy(OX.rpath, "/", sizeof OX.rpath);
+	if (ot_has_session(OX.id)) // (ya entró otra vez: sin PIN)
+		ox_join(NULL, NULL);
+	else {
+		OX.pin[0] = 0, OX.pin_err = 0, OX.kf = 0;
+		ox_go(OXS_PIN, 1);
+	}
+}
+
+// el código de Conectar de la otra: «http://IP[:puerto]/#k=CLAVE». Con él se entra sin PIN
+static void ox_qr_read(const char *t)
+{
+	const char *h = strstr(t, "://");
+	h = h ? h + 3 : t;
+	char host[64], key[40] = "";
+	snprintf(host, sizeof host, "%.*s", (int)strcspn(h, ":/#?"), h);
+	int port = 80;
+	if (h[strlen(host)] == ':')
+		port = atoi(h + strlen(host) + 1);
+	const char *k = strstr(t, "#k=");
+	if (k) {
+		k += 3;
+		size_t l = 0;
+		while (l < sizeof key - 1 && isalnum((unsigned char)k[l]))
+			key[l] = k[l], l++;
+		key[l] = 0;
+	}
+	struct in_addr ia;
+	if (!key[0] || !inet_aton(host, &ia) || port <= 0 || port > 65535) {
+		toast_icon(_("Ese código no es de i3DS"), IC_CLOSE, T.danger);
+		QRS.st = 0; // (sigue buscando)
+		return;
+	}
+	OX.ip = ia.s_addr, OX.port = port;
+	OX.id[0] = 0;
+	util_strlcpy(OX.name, host, sizeof OX.name);
+	ox_peers();
+	for (int i = 0; i < OX.np; i++) // (si está en la lista: con su nombre)
+		if (OX.peers[i].ip == OX.ip) {
+			util_strlcpy(OX.id, OX.peers[i].id, sizeof OX.id);
+			util_strlcpy(OX.name, OX.peers[i].name, sizeof OX.name);
+		}
+	OX.nsel = OX.nlsel = 0;
+	util_strlcpy(OX.rpath, "/", sizeof OX.rpath);
+	qrs_close();
+	ox_join(NULL, key);
+}
+
+static void ox_qr_open(void)
+{
+	QRS.inner = false; // (la cámara de fuera)
+	qrs_open();
+	QRS.ox = QRS.open;
+	OX.enter = 0;
+}
+
+// ---- arriba
+static float ox_top_in(u32 key, float *ox)
+{
+	if (key != OX.top_key)
+		OX.top_key = key, OX.top_k = 0;
+	OX.top_k = g_a11y.reduce_motion ? 1 : approach(OX.top_k, 1, 10);
+	float k = ease_out_cubic(OX.top_k);
+	*ox = (1 - k) * 12;
+	return 0.25f + 0.75f * k;
+}
+
+// la cabecera de arriba: el dibujo (iw de ancho, ih de alto) y, a su lado, qué es, el título y una línea,
+// todo centrado a lo ancho y a lo alto entre la barra de estado y bot. ew/eh: lo que va debajo del texto
+typedef struct {
+	float ix, iy, tx, y, w;
+} OxH;
+static OxH ox_head(float iw, float ih, const char *caps, const char *title, const char *text, u32 tcol, float ew, float eh, float maxw, float bot, float ox, float a)
+{
+	const float TT = 0.82f;
+	char c[128];
+	util_strlcpy(c, caps, sizeof c);
+	f_upper(c);
+	int nl = text && *text ? text_wrap_lines(text, maxw, TS_SUB, 3, 0, 0, 0, false) : 0;
+	float w = fmaxf(text_width(c, TS_CAPS), fminf(text_width(title, TT), maxw));
+	if (nl)
+		w = fmaxf(w, nl > 1 ? maxw : fminf(text_width(text, TS_SUB), maxw));
+	w = fmaxf(w, ew);
+	float th = 13 + text_lineh(TT) + 4 + (nl ? nl * text_lineh(TS_SUB) : 0) + (eh > 0 ? 8 + eh : 0);
+	float bh = fmaxf(ih, th), top = BODY_Y + 2, y0 = top + (bot - top - bh) / 2, x0 = (TOP_W - (iw + 20 + w)) / 2;
+	OxH h = {x0, y0 + (bh - ih) / 2, x0 + iw + 20 + ox, 0, w};
+	float y = y0 + (bh - th) / 2;
+	text_draw_clip(c, h.tx, y, w, TS_CAPS, col_alpha(T.text3, a));
+	y += 13;
+	text_draw_clip(title, h.tx, y, w, TT, col_alpha(T.text, a));
+	y += text_lineh(TT) + 4;
+	if (nl)
+		text_wrap_lines(text, maxw, TS_SUB, 3, h.tx, y, col_alpha(tcol, a), true), y += nl * text_lineh(TS_SUB);
+	h.y = y + 8;
+	return h;
+}
+
+// unas baldosas, una encima de otra (lo elegido); la de delante, la del primero
+#define OX_STK 28
+static void ox_stack(float x, float y, float S, const char *first, bool dir, int count, float a)
+{
+	int nb = count > 2 ? 2 : count - 1;
+	for (int j = nb; j >= 1; j--)
+		draw_tile_body(x + j * OX_STK / 2, y - j * 4, S, a);
+	sh_kind_tile(first, dir, x, y, S, a);
+}
+
+// una pastilla pequeña (las de «Misma Wi-Fi», «Conectada»…), seguidas: devuelve el ancho de todas
+static float ox_chips(float x, float y, const char *const *t, const IconId *ic, const u32 *fg, const u32 *bg, int n, bool draw, float a)
+{
+	float w = 0;
+	for (int i = 0; i < n; i++)
+		w += ui_chip(x + w, y, t[i], ic[i], true, fg[i], bg[i], draw, a) + (i + 1 < n ? 6 : 0);
+	return w;
+}
+
+static void ox_cols(float y, const char *k0, const char *v0, const char *k1, const char *v1, float a)
+{
+	char K[2][64];
+	util_strlcpy(K[0], k0, sizeof K[0]);
+	util_strlcpy(K[1], k1, sizeof K[1]);
+	f_upper(K[0]), f_upper(K[1]);
+	const char *k[2] = {K[0], K[1]}, *v[2] = {v0, v1};
+	u32 c[2] = {T.text, T.text};
+	f_top_cols(y, k, v, c, 2, a);
+}
+
+static void ox_top(void)
+{
+	OtXfer x;
+	ot_xfer(&x);
+	bool run = x.st == OTX_PREP || x.st == OTX_RUN;
+	float ox, a;
+	char cap[96], t[96], ln[200];
+	if (OX.scr == OXS_PICK) { // qué es: abrir la SD de otra consola
+		a = ox_top_in(1, &ox);
+		const char *ct[2] = {_("Misma Wi-Fi"), _("i3DS abierto")};
+		IconId ci[2] = {IC_WIFI, IC_3DS};
+		u32 cf[2] = {T.text2, T.text2}, cb[2] = {0, 0};
+		float cw = ox_chips(0, 0, ct, ci, cf, cb, 2, false, a);
+		OxH h = ox_head(124, 124, _("Otra 3DS"), _("Abre su SD"), _("En la otra consola, abre Conectar y escanea su código, o elígela abajo."), T.text2, cw, 20, 196, 192, ox, a);
+		sh_console_tile(h.ix, h.iy, 124, a);
+		ox_chips(h.tx, h.y, ct, ci, cf, cb, 2, true, a);
+	} else if (OX.scr == OXS_PIN) { // las cuatro cajitas del PIN
+		a = ox_top_in(2, &ox);
+		snprintf(cap, sizeof cap, _("Entrar en %s"), OX.name);
+		const float BW = 42, BH = 50, G = 8, ew = 4 * BW + 3 * G;
+		bool bad = OX.pin_err == 1 && !OX.pin[0];
+		OxH h = ox_head(124, 124, cap, _("Escribe su PIN"), NULL, T.text2, ew, BH + (OX.pin_err ? 18 : 0), 200, 192, ox, a);
+		sh_console_tile(h.ix, h.iy, 124, a);
+		OX.shake = approach(OX.shake, 0, 6);
+		float sx = g_a11y.reduce_motion ? 0 : sinf(OX.shake * 30) * 8 * OX.shake;
+		int n = (int)strlen(OX.pin);
+		for (int i = 0; i < 4; i++) {
+			float bx = h.tx + sx + i * (BW + G);
+			bool cur = i == n;
+			draw_shadow(bx, h.y + 3, BW, BH, 12, col_alpha(T.shadow, a * 0.7f));
+			draw_surface(bx, h.y, BW, BH, 12, a);
+			if (bad)
+				draw_rrect_outline(bx, h.y, BW, BH, 12, 1.5f, col_alpha(T.danger, a));
+			else if (cur) { // donde va la siguiente: con el contorno y el cursor que parpadea
+				draw_rrect_outline(bx, h.y, BW, BH, 12, 2, col_alpha(T.text, a));
+				if (g_a11y.reduce_motion || fmodf(g_time, 1) < 0.6f)
+					draw_rect(bx + BW / 2 - 1, h.y + 14, 2, BH - 28, col_alpha(T.text, a));
+			}
+			if (i < n)
+				draw_circle(bx + BW / 2, h.y + BH / 2, 5, col_alpha(T.text, a));
+		}
+		if (OX.pin_err)
+			text_draw_clip(OX.pin_err == 2 ? _("Demasiados intentos. Espera un poco.") : _("Ese no es su PIN"), h.tx, h.y + BH + 6, ew + 40, TS_SUB, col_alpha(T.danger, a));
+	} else if (OX.scr == OXS_JOIN) { // entrando: su consola con la ruedita
+		a = ox_top_in(3, &ox);
+		OxH h = ox_head(124, 124, _("Entrando"), OX.name, _("Abriendo su tarjeta SD…"), T.text2, 0, 0, 196, 192, ox, a);
+		sh_console_tile(h.ix, h.iy, 124, a);
+		float bx = h.ix + 124 - 8, by = h.iy + 124 - 8;
+		draw_circle(bx, by, 13, col_alpha(T.bg, a));
+		draw_circle(bx, by, 11, col_alpha(T.surface, a));
+		un_spinner(bx, by, 7, T.text2, a);
+	} else if (OX.scr == OXS_LOST) {
+		a = ox_top_in(4, &ox);
+		OxH h = ox_head(124, 124, _("Sin conexión"), OX.name, NULL, T.text2, 0, 0, 196, 192, ox, a);
+		sh_console_tile(h.ix, h.iy, 124, a);
+		sh_badge(h.ix + 124 - 10, h.iy + 124 - 10, 10, IC_INFO, T.danger, a);
+	} else if (run) { // trayendo o enviando: lo que va y la barra
+		bool out = x.push;
+		a = ox_top_in(out ? 5 : 6, &ox);
+		snprintf(cap, sizeof cap, out ? _("Enviando a %s") : _("Trayendo de %s"), OX.name);
+		if (x.count == 1)
+			util_strlcpy(t, x.first, sizeof t);
+		else
+			snprintf(t, sizeof t, _("%d elementos"), x.count);
+		const float S = 104;
+		OxH h = ox_head(S + OX_STK, S, cap, t, out ? _("Puedes seguir usando la consola.") : _("Puedes seguir mirando su SD mientras tanto."), T.text2, 0, 36, 196, 192, ox, a);
+		ox_stack(h.ix, h.iy, S, x.first, false, x.count, a);
+		float w = fmaxf(h.w, 200), cy = h.y;
+		draw_shadow(h.tx, cy + 3, w, 36, 14, col_alpha(T.shadow, a));
+		draw_surface(h.tx, cy, w, 36, 14, a);
+		float f = x.total ? (float)((double)x.done / x.total) : 0;
+		draw_metal_bar(h.tx + 14, cy + 9, w - 28, 6, clampf(x.st == OTX_RUN ? f : 0, 0, 1), a);
+		char dn[24], sz[24], right[64] = "";
+		if (x.st == OTX_RUN) {
+			util_fmt_size(dn, sizeof dn, x.done);
+			util_fmt_size(sz, sizeof sz, x.total);
+			snprintf(right, sizeof right, _("%s de %s"), dn, sz);
+		}
+		float rw = right[0] ? text_width(right, TS_SUB) + 10 : 0;
+		text_draw_clip(x.st == OTX_RUN ? x.name : _("Preparando la lista…"), h.tx + 14, cy + 19, w - 28 - rw, TS_SUB, col_alpha(T.text2, a));
+		if (rw)
+			text_draw_right(right, h.tx + w - 14, cy + 19, TS_SUB, col_alpha(T.text2, a));
+	} else if ((OX.scr == OXS_SD && OX.nsel) || (OX.scr == OXS_PUSH && OX.nlsel)) { // lo elegido
+		bool out = OX.scr == OXS_PUSH;
+		int n = out ? OX.nlsel : OX.nsel;
+		a = ox_top_in(out ? 7 : 8, &ox);
+		u64 tot = 0;
+		bool unk = false;
+		for (int i = 0; i < n; i++)
+			tot += out ? OX.lselsz[i] : OX.selsz[i], unk |= !out && OX.seldir[i];
+		char sz[24];
+		util_fmt_size(sz, sizeof sz, tot);
+		snprintf(cap, sizeof cap, out ? _("Para %s") : _("De %s"), OX.name);
+		snprintf(t, sizeof t, n == 1 ? _("1 elegido") : _("%d elegidos"), n);
+		snprintf(ln, sizeof ln, _("%s en total"), sz);
+		const float S = 104;
+		const char *first = out ? OX.lsel[0] : OX.sel[0];
+		const char *b = strrchr(first, '/');
+		OxH h = ox_head(S + OX_STK, S, cap, t, unk ? NULL : ln, T.text2, 0, 0, 196, 146, ox, a);
+		ox_stack(h.ix, h.iy, S, b ? b + 1 : first, out ? OX.lseldir[0] : OX.seldir[0], n, a);
+		char v0[160], v1[32];
+		u64 fr = 0, tt = 0;
+		if (out) {
+			const char *fd = strrchr(OX.rpath, '/');
+			if (!strcmp(OX.rpath, "/"))
+				util_strlcpy(v0, _("Su SD"), sizeof v0);
+			else
+				snprintf(v0, sizeof v0, _("Su carpeta %s"), fd ? fd + 1 : OX.rpath);
+			bool has = ot_space(&fr, &tt);
+			util_fmt_size(v1, sizeof v1, fr);
+			ox_cols(150, _("Se guarda en"), v0, _("Le queda libre"), has ? v1 : "…", a);
+		} else {
+			util_strlcpy(v0, OT_RECV_DIR, sizeof v0);
+			if (!sd_space(&fr, &tt))
+				fr = 0;
+			util_fmt_size(v1, sizeof v1, fr);
+			ox_cols(150, _("Se guarda en"), v0, _("Tienes libre"), v1, a);
+		}
+	} else { // dentro de su SD, sin nada elegido
+		a = ox_top_in(9, &ox);
+		char ip[20];
+		ox_ip_text(OX.ip, ip, sizeof ip);
+		const char *ct[2] = {_("Conectada"), ip};
+		IconId ci[2] = {IC_WIFI, IC_GLOBE};
+		u32 cf[2] = {T.ok, T.text2}, cb[2] = {col_alpha(T.ok, 0.16f), 0};
+		float cw = ox_chips(0, 0, ct, ci, cf, cb, 2, false, a);
+		OxH h = ox_head(96, 96, _("Conectada por Wi-Fi"), OX.name, _("Ves su tarjeta SD. Trae a esta consola lo que elijas, o envíale lo tuyo con «Enviar aquí»."), T.text2, cw, 20, 240, 146, ox, a);
+		sh_console_tile(h.ix, h.iy, 96, a);
+		ox_chips(h.tx, h.y, ct, ci, cf, cb, 2, true, a);
+		u64 fr, tt;
+		char v0[96], f[24], tz[24], v1[96];
+		if (ot_space(&fr, &tt)) {
+			util_fmt_size(f, sizeof f, fr);
+			util_fmt_size(tz, sizeof tz, tt);
+			snprintf(v0, sizeof v0, _("%s libres de %s"), f, tz);
+		} else
+			util_strlcpy(v0, "…", sizeof v0);
+		snprintf(v1, sizeof v1, _("Va a %s"), OT_RECV_DIR);
+		ox_cols(150, _("Su SD"), v0, _("Lo que traes"), v1, a);
+	}
+	sh_me_bar(a);
+}
+
+// ---- abajo
+// la cabecera «‹ Título» de cada pantalla; tocándola o con B, atrás
+static bool ox_header(const char *title, float maxw)
+{
+	tab_header_w(title, true, maxw);
+	return (g_kdown & KEY_B) && !g_dialog.open;
+}
+
+// lo que va saliendo de una lista: cada fila llega desde el lado de la pantalla, con un fundido
+static float ox_row_in(int i, float *dx)
+{
+	float k = f_stagger(OX.enter, i);
+	*dx = OX.push * (1 - k) * 28;
+	return k;
+}
+
+static void ox_wait(const char *title, const char *text, bool bad, bool spin)
+{
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(clampf(OX.enter * 1.6f, 0, 1)), a = clampf(OX.enter * 2.5f, 0, 1);
+	float s = 64 * (0.7f + 0.3f * k), cy = VIEW_Y + 46;
+	if (spin && !bad) { // buscando: un aro que se abre, como una onda
+		float ph = g_a11y.reduce_motion ? 0.5f : fmodf(g_time * 0.6f, 1);
+		draw_ring(BOT_W / 2, cy, 38 + ph * 14, 1.2f, col_alpha(T.text3, a * (1 - ph) * 0.6f));
+		draw_ring(BOT_W / 2, cy, 40, 1, col_alpha(T.divider, a));
+	}
+	sh_console_tile(BOT_W / 2 - s / 2, cy - s / 2, s, a);
+	if (bad)
+		sh_badge(BOT_W / 2 + s / 2 - 6, cy + s / 2 - 6, 8, IC_INFO, T.danger, a);
+	text_draw_center_clip(title, BOT_W / 2, cy + 42, BOT_W - 40, 0.56f, col_alpha(T.text, a));
+	if (text && *text)
+		wrap_center(text, BOT_W / 2, cy + 66, BOT_W - 50, TS_SUB, 3, col_alpha(T.text2, a));
+}
+
+// la lista de las consolas de su Wi-Fi con i3DS abierto
+static void ox_pick_screen(void)
+{
+	if (ox_header(_("Abrir otra 3DS"), 200)) {
+		ox_close();
+		return;
+	}
+	bool ref;
+	f_hpill(BOT_W - 8, NULL, IC_REFRESH, true, T.text, 0, &ref);
+	if (ref) {
+		share_discover();
+		toast_icon(_("Buscando consolas en la Wi-Fi…"), IC_REFRESH, T.accent);
+	}
+	ox_peers();
+	const float RH = 36, X = 12, W = BOT_W - 24, CAP = 20;
+	static float ys[SHARE_PEERS];
+	for (int i = 0; i < OX.na; i++)
+		ys[i] = CAP + i * RH;
+	List *l = &OX.pl;
+	float end = OX.na ? CAP + OX.na * RH : 0;
+	list_update_v(l, OX.na, ys, RH, end + 70, 0);
+	bool qr = (g_kdown & KEY_X) && !g_dialog.open;
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float dx0, k0 = ox_row_in(0, &dx0), y0 = VIEW_Y - l->off;
+	float by;
+	if (!OX.na) {
+		ox_wait(_("Buscando consolas…"), _("¿No aparece? Abre Conectar en ella y escanea su código."), false, true);
+		by = SCR_H - 44;
+	} else {
+		char cap[48];
+		util_strlcpy(cap, _("En tu Wi-Fi"), sizeof cap);
+		f_upper(cap);
+		g_fa = k0;
+		f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+		f_card(X + dx0, y0 + CAP, W, OX.na * RH, 14);
+		if (U.buttons)
+			f_hl(X + dx0 + 4, y0 + ys[l->sel] + 2, W - 8, RH - 4, 9, true);
+		bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open;
+		int open = -1;
+		for (int i = 0; i < OX.na; i++) {
+			float y = y0 + ys[i];
+			if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+				continue;
+			const SharePeer *p = &OX.peers[OX.av[i]];
+			float dx;
+			g_fa = ox_row_in(i + 1, &dx);
+			float x = X + dx;
+			if (i)
+				draw_rect(x + 42, y, W - 46, 1, FA(T.divider));
+			if (inview && touch_in(X, y, W, RH))
+				f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+			float ix = x + 10;
+			draw_tile_body(ix, y + 6, 24, g_fa);
+			draw_icon(IC_3DS, ix + 12, y + 18, 12, FA(T.text));
+			draw_circle(ix + 2, y + 28, 4.2f, FA(T.surface)), draw_circle(ix + 2, y + 28, 3, FA(T.ok));
+			char ip[20], sub[96];
+			ox_ip_text(p->ip, ip, sizeof ip);
+			snprintf(sub, sizeof sub, "%s · %s", _("i3DS abierto"), ip);
+			g_clip_ell = l->sel != i;
+			text_draw_clip(p->name, x + 44, y + 3, W - 44 - 24, TS_BODY, FA(T.text));
+			text_draw_clip(sub, x + 44, y + 19, W - 44 - 24, TS_SUB, FA(T.text3));
+			g_clip_ell = false;
+			draw_icon(IC_CHEV_RIGHT, x + W - 14, y + RH / 2, 10, FA(T.text3));
+			if (inview && tap(X, y, W, RH))
+				l->sel = i, open = i;
+		}
+		g_fa = 1;
+		if (U.buttons && !g_dialog.open && (g_kdown & KEY_A))
+			open = l->sel;
+		by = y0 + end + 12;
+		if (open >= 0) {
+			gfx_clip_off();
+			ox_pick(OX.av[open]);
+			return;
+		}
+	}
+	// escanear su QR (sin PIN) y, debajo, qué hacer si no aparece
+	float dx;
+	g_fa = ox_row_in(OX.na + 1, &dx);
+	const float bw = 156;
+	if (f_btn(BOT_W / 2 - bw / 2 + dx, by, bw, 28, GLYPH_X, _("Escanear su QR"), 1, false))
+		qr = true;
+	if (OX.na)
+		text_draw_center_clip(_("¿No aparece? Abre Conectar en ella y escanea su código."), BOT_W / 2 + dx, by + 36, BOT_W - 30, TS_SUB, FA(T.text3));
+	g_fa = 1;
+	gfx_clip_off();
+	if (qr)
+		ox_qr_open();
+}
+
+// el PIN: un teclado propio (1-9, Borrar, 0, Entrar); con 4 cifras entra solo
+static void ox_pin_screen(void)
+{
+	char t[96];
+	snprintf(t, sizeof t, _("PIN de %s"), OX.name);
+	if (ox_header(t, 230)) {
+		ox_go(OXS_PICK, -1);
+		return;
+	}
+	float dx, k = ox_row_in(0, &dx);
+	g_fa = k;
+	text_draw_center_clip(_("Lo ves en su app Conectar"), BOT_W / 2 + dx, VIEW_Y + 8, BOT_W - 30, TS_SUB, FA(T.text3));
+	const float KW = 94, KH = 30, G = 6, SY = 38, x0 = (BOT_W - 3 * KW - 2 * G) / 2, y0 = VIEW_Y + 28;
+	const char *lab[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", _("Borrar"), "0", _("Entrar")};
+	int hit = -1;
+	if (U.buttons && !g_dialog.open) { // con la cruceta, de tecla en tecla
+		if (g_krepeat & KEY_RIGHT)
+			OX.kf = OX.kf % 3 < 2 ? OX.kf + 1 : OX.kf;
+		if (g_krepeat & KEY_LEFT)
+			OX.kf = OX.kf % 3 > 0 ? OX.kf - 1 : OX.kf;
+		if (g_krepeat & KEY_DOWN)
+			OX.kf = OX.kf < 9 ? OX.kf + 3 : OX.kf;
+		if (g_krepeat & KEY_UP)
+			OX.kf = OX.kf >= 3 ? OX.kf - 3 : OX.kf;
+		if (g_kdown & KEY_A)
+			hit = OX.kf;
+		if (g_kdown & KEY_Y)
+			hit = 9;
+	}
+	int n = (int)strlen(OX.pin);
+	for (int i = 0; i < 12; i++) {
+		float kd;
+		g_fa = ox_row_in(i / 3 + 1, &kd);
+		float x = x0 + (i % 3) * (KW + G) + kd, y = y0 + (i / 3) * SY;
+		bool go = i == 11, can = go ? n == 4 : i == 9 ? n > 0 : n < 4;
+		OX.kp[i] = approach(OX.kp[i], 0, 7);
+		bool pr = touch_in(x, y, KW, KH) || OX.kp[i] > 0.05f;
+		u32 bg = go ? T.fill : T.dark ? T.surface2 : 0xFFFFFFFF, fg = go ? T.on_fill : i == 9 ? T.text2 : T.text;
+		if (OX.kp[i] > 0.05f) // lo pulsado: más oscuro un momento
+			bg = col_lerp(bg, T.text3, 0.35f * OX.kp[i]);
+		draw_button_body(x, y, KW, KH, 9, FA(bg), pr, g_fa * (can ? 1 : 0.5f));
+		if (!go && !T.dark)
+			draw_rrect_outline(x, y + (pr ? 1 : 0), KW, KH, 9, 1, FA(RGBA(0, 0, 0, 30)));
+		if (U.buttons && OX.kf == i)
+			draw_rrect_outline(x - 3, y - 3, KW + 6, KH + 6, 12, 1.5f, FA(T.accent));
+		float sc = i < 9 || i == 10 ? TS_TITLE : TS_BODY;
+		text_draw_center(lab[i], x + KW / 2, y + (pr ? 1 : 0) + (KH - text_lineh(sc)) / 2, sc, FA(can ? fg : T.text3));
+		if (!g_dialog.open && tap(x, y, KW, KH))
+			hit = i, OX.kf = i;
+	}
+	g_fa = 1;
+	if (hit < 0)
+		return;
+	OX.kp[hit] = 1;
+	if (hit == 9) {
+		if (n)
+			OX.pin[n - 1] = 0;
+	} else if (hit == 11) {
+		if (n == 4)
+			ox_join(OX.pin, NULL);
+	} else if (n < 4) {
+		OX.pin[n] = lab[hit][0], OX.pin[n + 1] = 0;
+		OX.pin_err = OX.pin_err == 2 ? 2 : 0;
+		if (n + 1 == 4)
+			ox_join(OX.pin, NULL);
+	}
+}
+
+static void ox_join_screen(void)
+{
+	if (ox_header(OX.name, 230)) {
+		ot_disconnect();
+		ox_go(OXS_PICK, -1);
+		return;
+	}
+	char t[96];
+	snprintf(t, sizeof t, _("Entrando en %s…"), OX.name);
+	ox_wait(t, NULL, false, true);
+	float dx;
+	g_fa = ox_row_in(2, &dx);
+	if (f_btn(BOT_W / 2 - 80 + dx, SCR_H - 44, 160, 32, GLYPH_B, _("Cancelar"), 1, false)) {
+		ot_disconnect();
+		ox_go(OXS_PICK, -1);
+	}
+	g_fa = 1;
+}
+
+static void ox_lost_screen(void)
+{
+	if (ox_header(OX.name, 230)) {
+		ot_disconnect();
+		ox_go(OXS_PICK, -1);
+		return;
+	}
+	char t[96], m[200];
+	snprintf(t, sizeof t, _("%s ya no responde"), OX.name);
+	snprintf(m, sizeof m, _("Puede que haya cerrado i3DS o salido de la Wi-Fi. Lo que ya llegó está en %s."), OT_RECV_DIR);
+	ox_wait(t, m, true, false);
+	float dx;
+	g_fa = ox_row_in(2, &dx);
+	bool again = f_btn(BOT_W / 2 - 80 + dx, SCR_H - 44, 160, 32, GLYPH_A, _("Reintentar"), 1, U.buttons);
+	g_fa = 1;
+	if (again || ((g_kdown & KEY_A) && !g_dialog.open)) {
+		ox_join(NULL, NULL); // (con la sesión que ya tenía)
+		util_strlcpy(OX.rpath, "/", sizeof OX.rpath);
+	}
+}
+
+// ---- las dos listas de archivos (la suya y, para enviarle, la de aquí)
+static int ox_sel_find(bool local, const char *p)
+{
+	int n = local ? OX.nlsel : OX.nsel;
+	for (int i = 0; i < n; i++)
+		if (!strcmp(local ? OX.lsel[i] : OX.sel[i], p))
+			return i;
+	return -1;
+}
+
+static void ox_path(const char *dir, const char *name, char *out, size_t n)
+{
+	util_strlcpy(out, dir, n);
+	if (strcmp(dir, "/"))
+		util_strlcpy(out + strlen(out), "/", n - strlen(out));
+	util_strlcpy(out + strlen(out), name, n - strlen(out));
+}
+
+static void ox_sel_toggle(bool local, const FsxEntry *e, const char *dir)
+{
+	char p[256];
+	ox_path(dir, e->name, p, sizeof p);
+	int k = ox_sel_find(local, p);
+	int *n = local ? &OX.nlsel : &OX.nsel;
+	char (*s)[256] = local ? OX.lsel : OX.sel;
+	bool *sd = local ? OX.lseldir : OX.seldir;
+	u64 *sz = local ? OX.lselsz : OX.selsz;
+	if (k >= 0) {
+		for (int j = k; j < *n - 1; j++)
+			memcpy(s[j], s[j + 1], sizeof s[0]), sd[j] = sd[j + 1], sz[j] = sz[j + 1];
+		(*n)--;
+		return;
+	}
+	if (*n >= OX_SEL) {
+		char m[96];
+		snprintf(m, sizeof m, _("Puedes elegir hasta %d"), OX_SEL);
+		toast_icon(m, IC_INFO, T.text2);
+		return;
+	}
+	util_strlcpy(s[*n], p, sizeof s[0]);
+	sd[*n] = e->dir;
+	sz[*n] = e->size;
+	if (e->dir && local) { // (de aquí se sabe cuánto ocupa la carpeta)
+		g_dsz = 0, g_dsz_n = 0;
+		fsx_list(p, false, sh_dsz_cb, p);
+		sz[*n] = g_dsz;
+	} else if (e->dir)
+		sz[*n] = 0;
+	(*n)++;
+}
+
+static bool ox_lcb(const FsxEntry *e, void *u)
+{
+	(void)u;
+	if (OX.nle >= OX_LS)
+		return false;
+	if (e->name[0] == '.' && !strncmp(e->name, ".c3d_", 5))
+		return true;
+	OX.le[OX.nle++] = *e;
+	return true;
+}
+
+static int ox_cmp(const void *a, const void *b)
+{
+	const FsxEntry *x = a, *y = b;
+	if (x->dir != y->dir)
+		return x->dir ? -1 : 1;
+	return strcasecmp(x->name, y->name);
+}
+
+static void ox_lload(const char *dir, const char *select)
+{
+	util_strlcpy(OX.ldir, dir, sizeof OX.ldir);
+	OX.nle = 0;
+	OX.lerr = fsx_list(dir, false, ox_lcb, NULL) < 0;
+	qsort(OX.le, OX.nle, sizeof *OX.le, ox_cmp);
+	OX.lok = true;
+	OX.ll.sel = 0, OX.ll.off = OX.ll.target = 0;
+	for (int i = 0; select && i < OX.nle; i++)
+		if (!strcmp(OX.le[i].name, select))
+			OX.ll.sel = i;
+}
+
+static void ox_rload(const char *dir)
+{
+	util_strlcpy(OX.rpath, dir, sizeof OX.rpath);
+	OX.fl.sel = 0, OX.fl.off = OX.fl.target = 0;
+	OX.nre = 0, OX.rload = true;
+	ot_list(dir);
+}
+
+static void ox_parent(const char *p, char *out, size_t n, char *name, size_t nn)
+{
+	util_strlcpy(out, p, n);
+	char *b = strrchr(out, '/');
+	util_strlcpy(name, b ? b + 1 : "", nn);
+	if (b && b != out)
+		*b = 0;
+	else
+		util_strlcpy(out, "/", n);
+}
+
+// «SD de Ana-3DS › Música» o «Tu SD › Fotos»
+static void ox_caps(const char *root, const char *dir, char *cap, size_t n)
+{
+	util_strlcpy(cap, root, n);
+	for (const char *p = dir; *p && strlen(cap) < n - 8; p++)
+		if (*p == '/') {
+			if (p[1])
+				util_strlcpy(cap + strlen(cap), " › ", n - strlen(cap));
+		} else
+			cap[strlen(cap) + 1] = 0, cap[strlen(cap)] = *p;
+	f_upper(cap);
+}
+
+// la lista (de su SD o de esta): con su casilla para elegir; devuelve la fila abierta (una carpeta) o -1
+static int ox_files(bool local, const FsxEntry *e, int n, const char *dir, const char *cap, bool loading, bool fail, bool bar)
+{
+	const float RH = 36, X = 12, W = BOT_W - 24, CAP = 20;
+	List *l = local ? &OX.ll : &OX.fl;
+	static float ys[OX_LS];
+	for (int i = 0; i < n; i++)
+		ys[i] = CAP + i * RH;
+	g_list_bar = bar ? 44 : 0;
+	list_update_v(l, n, ys, RH, CAP + n * RH + 8, 0);
+	g_list_bar = 0;
+	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
+	float dx0, k0 = ox_row_in(0, &dx0), y0 = VIEW_Y - l->off;
+	g_fa = k0;
+	f_caps(cap, 24 + dx0, y0 + 4, BOT_W - 48);
+	g_fa = 1;
+	if (!n) {
+		gfx_clip_off();
+		if (loading)
+			un_spinner(BOT_W / 2, VIEW_Y + 70, 9, T.text2, k0);
+		else {
+			float k = g_a11y.reduce_motion ? 1 : ease_out_back(clampf(OX.enter * 1.6f, 0, 1)), a = clampf(OX.enter * 2.5f, 0, 1), s = 56 * (0.7f + 0.3f * k);
+			draw_tile_body(BOT_W / 2 - s / 2, VIEW_Y + 70 - s / 2, s, a);
+			draw_icon(IC_FOLDER, BOT_W / 2, VIEW_Y + 70, s * 0.46f, col_alpha(T.text, a));
+			text_draw_center_clip(fail ? _("No se pudo abrir la carpeta") : _("Carpeta vacía"), BOT_W / 2, VIEW_Y + 106, BOT_W - 40, 0.56f, col_alpha(T.text, a));
+		}
+		return -1;
+	}
+	g_fa = k0;
+	f_card(X + dx0, y0 + CAP, W, n * RH, 14);
+	if (U.buttons)
+		f_hl(X + dx0 + 4, y0 + ys[l->sel] + 2, W - 8, RH - 4, 9, true);
+	g_fa = 1;
+	float pill_y = VIEW_Y + VIEW_H - 8 - 30;
+	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && !(bar && g_touch.sy >= pill_y - 4);
+	int open = -1, tog = -1, vis = 0;
+	for (int i = 0; i < n; i++) {
+		float y = y0 + ys[i];
+		if (y + RH < VIEW_Y || y > VIEW_Y + VIEW_H)
+			continue;
+		float dx;
+		g_fa = ox_row_in(++vis, &dx);
+		float x = X + dx;
+		bool selected = l->sel == i;
+		char p[256];
+		ox_path(dir, e[i].name, p, sizeof p);
+		bool on = ox_sel_find(local, p) >= 0;
+		if (i)
+			draw_rect(x + 64, y, W - 68, 1, FA(T.divider));
+		if (inview && touch_in(X, y, W, RH) && !selected)
+			f_hl(x + 4, y + 2, W - 8, RH - 4, 9, false);
+		f_check(x + 18, y + RH / 2, on);
+		IconId ic;
+		u32 col;
+		bool tt = F.titles;
+		F.titles = false;
+		f_kind(f_fake(e[i].name, e[i].dir), &ic, &col);
+		F.titles = tt;
+		f_kicon(ic, col, x + 32, y + 6, 24, 6);
+		char sb[48];
+		if (e[i].dir)
+			util_strlcpy(sb, _("Carpeta"), sizeof sb);
+		else
+			util_fmt_size(sb, sizeof sb, e[i].size);
+		float tx = x + 64, tw = x + W - tx - (e[i].dir ? 28 : 12);
+		g_clip_ell = !selected;
+		text_draw_clip(e[i].name, tx, y + 3, tw, TS_BODY, FA(T.text));
+		text_draw_clip(sb, tx, y + 19, tw, TS_SUB, FA(T.text3));
+		g_clip_ell = false;
+		if (e[i].dir)
+			draw_icon(IC_CHEV_RIGHT, x + W - 16, y + RH / 2, 10, FA(T.text3));
+		if (inview && tap(X, y, 30, RH)) // la casilla: elegir (también una carpeta)
+			tog = i;
+		else if (inview && tap(X + 30, y, W - 30, RH)) {
+			l->sel = i;
+			if (e[i].dir)
+				open = i;
+			else
+				tog = i;
+		}
+	}
+	g_fa = 1;
+	gfx_clip_off();
+	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A)) {
+		if (e[l->sel].dir)
+			open = l->sel;
+		else
+			tog = l->sel;
+	}
+	if ((g_kdown & KEY_Y) && !g_dialog.open)
+		tog = l->sel;
+	if (tog >= 0)
+		ox_sel_toggle(local, &e[tog], dir);
+	return tog >= 0 ? -1 : open;
+}
+
+// abajo, flotando: «Traer 2 · 1,7 GB», «Enviar aquí 2 · 3,5 MB» o, mientras va, «Cancelar»
+static bool ox_pill(bool show, const char *lab, IconId ic)
+{
+	OX.pill = show ? (g_a11y.reduce_motion ? 1 : approach(OX.pill, 1, 9)) : 0;
+	if (!show)
+		return false;
+	float k = g_a11y.reduce_motion ? 1 : ease_out_back(OX.pill), a = ease_out_cubic(OX.pill);
+	float pw = text_width(lab, TS_BODY) + 44, px = BOT_W / 2 - pw / 2, py = VIEW_Y + VIEW_H - 8 - 30 + (1 - k) * 40;
+	bool pr = touch_in(px, py, pw, 30);
+	draw_shadow(px, py + 3, pw, 30, 15, col_alpha(T.shadow, a));
+	draw_button_body(px, py, pw, 30, 15, col_alpha(T.fill, a), pr, a);
+	draw_icon(ic, px + 18, py + 15 + (pr ? 1 : 0), 11, col_alpha(T.on_fill, a));
+	text_draw(lab, px + 30, py + 15 + (pr ? 1 : 0) - text_lineh(TS_BODY) / 2, TS_BODY, col_alpha(T.on_fill, a));
+	return (!g_dialog.open && tap(px, py, pw, 30)) || (g_kdown & KEY_X);
+}
+
+static void ox_sel_label(bool local, const char *verb, char *lab, size_t n)
+{
+	int c = local ? OX.nlsel : OX.nsel;
+	u64 tot = 0;
+	bool unk = false;
+	for (int i = 0; i < c; i++)
+		tot += local ? OX.lselsz[i] : OX.selsz[i], unk |= !local && OX.seldir[i];
+	char sz[24];
+	util_fmt_size(sz, sizeof sz, tot);
+	if (unk) // (lo que hay dentro de sus carpetas se sabe al traerlas)
+		snprintf(lab, n, "%s %d", verb, c);
+	else
+		snprintf(lab, n, "%s %d · %s", verb, c, sz);
+}
+
+static bool ox_busy(void)
+{
+	OtXfer x;
+	ot_xfer(&x);
+	return x.st == OTX_PREP || x.st == OTX_RUN;
+}
+
+// su SD, como en Archivos
+static void ox_sd_screen(void)
+{
+	if (ot_rev() != OX.rrev) {
+		OX.rrev = ot_rev();
+		char p[256];
+		OX.nre = ot_listing(OX.re, OX_LS, p, sizeof p, &OX.rload, &OX.rfail);
+		if (strcmp(p, OX.rpath)) // (la que se pidió aún no llegó)
+			OX.nre = 0, OX.rload = true;
+	}
+	bool busy = ox_busy();
+	bool back = ox_header(OX.name, 160);
+	bool go_push;
+	float pw = f_hpill(BOT_W - 8, _("Enviar aquí"), IC_UPLOAD, true, T.text, 0, &go_push);
+	(void)pw;
+	if (go_push && !g_dialog.open) {
+		if (busy)
+			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+		else {
+			OX.nlsel = 0;
+			ox_lload("/", NULL);
+			ox_go(OXS_PUSH, 1);
+			return;
+		}
+	}
+	if (back) {
+		if (strcmp(OX.rpath, "/")) { // una carpeta más arriba
+			char up[256], nm[256];
+			ox_parent(OX.rpath, up, sizeof up, nm, sizeof nm);
+			ox_rload(up);
+			ox_go(OXS_SD, -1);
+		} else if (busy)
+			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+		else {
+			ot_disconnect();
+			OX.nsel = 0;
+			ox_go(OXS_PICK, -1);
+		}
+		return;
+	}
+	char root[96], cap[320];
+	snprintf(root, sizeof root, _("SD de %s"), OX.name);
+	ox_caps(root, OX.rpath, cap, sizeof cap);
+	bool bar = OX.nsel || busy;
+	int open = ox_files(false, OX.re, OX.nre, OX.rpath, cap, OX.rload, OX.rfail, bar);
+	if (open >= 0) {
+		char p[256];
+		ox_path(OX.rpath, OX.re[open].name, p, sizeof p);
+		ox_rload(p);
+		ox_go(OXS_SD, 1);
+		return;
+	}
+	char lab[96];
+	if (busy && !OX.nsel)
+		util_strlcpy(lab, _("Cancelar"), sizeof lab);
+	else
+		ox_sel_label(false, _("Traer"), lab, sizeof lab);
+	if (ox_pill(bar, lab, busy && !OX.nsel ? IC_CLOSE : IC_DOWN)) {
+		if (!OX.nsel)
+			ot_cancel();
+		else if (busy)
+			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+		else {
+			const char *pp[OX_SEL];
+			for (int i = 0; i < OX.nsel; i++)
+				pp[i] = OX.sel[i];
+			if (ot_pull(pp, OX.seldir, OX.selsz, OX.nsel))
+				OX.nsel = 0;
+			else
+				toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger);
+		}
+	}
+}
+
+// «Enviar aquí»: tu SD, para mandarle cosas a la carpeta suya en la que estás
+static void ox_push_screen(void)
+{
+	if (!OX.lok)
+		ox_lload(OX.ldir[0] ? OX.ldir : "/", NULL);
+	char t[300];
+	const char *fd = strrchr(OX.rpath, '/');
+	if (strcmp(OX.rpath, "/"))
+		snprintf(t, sizeof t, _("Enviar a %s › %s"), OX.name, fd ? fd + 1 : OX.rpath);
+	else
+		snprintf(t, sizeof t, _("Enviar a %s"), OX.name);
+	if (ox_header(t, 270)) {
+		if (strcmp(OX.ldir, "/")) {
+			char up[256], nm[256];
+			ox_parent(OX.ldir, up, sizeof up, nm, sizeof nm);
+			ox_lload(up, nm);
+			ox_go(OXS_PUSH, -1);
+		} else
+			ox_go(OXS_SD, -1);
+		return;
+	}
+	char cap[320];
+	if (!strcmp(OX.ldir, "/")) {
+		util_strlcpy(cap, _("Tu SD · Elige qué enviar"), sizeof cap);
+		f_upper(cap);
+	} else
+		ox_caps(_("Tu SD"), OX.ldir, cap, sizeof cap);
+	int open = ox_files(true, OX.le, OX.nle, OX.ldir, cap, false, OX.lerr, OX.nlsel > 0);
+	if (open >= 0) {
+		char p[256];
+		ox_path(OX.ldir, OX.le[open].name, p, sizeof p);
+		ox_lload(p, NULL);
+		ox_go(OXS_PUSH, 1);
+		return;
+	}
+	char lab[96];
+	ox_sel_label(true, _("Enviar aquí"), lab, sizeof lab);
+	if (ox_pill(OX.nlsel > 0, lab, IC_UP)) {
+		const char *pp[OX_SEL];
+		for (int i = 0; i < OX.nlsel; i++)
+			pp[i] = OX.lsel[i];
+		if (ox_busy())
+			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+		else if (ot_push(pp, OX.lseldir, OX.nlsel, OX.rpath)) {
+			OX.nlsel = 0;
+			ox_go(OXS_SD, -1); // (se ve cómo va arriba, sobre su SD)
+		} else
+			toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger);
+	}
+}
+
+// lo que cambia por la red: entró (o no), se cortó, terminó lo que se traía o enviaba
+static void ox_events(void)
+{
+	int st = ot_state();
+	if (st != OX.lst) {
+		if (OX.scr == OXS_JOIN) {
+			if (st == OTC_OK) {
+				ox_rload("/");
+				ox_go(OXS_SD, 1);
+			} else if (st == OTC_NEEDPIN) {
+				OX.pin[0] = 0, OX.pin_err = 0;
+				ox_go(OXS_PIN, 1);
+			} else if (st == OTC_BADPIN || st == OTC_LOCKED) {
+				OX.pin[0] = 0, OX.pin_err = st == OTC_BADPIN ? 1 : 2, OX.shake = 1;
+				ox_go(OXS_PIN, -1);
+			} else if (st == OTC_FAIL) {
+				toast_icon(_("No se pudo conectar con esa consola"), IC_CLOSE, T.danger);
+				ox_go(OXS_PICK, -1);
+			}
+		} else if ((OX.scr == OXS_SD || OX.scr == OXS_PUSH) && st == OTC_LOST)
+			ox_go(OXS_LOST, 1);
+		else if ((OX.scr == OXS_SD || OX.scr == OXS_PUSH) && st == OTC_NEEDPIN) { // (la otra la quitó de sus dispositivos)
+			OX.pin[0] = 0, OX.pin_err = 0;
+			ox_go(OXS_PIN, -1);
+		}
+		OX.lst = st;
+	}
+	OtXfer x;
+	ot_xfer(&x);
+	bool was = OX.xst == OTX_PREP || OX.xst == OTX_RUN;
+	if (was && x.st != OTX_PREP && x.st != OTX_RUN) { // terminó: se avisa
+		char m[480];
+		if (x.st == OTX_DONE && !x.push)
+			snprintf(m, sizeof m, _("Guardado en %s"), x.where), toast_icon(m, IC_CHECK, T.ok);
+		else if (x.st == OTX_DONE)
+			snprintf(m, sizeof m, _("Enviado a %s"), OX.name), toast_icon(m, IC_CHECK, T.ok);
+		else if (x.st == OTX_NOSPACE)
+			toast_icon(x.push ? _("No le queda espacio suficiente") : _("No hay espacio suficiente en la SD"), IC_CLOSE, T.danger);
+		else if (x.st == OTX_DENIED)
+			toast_icon(_("Esa carpeta suya está protegida"), IC_LOCK, T.danger);
+		else if (x.st == OTX_CANCELED)
+			toast_icon(_("Cancelado"), IC_CLOSE, T.text2);
+		else if (x.st == OTX_FAIL)
+			toast_icon(_("No se pudo terminar"), IC_CLOSE, T.danger);
+		if (x.st != OTX_LOST)
+			ot_clear();
+		OX.lok = false; // (lo de aquí se vuelve a leer: puede haber cosas nuevas)
+	}
+	OX.xst = x.st, OX.xpush = x.push;
+}
+
+static void ox_bottom(void)
+{
+	OX.enter = fminf(1, OX.enter + g_dt / 0.5f);
+	ot_tick();
+	ox_events();
+	if (!OX.open)
+		return;
+	switch (OX.scr) {
+	case OXS_PICK: ox_pick_screen(); break;
+	case OXS_PIN: ox_pin_screen(); break;
+	case OXS_JOIN: ox_join_screen(); break;
+	case OXS_SD: ox_sd_screen(); break;
+	case OXS_PUSH: ox_push_screen(); break;
+	case OXS_LOST: ox_lost_screen(); break;
+	}
+}
+
+// escaneando su QR (la cámara, arriba): abajo, qué hacer y cancelar
+static void ox_qr_bottom(void)
+{
+	if (QRS.st == 0) {
+		char t[1024];
+		if (qrcam_take(t, sizeof t)) {
+			QRS.st = 1;
+			ox_qr_read(t);
+			if (!QRS.open)
+				return;
+		}
+	}
+	OX.enter = fminf(1, OX.enter + g_dt / 0.5f);
+	draw_screen_bg(BOT_W);
+	const char *ttl = _("Escanear su QR");
+	if (touch_in(0, 0, 170, VIEW_Y))
+		draw_rrect(6, 4, text_width(ttl, TS_TITLE) + 36, 24, 12, T.surface);
+	draw_icon(IC_CHEV_LEFT, 20, 16, 14, T.accent);
+	text_draw(ttl, 32, 7, TS_TITLE, T.text);
+	float dx;
+	g_fa = ox_row_in(2, &dx);
+	bool cancel = f_btn(BOT_W / 2 - 80 + dx, SCR_H - 44, 160, 32, GLYPH_B, _("Cancelar"), 1, false);
+	g_fa = 1;
+	if (tap(0, 0, 170, VIEW_Y) || (g_kdown & KEY_B) || cancel) {
+		qrs_close();
+		g_kdown = 0;
+		return;
+	}
+	Result err;
+	int cs = qrcam_state(&err);
+	if (cs == QRC_FAIL) {
+		char e[160];
+		snprintf(e, sizeof e, _("No se pudo abrir la cámara (error %08lX). Ciérrala en otras aplicaciones y vuelve a intentarlo."), (unsigned long)err);
+		ox_wait(_("No se pudo abrir la cámara"), e, true, false);
+	} else
+		ox_wait(_("Apunta la cámara de fuera"), _("al código que muestra Conectar en la otra consola."), false, false);
+	g_kdown = 0;
+	g_touch.up = false;
+}
+
 // ---- Historial: lo que se ha pasado con esta consola, como un chat (lo de aquí a la derecha, lo suyo a la izquierda)
 static void sh_history(void)
 {
@@ -21322,6 +22455,8 @@ static void draw_bottom(void)
 		ml_bottom();
 	else if (U.app == AP_SHARE)
 		sh_bottom();
+	else if (U.app == AP_CONNECT && ox_is_open())
+		ox_bottom();
 	else if (U.app == AP_HIST)
 		hi_bottom();
 	else if (U.app == AP_READER)
@@ -22282,7 +23417,7 @@ static void update(void)
 	}
 	if (br_is_open() || CLU.open || rv_is_open()) // el navegador, la nube y el Lector usan todos los botones (L/R, START…)
 		return;
-	if (!hm_is_open() && U.app == AP_CONNECT && (U.tab == TAB_ACTIVITY || U.tab == TAB_DEVICES) && (g_kdown & (KEY_L | KEY_R | KEY_ZL | KEY_ZR)))
+	if (!hm_is_open() && !ox_is_open() && U.app == AP_CONNECT && (U.tab == TAB_ACTIVITY || U.tab == TAB_DEVICES) && (g_kdown & (KEY_L | KEY_R | KEY_ZL | KEY_ZR)))
 		U.tab = U.tab == TAB_ACTIVITY ? TAB_DEVICES : TAB_ACTIVITY;
 	if (hm_is_open()) { // el inicio usa los suyos (L/R, la cruceta, A, Y); START, salir
 		if ((g_kdown & KEY_START) && HM.edit) // editando el inicio, START es «Listo»
@@ -22400,6 +23535,7 @@ int main(int argc, char **argv)
 	cloud_init(); // usa el servicio HTTP que arranca dl_init
 	ins_init();
 	share_init(); // (contesta a otras consolas aunque no se abra Compartir)
+	ot_init();    // (abrir otra 3DS desde Conectar)
 	if (G.upd_auto)
 		upd_check();
 	U.splash = 0;
@@ -22514,6 +23650,7 @@ int main(int argc, char **argv)
 	music_exit();
 	sc_exit();
 	mlib_exit();
+	ot_exit();
 	share_exit();
 	dl_exit();
 	ops_exit();
