@@ -39,6 +39,7 @@ int  title_uninstall(u64 tid, void (*step)(int part));
 /* copia la partida a la carpeta de Checkpoint; out = la carpeta de la copia. <0: -1 sin partida, -2 error */
 int  save_backup(const TitleInfo *t, char *out, size_t n);
 int  save_backups_count(const TitleInfo *t, u64 *last); /* cuántas copias hay y la fecha de la última */
+int  save_restore(const TitleInfo *t, const char *src); /* vuelve a poner esa copia en el juego, como Checkpoint (0 ok) */
 void save_dir(const TitleInfo *t, char *out, size_t n);  /* su carpeta de copias (puede no existir aún) */
 /* huella (MD5 en hex, 33 bytes) de la partida, sin copiarla; <0 si no tiene o no se pudo leer */
 int  save_fingerprint(const TitleInfo *t, char *hex);

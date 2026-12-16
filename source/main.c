@@ -120,7 +120,7 @@ enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_
 enum { PIN_CUSTOM, PIN_RANDOM, PIN_COUNT };
 enum { SET_READONLY, SET_PROTECT, SET_PIN, SET_CONN, SET_SHOTS, SET_LANG, SET_THEME, SET_ICONS, SET_A11Y, SET_UPDATE, SET_ABOUT, SET_EXIT, SET_COUNT };
 enum { AB_APP, AB_REPORT, AB_GITHUB, AB_DISCORD, AB_KOFI, AB_COUNT };
-enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR };
+enum { DLG_REVOKE = 1, DLG_NEWPIN, DLG_EXIT, DLG_CLEAR, DLG_UPDATE, DLG_FDELETE, DLG_FEXISTS, DLG_TXTDISCARD, DLG_TXTOVER, DLG_FDELMULTI, DLG_TRASHEMPTY, DLG_TRASHDEL, DLG_UNINSTALL, DLG_UNINSTALL2, DLG_DLINSECURE, DLG_UPDFILE, DLG_UPDRESTART, DLG_CLDEL, DLG_CLDELN, DLG_CLOUT, DLG_MLDEL, DLG_SHARE, DLG_UNUPD, DLG_UNDLC, DLG_EXTDEL, DLG_SCDEL, DLG_HISTCLEAR, DLG_RESTORE };
 
 typedef struct {
 	float off, target;
@@ -7329,7 +7329,7 @@ static void zip_top(float a)
 	text_draw_right(hint, X + W, by, TS_SUB, col_alpha(T.text2, a));
 }
 
-// un título instalado: hacer copia de la partida, ver sus copias o desinstalarlo
+// un título instalado: hacer copia de la partida, restaurar una o desinstalarlo
 static struct {
 	bool open, just;
 	float anim;
@@ -7340,6 +7340,14 @@ static struct {
 	u64 last;
 	u64 info_tid;
 	s64 ext;        // cuánto ocupan sus datos extra (-1: no tiene)
+	// «Restaurar una copia»: sus copias, de la más nueva a la más vieja
+	bool rs_open, rs_just;
+	float rs_anim;
+	int rs_sel, rs_n;
+	char rs_dir[512];
+	char rs_name[6][32];
+	char rs_lab[6][40];
+	char rs_pick[600];
 } TT;
 
 // lo de cada título que cuesta leer (icono, copias de la partida y datos extra) se lee en su hilo y se guarda: moverse
@@ -7502,22 +7510,70 @@ static void tt_backup(const TitleInfo *t)
 		toast_icon(r == -1 ? _("Este juego todavía no tiene datos guardados") : _("No se pudo crear la copia de seguridad"), IC_CLOSE, r == -1 ? T.warn : T.danger);
 }
 
+/* las copias de un juego son carpetas AAAAMMDD-HHMMSS (como Checkpoint): se ordenan por el nombre */
+static bool rs_cb(const FsxEntry *e, void *u)
+{
+	(void)u;
+	int y, mo, d, h, mi, se;
+	if (!e->dir || sscanf(e->name, "%4d%2d%2d-%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) != 6)
+		return true;
+	int at = TT.rs_n < 6 ? TT.rs_n++ : 6;
+	if (at == 6) { // ya hay 6: entra solo si es más nueva que la más vieja
+		if (strcmp(e->name, TT.rs_name[5]) <= 0)
+			return true;
+		at = 5;
+	}
+	while (at > 0 && strcmp(e->name, TT.rs_name[at - 1]) > 0) {
+		memcpy(TT.rs_name[at], TT.rs_name[at - 1], sizeof TT.rs_name[0]);
+		at--;
+	}
+	util_strlcpy(TT.rs_name[at], e->name, sizeof TT.rs_name[0]);
+	return true;
+}
+
+static void f_fmt_date(char *out, size_t n, u64 t);
+
+static bool tt_restore_list(const TitleInfo *t)
+{
+	save_dir(t, TT.rs_dir, sizeof TT.rs_dir);
+	TT.rs_n = 0;
+	fsx_list(TT.rs_dir, false, rs_cb, NULL);
+	for (int i = 0; i < TT.rs_n; i++) {
+		struct tm tm = {0};
+		sscanf(TT.rs_name[i], "%4d%2d%2d-%2d%2d%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
+		tm.tm_year -= 1900, tm.tm_mon -= 1;
+		f_fmt_date(TT.rs_lab[i], sizeof TT.rs_lab[i], (u64)mktime(&tm));
+	}
+	return TT.rs_n > 0;
+}
+
+static void tt_restore(const TitleInfo *t)
+{
+	int r = save_restore(t, TT.rs_pick);
+	if (r == 0) {
+		toast_icon(_("Copia restaurada: el juego ya tiene ese progreso"), IC_CHECK, T.ok);
+		tw_forget();
+	} else
+		toast_icon(r == -1 ? _("Abre el juego una vez y vuelve a intentarlo") : r == -4 ? _("Esa copia está vacía") : _("No se pudo restaurar la copia"), IC_CLOSE,
+		           r == -1 || r == -4 ? T.warn : T.danger);
+}
+
 static void tt_draw(void)
 {
 	const TitleInfo *t = tt_selected();
-	if (!t && TT.open)
-		TT.open = false;
+	if (!t && (TT.open || TT.rs_open))
+		TT.open = TT.rs_open = false;
 	bool rdy = tt_sync(t); // cuántas copias tiene y sus datos extra (la pantalla de arriba usa lo mismo)
-	// «Ver sus copias» solo si las hay; liberar espacio, por partes; Cloud3DS no se desinstala a sí mismo
+	// «Restaurar una copia» solo si las hay; liberar espacio, por partes; Cloud3DS no se desinstala a sí mismo
 	IconId ic[6];
 	const char *lab[6];
 	u32 col[6];
 	int act[6], n = 0;
 	static char l_upd[80], l_dlc[80], l_ext[80];
 	bool self = t && title_is_self(t->tid);
-	ic[n] = IC_DOWNLOAD, lab[n] = _("Crear copia de la partida"), col[n] = T.ok, act[n++] = 0;
+	ic[n] = IC_DOWNLOAD, lab[n] = _("Hacer copia de seguridad"), col[n] = T.ok, act[n++] = 0;
 	if (rdy && TT.copies > 0)
-		ic[n] = IC_FOLDER, lab[n] = _("Ver copias de la partida"), col[n] = T.text, act[n++] = 1;
+		ic[n] = IC_CLOCK, lab[n] = _("Restaurar una copia"), col[n] = T.text, act[n++] = 1;
 	if (t && !self && t->upd_size) {
 		char z[24];
 		util_fmt_size(z, sizeof z, t->upd_size);
@@ -7538,6 +7594,24 @@ static void tt_draw(void)
 	}
 	if (t && !self)
 		ic[n] = IC_TRASH, lab[n] = _("Desinstalar"), col[n] = T.danger, act[n++] = 2;
+	// la segunda hoja: de qué fecha
+	{
+		IconId ric[6];
+		const char *rlab[6];
+		u32 rcol[6];
+		for (int i = 0; i < TT.rs_n; i++)
+			ric[i] = IC_CLOCK, rlab[i] = TT.rs_lab[i], rcol[i] = T.text;
+		int rr = sheet_list(&TT.rs_open, &TT.rs_just, &TT.rs_anim, &TT.rs_sel, _("Restaurar una copia"), ric, rlab, rcol, TT.rs_n);
+		if (rr >= 0 && t && rr < TT.rs_n) {
+			snprintf(TT.rs_pick, sizeof TT.rs_pick, "%s/%s", TT.rs_dir, TT.rs_name[rr]);
+			char msg[360];
+			snprintf(msg, sizeof msg, _("Tu progreso de ahora en «%s» se cambiará por el del %s. Si quieres conservarlo, haz antes una copia de seguridad."), t->title,
+			         TT.rs_lab[rr]);
+			U.dlg_arg = (int)(t - TI);
+			dialog_open(DLG_RESTORE, _("¿Restaurar esta copia?"), msg, _("Restaurar"), true);
+			return;
+		}
+	}
 	int r = sheet_list(&TT.open, &TT.just, &TT.anim, &TT.sel, t ? t->title : "", ic, lab, col, n);
 	if (r < 0 || !t)
 		return;
@@ -7561,17 +7635,10 @@ static void tt_draw(void)
 	if (r == 0)
 		tt_backup(t);
 	else if (r == 1) {
-		char gd[512];
-		save_dir(t, gd, sizeof gd);
-		bool d;
-		u64 sz;
-		if (fsx_stat(gd, &d, &sz) < 0)
+		if (!tt_restore_list(t))
 			toast_icon(_("Este juego no tiene copias de seguridad"), IC_INFO, T.text2);
-		else { // atrás (B o la flecha) vuelve a la lista de títulos, no sube por la SD
-			f_load(gd);
-			util_strlcpy(F.ret_from, F.path, sizeof F.ret_from);
-			util_strlcpy(F.ret_to, "@titles", sizeof F.ret_to);
-		}
+		else
+			TT.rs_open = TT.rs_just = true, TT.rs_sel = 0;
 	} else {
 		char msg[300], sz[24];
 		util_fmt_size(sz, sizeof sz, t->size + t->upd_size + t->dlc_size);
@@ -7582,7 +7649,6 @@ static void tt_draw(void)
 }
 
 static float info_row(float x, float y, float w, const char *k, const char *v, u32 vc, float a);
-static void f_fmt_date(char *out, size_t n, u64 t);
 
 static void ver_text(u16 v, char *out, size_t n)
 {
@@ -10727,7 +10793,7 @@ static void tab_files(void)
 		draw_rrect(ox, 6, ow, 20, 10, touch_in(ox, 4, ow, 24) ? T.surface2 : T.surface);
 		text_draw_center(ord, ox + ow / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, MU_ACC);
 		text_draw_right(c, ox - 8, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.text3);
-		if (!g_dialog.open && (hdr_hit(ox, 6, ow, 20) || (U.buttons && (g_kdown & KEY_Y) && !TT.open))) {
+		if (!g_dialog.open && (hdr_hit(ox, 6, ow, 20) || (U.buttons && (g_kdown & KEY_Y) && !TT.open && !TT.rs_open))) {
 			TI_by_size = !TI_by_size;
 			g_kdown &= ~KEY_Y;
 			f_load("@titles");
@@ -14271,7 +14337,7 @@ static void hm_show(void)
 	hm_load();
 	// las hojas abiertas en una aplicación se cierran: si no, al abrir otra seguirían tapando su entrada sin verse
 	HB.focus = -1;
-	XS.open = QA.open = DVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = TS.open = HS.open = ZS.open = DS.open = TT.open = false;
+	XS.open = QA.open = DVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = TS.open = HS.open = ZS.open = DS.open = TT.open = TT.rs_open = false;
 	HM.open = true;
 	HM.fade = 0;
 	HM.page_pos = HM.sel / hm_per_page();
@@ -16345,7 +16411,7 @@ static void draw_bottom(void)
 	u32 kd = g_kdown, kr = g_krepeat;
 	Touch tc = g_touch;
 	bool viewer = U.tab == TAB_FILES && VW.kind;
-	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || MU.open || U.ins_pend || viewer;
+	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
 	if (overlay) {
 		g_kdown = g_krepeat = 0;
 		memset(&g_touch, 0, sizeof g_touch);
@@ -16505,6 +16571,9 @@ static void handle_dialog(int ctx, bool ok)
 	} else if (ctx == DLG_CLOUT) {
 		cloud_disconnect();
 		toast_icon(_("OneDrive desconectado"), IC_LOGOUT, T.text2);
+	} else if (ctx == DLG_RESTORE) {
+		if (U.dlg_arg >= 0 && U.dlg_arg < TI_n)
+			tt_restore(&TI[U.dlg_arg]);
 	} else if (ctx == DLG_HISTCLEAR) {
 		hist_clear();
 		toast_icon(_("Historial borrado"), IC_TRASH, T.text2);
@@ -17368,7 +17437,7 @@ static void titles_reload(void)
 // cada vuelta: la lista nueva, cuando llega; no mientras haya algo abierto que apunte a uno de la anterior
 static void tl_poll(void)
 {
-	if (!TL.run || !TL.done || g_dialog.open || TT.open || UN.busy)
+	if (!TL.run || !TL.done || g_dialog.open || TT.open || TT.rs_open || UN.busy)
 		return;
 	if (TL.thr) {
 		threadJoin(TL.thr, U64_MAX);

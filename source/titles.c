@@ -400,6 +400,170 @@ int save_backups_count(const TitleInfo *t, u64 *last)
 	return c.n;
 }
 
+
+/* ---------------------------------------------------------------- restaurar una copia (como Checkpoint) */
+
+static int u8to16(u16 *out, int max, const char *s)
+{
+	int o = 0;
+	const u8 *p = (const u8 *)s;
+	while (*p && o < max - 2) {
+		u32 c;
+		if (*p < 0x80)
+			c = *p++;
+		else if ((*p & 0xE0) == 0xC0 && p[1]) {
+			c = (*p & 0x1F) << 6 | (p[1] & 0x3F);
+			p += 2;
+		} else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
+			c = (*p & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F);
+			p += 3;
+		} else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) {
+			c = (*p & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F);
+			p += 4;
+		} else
+			return -1;
+		if (c >= 0x10000) {
+			c -= 0x10000;
+			out[o++] = 0xD800 | (c >> 10);
+			out[o++] = 0xDC00 | (c & 0x3FF);
+		} else
+			out[o++] = c;
+	}
+	out[o] = 0;
+	return o;
+}
+
+typedef struct {
+	FsxEntry *e;
+	int n, cap;
+} EntList;
+
+/* lo que deja macOS (._algo, .DS_Store) no es de la partida: Checkpoint también lo salta */
+static bool junk_name(const char *nm)
+{
+	return !strncmp(nm, "._", 2) || !strcmp(nm, ".DS_Store") || !strcmp(nm, ".") || !strcmp(nm, "..");
+}
+
+static bool ent_cb(const FsxEntry *e, void *u)
+{
+	EntList *l = u;
+	if (junk_name(e->name))
+		return true;
+	if (l->n == l->cap) {
+		int nc = l->cap ? l->cap * 2 : 16;
+		FsxEntry *ne = realloc(l->e, nc * sizeof *ne);
+		if (!ne)
+			return false;
+		l->e = ne, l->cap = nc;
+	}
+	l->e[l->n++] = *e;
+	return true;
+}
+
+/* primero se mira la copia entera, sin tocar la partida: cuántos archivos tiene y si caben sus rutas */
+static bool vet_dir(const char *sd, const char *rel, int depth, int *files)
+{
+	if (depth > 16)
+		return false;
+	EntList l = {0};
+	if (fsx_list(sd, false, ent_cb, &l) < 0) {
+		free(l.e);
+		return false;
+	}
+	bool ok = true;
+	for (int i = 0; ok && i < l.n; i++) {
+		char s2[800], r2[600];
+		if (snprintf(r2, sizeof r2, "%s/%s", rel, l.e[i].name) >= 250) // la partida no admite rutas tan largas
+			ok = false;
+		else if (l.e[i].dir) {
+			snprintf(s2, sizeof s2, "%s/%s", sd, l.e[i].name);
+			ok = vet_dir(s2, r2, depth + 1, files);
+		} else
+			(*files)++;
+	}
+	free(l.e);
+	return ok;
+}
+
+static bool put_dir(FS_Archive a, const char *sd, const char *rel, u8 *buf)
+{
+	EntList l = {0};
+	if (fsx_list(sd, false, ent_cb, &l) < 0) {
+		free(l.e);
+		return false;
+	}
+	bool ok = true;
+	for (int i = 0; ok && i < l.n; i++) {
+		char s2[800], r2[600];
+		u16 p16[300];
+		snprintf(s2, sizeof s2, "%s/%s", sd, l.e[i].name);
+		snprintf(r2, sizeof r2, "%s/%s", rel, l.e[i].name);
+		int pl = u8to16(p16, 300, r2);
+		if (pl < 0) {
+			ok = false;
+			break;
+		}
+		FS_Path fp = {PATH_UTF16, (pl + 1) * 2, p16};
+		if (l.e[i].dir) {
+			ok = R_SUCCEEDED(FSUSER_CreateDirectory(a, fp, 0)) && put_dir(a, s2, r2, buf);
+			continue;
+		}
+		char sp[820];
+		snprintf(sp, sizeof sp, "sdmc:%s", s2);
+		FILE *in = fopen(sp, "rb");
+		Handle f;
+		u64 sz = l.e[i].size, off = 0;
+		if (!in || R_FAILED(FSUSER_CreateFile(a, fp, 0, sz)) || R_FAILED(FSUSER_OpenFile(&f, a, fp, FS_OPEN_WRITE, 0))) {
+			if (in)
+				fclose(in);
+			ok = false;
+			break;
+		}
+		while (off < sz) {
+			size_t rd = fread(buf, 1, sz - off > 64 * 1024 ? 64 * 1024 : (size_t)(sz - off), in);
+			u32 wr = 0;
+			if (!rd || R_FAILED(FSFILE_Write(f, &wr, off, buf, rd, 0)) || wr != rd)
+				break;
+			off += rd;
+		}
+		if (off != sz)
+			ok = false;
+		FSFILE_Close(f);
+		fclose(in);
+	}
+	free(l.e);
+	return ok;
+}
+
+int save_restore(const TitleInfo *t, const char *src)
+{
+	int files = 0;
+	if (!vet_dir(src, "", 0, &files))
+		return -3; // la copia no se puede leer o tiene rutas que no caben
+	if (!files)
+		return -4; // vacía: Checkpoint tampoco la pone (borraría la partida y no dejaría nada)
+	u32 path[3] = {MEDIATYPE_SD, (u32)t->tid, (u32)(t->tid >> 32)};
+	FS_Archive a;
+	if (R_FAILED(FSUSER_OpenArchive(&a, ARCHIVE_USER_SAVEDATA, (FS_Path){PATH_BINARY, sizeof path, path})))
+		return -1; // el juego aún no tiene partida: hay que abrirlo una vez
+	u8 *buf = malloc(64 * 1024);
+	bool ok = buf && R_SUCCEEDED(FSUSER_DeleteDirectoryRecursively(a, fsMakePath(PATH_ASCII, "/")));
+	if (ok)
+		ok = put_dir(a, src, "", buf);
+	free(buf);
+	if (ok)
+		ok = R_SUCCEEDED(FSUSER_ControlArchive(a, ARCHIVE_ACTION_COMMIT_SAVE_DATA, NULL, 0, NULL, 0));
+	FSUSER_CloseArchive(a);
+	if (ok) {
+		// como Checkpoint: se borra el «valor seguro» para que el juego acepte la partida de antes
+		u64 sv = ((u64)SECUREVALUE_SLOT_SD << 32) | ((((u32)t->tid >> 8) & 0xFFFFF) << 8);
+		u8 existed = 0;
+		FSUSER_ControlSecureSave(SECURESAVE_ACTION_DELETE, &sv, sizeof sv, &existed, 1);
+	}
+	util_log("restaurar la partida %016llX desde %s: %d archivos%s", (unsigned long long)t->tid, src, files, ok ? "" : " (error)");
+	return ok ? 0 : -2;
+}
+
 /* ---------------------------------------------------------------- liberar espacio: por partes y datos extra */
 
 int title_uninstall_part(u64 tid, int part)

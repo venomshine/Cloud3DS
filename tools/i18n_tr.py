@@ -4030,4 +4030,15 @@ TR = {
     'AYER': ('YESTERDAY', '昨日'),
     'ESTA SEMANA': ('THIS WEEK', '今週'),
     'ANTES': ('EARLIER', 'それ以前'),
+    'Hacer copia de seguridad': ('Back up save data', 'セーブデータをバックアップ'),
+    'Restaurar una copia': ('Restore a backup', 'バックアップを復元'),
+    'Restaurar': ('Restore', '復元'),
+    '¿Restaurar esta copia?': ('Restore this backup?', 'このバックアップを復元しますか？'),
+    'Tu progreso de ahora en «%s» se cambiará por el del %s. Si quieres conservarlo, haz antes una copia de seguridad.':
+        ('Your current progress in “%s” will be replaced with the one from %s. To keep it, back it up first.',
+         '「%s」の現在の進行状況は %s のものに置き換わります。残したい場合は、先にバックアップしてください。'),
+    'Copia restaurada: el juego ya tiene ese progreso': ('Backup restored: the game now has that progress', '復元しました：ゲームはその進行状況になりました'),
+    'Abre el juego una vez y vuelve a intentarlo': ('Open the game once and try again', '一度ゲームを起動してから、もう一度お試しください'),
+    'Esa copia está vacía': ('That backup is empty', 'そのバックアップは空です'),
+    'No se pudo restaurar la copia': ('Could not restore the backup', 'バックアップを復元できませんでした'),
 }
