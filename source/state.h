@@ -107,6 +107,8 @@ typedef struct {
 	char card_tok[33];    /* para qué dispositivo es */
 	char card_path[160];  /* el PNG en la SD ("/3ds/i3DS/Tarjetas/…png") */
 	char card_title[128]; /* el nombre del enlace */
+	bool card_req;        /* la web pide la tarjeta de un enlace (Enlaces → QR): la dibuja la consola y se la manda */
+	char card_req_url[2048], card_req_tok[33], card_req_dev[48];
 	bool qr_min;      /* tarjeta del QR minimizada */
 	bool srv_off;     /* servidor apagado desde Ajustes */
 	u8   f_sort;      /* explorador de la consola: 0 nombre, 1 fecha, 2 tamaño, 3 tipo */

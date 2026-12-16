@@ -1187,6 +1187,26 @@ bool music_next_name(char *out, size_t n)
 	return ok;
 }
 
+int music_queue(char (*out)[256], int max)
+{
+	int k = 0;
+	if (!M.thr || max <= 0)
+		return 0;
+	LightLock_Lock(&M.lock);
+	if (M.list && M.order && M.n && M.s.repeat != MR_ONE)
+		for (int i = 1; i < M.n && k < max; i++) {
+			int p = M.pos + i;
+			if (p >= M.n) {
+				if (M.s.repeat != MR_ALL)
+					break;
+				p -= M.n;
+			}
+			snprintf(out[k++], 256, "%s", M.list[M.order[p]]);
+		}
+	LightLock_Unlock(&M.lock);
+	return k;
+}
+
 bool music_playing(void)
 {
 	return M.thr && M.s.st == MU_PLAY;

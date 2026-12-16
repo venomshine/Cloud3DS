@@ -19924,6 +19924,23 @@ static void hi_send_go(void)
 // cada fotograma (esté donde esté): recoge lo que dibujó el hilo de la tarjeta
 static void hi_tick(void)
 {
+	if (!HI.send_pend) { // la web pide la tarjeta de un enlace (su botón del QR): como «Enviar a» ese dispositivo
+		state_lock();
+		bool rq = G.card_req;
+		if (rq) {
+			G.card_req = false;
+			util_strlcpy(HI.send_url, G.card_req_url, sizeof HI.send_url);
+			util_strlcpy(HI.send_tok, G.card_req_tok, sizeof HI.send_tok);
+			util_strlcpy(HI.send_dev, G.card_req_dev, sizeof HI.send_dev);
+		}
+		state_unlock();
+		if (rq) {
+			if (HW.st != 0)
+				HI.send_pend = true;
+			else
+				hi_send_go();
+		}
+	}
 	if (HW.st == 0 && HI.send_pend) { // una que esperaba a que el hilo quedara libre
 		HI.send_pend = false;
 		hi_send_go();
@@ -23591,6 +23608,7 @@ static void nt_post(int src, int ic, const char *title, const char *body)
 				return;
 	if (NT.cnt == NT_MAX)
 		nt_remove(0);
+	news_feed_add(src, title, body); // (también a la campanita de la web)
 	Ntf *n = &NT.n[NT.cnt++];
 	memset(n, 0, sizeof *n);
 	n->id = ++NT.next, n->src = src, n->ic = ic, n->at = util_unix_now(), n->k = 1;

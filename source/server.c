@@ -26,6 +26,8 @@
 #include "zipjob.h"
 #include "search.h"
 #include "trash.h"
+#include "hist.h"
+#include "news.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -766,9 +768,11 @@ static void h_rev(Conn *c)
 	web_seen_ms = util_ms();
 	state_lock();
 	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token); // la tarjeta, solo al que se la mandaron
-	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu}", (unsigned long)G.fsrev,
-	                 (unsigned long)(G.shots_live ? G.shot_rev : 0), (unsigned long)(mine ? G.card_rev : 0));
+	u32 fs = G.fsrev, shot = G.shots_live ? G.shot_rev : 0, card = mine ? G.card_rev : 0;
 	state_unlock();
+	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu,\"nt\":%lu,\"ln\":%lu,\"dl\":%lu}", (unsigned long)fs,
+	                 (unsigned long)shot, (unsigned long)card, (unsigned long)news_feed_rev(), (unsigned long)hist_rev(),
+	                 (unsigned long)dl_rev());
 	resp(c, 200, "application/json", b, n, NULL);
 }
 
@@ -805,6 +809,103 @@ static void h_card(Conn *c)
 	state_unlock();
 	resp_json(c, 200, &b);
 	free(b.p);
+}
+
+/* la campanita de la web: los mismos avisos que la de la app (los últimos) */
+static void h_notifs(Conn *c)
+{
+	static NewsItem it[NF_MAX];
+	int n = news_feed_list(it, NF_MAX);
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"items\":[", (unsigned long)news_feed_rev());
+	for (int i = 0; i < n; i++) {
+		buf_printf(&b, "%s{\"id\":%lu,\"src\":%d,\"at\":%llu,\"title\":", i ? "," : "", (unsigned long)it[i].id, it[i].src,
+		           (unsigned long long)it[i].at);
+		buf_json_str(&b, it[i].title);
+		buf_puts(&b, ",\"body\":");
+		buf_json_str(&b, it[i].body);
+		buf_puts(&b, "}");
+	}
+	buf_puts(&b, "]}");
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* Enlaces: lo descargado de Internet y lo guardado para luego (GET links; POST link_op) */
+static void h_links(Conn *c)
+{
+	static HistEnt e;
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"items\":[", (unsigned long)hist_rev());
+	int n = hist_count();
+	for (int i = 0, k = 0; i < n; i++) {
+		if (!hist_get(i, &e))
+			break;
+		buf_printf(&b, "%s{\"i\":%d,\"url\":", k++ ? "," : "", i);
+		buf_json_str(&b, e.url);
+		buf_puts(&b, ",\"name\":");
+		buf_json_str(&b, e.name);
+		buf_puts(&b, ",\"host\":");
+		buf_json_str(&b, e.host);
+		buf_puts(&b, ",\"label\":");
+		buf_json_str(&b, e.label);
+		buf_printf(&b, ",\"when\":%llu,\"size\":%llu,\"installed\":%s,\"later\":%s}", (unsigned long long)e.when,
+		           (unsigned long long)e.size, e.installed ? "true" : "false", e.later ? "true" : "false");
+	}
+	buf_puts(&b, "]}");
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+static void h_link_op(Conn *c, const char *body)
+{
+	static char url[2048];
+	char op[16] = "", name[128] = "", label[128] = "";
+	qget(c->query, "op", op, sizeof op);
+	if (!qget(body, "url", url, sizeof url) && !qget(c->query, "url", url, sizeof url))
+		url[0] = 0;
+	int i = url[0] ? hist_find(url) : -1;
+	if (!strcmp(op, "later")) { // guardar para luego (Añadir enlace)
+		const char *h = strstr(url, "://");
+		char host[64] = "";
+		if (h) {
+			h += 3;
+			size_t l = strcspn(h, "/:?#");
+			if (l >= sizeof host)
+				l = sizeof host - 1;
+			memcpy(host, h, l), host[l] = 0;
+		}
+		qget(c->query, "name", name, sizeof name);
+		if (!name[0]) { // el nombre del archivo, de la dirección
+			const char *q = url + strcspn(url, "?#"), *s = q;
+			while (s > url && s[-1] != '/')
+				s--;
+			size_t l = (size_t)(q - s) < sizeof name ? (size_t)(q - s) : sizeof name - 1;
+			memcpy(name, s, l), name[l] = 0;
+		}
+		if (!h || !hist_later(url, name[0] ? name : host, host)) {
+			resp_err(c, 400, h ? "exists" : "bad_url");
+			return;
+		}
+	} else if (!strcmp(op, "del") && i >= 0)
+		hist_del(i);
+	else if (!strcmp(op, "label") && i >= 0) {
+		qget(c->query, "label", label, sizeof label);
+		hist_set_label(i, label);
+	} else if (!strcmp(op, "clear_done"))
+		hist_clear_done();
+	else if (!strcmp(op, "card") && i >= 0 && c->dev >= 0) { // su QR en la tarjeta 4:3: la dibuja la consola y llega por «card»
+		state_lock();
+		util_strlcpy(G.card_req_url, url, sizeof G.card_req_url);
+		util_strlcpy(G.card_req_tok, G.dev[c->dev].token, sizeof G.card_req_tok);
+		util_strlcpy(G.card_req_dev, G.dev[c->dev].name, sizeof G.card_req_dev);
+		G.card_req = true;
+		state_unlock();
+	} else {
+		resp_err(c, 400, i < 0 && strcmp(op, "clear_done") ? "not_found" : "bad_op");
+		return;
+	}
+	resp_ok(c);
 }
 
 static void h_info(Conn *c)
@@ -1088,6 +1189,58 @@ static bool zs_fill(Conn *c)
 }
 
 /* extraer un ZIP de la SD (desde la web): p = el ZIP, new=1 en una carpeta nueva; GET zipjob: cómo va */
+/* comprimir en ZIP en la consola: los nombres (uno por línea) de d → d/n (como «Comprimir en ZIP» de la app) */
+static void h_zip_make(Conn *c, const char *body)
+{
+	char d[512], zn[256] = "";
+	bool dir;
+	u64 sz;
+	if (!qget(c->query, "d", d, sizeof d) || !fsx_path_ok(d) || fsx_stat(d, &dir, &sz) < 0 || !dir) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	if (!check_write(c, d, SYS_CONFIRM))
+		return;
+	qget(c->query, "n", zn, sizeof zn);
+	int n = 0;
+	for (const char *p = body; *p; p++)
+		n += *p == '\n';
+	char (*names)[256] = calloc(n + 1, 256);
+	if (!names) {
+		resp_err(c, 500, "io");
+		return;
+	}
+	n = 0;
+	for (const char *p = body; *p;) {
+		const char *e = strchr(p, '\n');
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		if (l && l < 256) {
+			memcpy(names[n], p, l);
+			names[n][l] = 0;
+			if (fsx_name_ok(names[n]))
+				n++;
+		}
+		p += l + (e ? 1 : 0);
+	}
+	if (!n || !zn[0] || !fsx_name_ok(zn)) {
+		free(names);
+		resp_err(c, 400, "bad_name");
+		return;
+	}
+	char dev[48];
+	state_lock();
+	util_strlcpy(dev, G.dev[c->dev].name, sizeof dev);
+	state_unlock();
+	int r = zipjob_create(d, names, n, zn, dev);
+	free(names);
+	if (r != ZIP_OK) {
+		static const char *const E[] = {"ok", "bad_zip", "zip_unsupported", "io", "no_space", "canceled", "zip_damaged", "zip_too_big", "busy", "empty"};
+		resp_err(c, r == ZIP_NO_SPACE ? 507 : r == ZIP_BUSY ? 409 : 400, E[-r]);
+		return;
+	}
+	resp_ok(c);
+}
+
 static void h_unzip(Conn *c)
 {
 	char p[1024];
@@ -1410,6 +1563,11 @@ static void h_music(Conn *c, bool post)
 			music_shuffle();
 		else if (!strcmp(op, "repeat"))
 			music_repeat();
+		else if (!strcmp(op, "seek")) { // ir a esa parte (en ms)
+			char ms[16] = "";
+			qget(c->query, "ms", ms, sizeof ms);
+			music_seek((u32)strtoul(ms, NULL, 10));
+		}
 		else if (!strcmp(op, "like")) { // SoundCloud: «Me gusta» de lo que suena
 			MusicState ms;
 			ScTrack t;
@@ -1450,7 +1608,16 @@ static void h_music(Conn *c, bool post)
 		buf_puts(&b, "\"");
 	} else
 		buf_puts(&b, "\"\"");
-	buf_puts(&b, "}");
+	// a continuación: las que sonarán después
+	static char q[20][256];
+	int nq = m.st == MU_OFF ? 0 : music_queue(q, 20);
+	buf_puts(&b, ",\"next\":[");
+	for (int i = 0; i < nq; i++) {
+		if (i)
+			buf_puts(&b, ",");
+		buf_json_str(&b, q[i]);
+	}
+	buf_puts(&b, "]}");
 	resp_json(c, 200, &b);
 	free(b.p);
 }
@@ -2441,6 +2608,14 @@ static void route(Conn *c, const char *body)
 		h_zip(c);
 	else if (strcmp(p, "unzip") == 0 && post)
 		h_unzip(c);
+	else if (strcmp(p, "zip_make") == 0 && post)
+		h_zip_make(c, body ? body : "");
+	else if (strcmp(p, "notifs") == 0 && get)
+		h_notifs(c);
+	else if (strcmp(p, "links") == 0 && get)
+		h_links(c);
+	else if (strcmp(p, "link_op") == 0 && post)
+		h_link_op(c, body ? body : "");
 	else if (strcmp(p, "zipjob") == 0 && get)
 		h_zipjob(c);
 	else if (strcmp(p, "search") == 0 && get)

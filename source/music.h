@@ -53,6 +53,8 @@ void music_get(MusicState *s);
 bool music_playing(void);  /* sonando (no en pausa) */
 /* la que sonará después (su nombre en la lista); false si no hay (la última, o repetir una) */
 bool music_next_name(char *out, size_t n);
+/* las que sonarán después, en orden (como mucho max); cuántas */
+int  music_queue(char (*out)[256], int max);
 /* la carátula de la canción actual, si la trae (RGBA, malloc); *track dice de cuál */
 bool music_cover(u8 **rgba, int *w, int *h, u32 *track);
 /* ecualizador: el preset (MU_EQ_*), guardado en la SD; se aplica desde el siguiente búfer */

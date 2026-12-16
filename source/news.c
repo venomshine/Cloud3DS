@@ -47,6 +47,45 @@ static bool want(int kind)
 
 static LightLock nlock = 1; // (newsInit y newsExit no aguantan dos hilos a la vez)
 
+// la campanita de la web: los mismos avisos que la de la app
+static LightLock flock = 1;
+static NewsItem F[NF_MAX];
+static int fn, fhead; // fhead: dónde va el siguiente
+static u32 fnext, frev;
+
+void news_feed_add(int src, const char *title, const char *body)
+{
+	LightLock_Lock(&flock);
+	NewsItem *x = &F[fhead];
+	memset(x, 0, sizeof *x);
+	x->id = ++fnext, x->src = src, x->at = util_unix_now();
+	util_strlcpy(x->title, title ? title : "", sizeof x->title);
+	util_strlcpy(x->body, body ? body : "", sizeof x->body);
+	fhead = (fhead + 1) % NF_MAX;
+	if (fn < NF_MAX)
+		fn++;
+	frev++;
+	LightLock_Unlock(&flock);
+}
+
+u32 news_feed_rev(void)
+{
+	LightLock_Lock(&flock);
+	u32 r = frev;
+	LightLock_Unlock(&flock);
+	return r;
+}
+
+int news_feed_list(NewsItem *out, int max)
+{
+	LightLock_Lock(&flock);
+	int n = fn < max ? fn : max;
+	for (int i = 0; i < n; i++)
+		out[i] = F[(fhead - 1 - i + NF_MAX * 2) % NF_MAX];
+	LightLock_Unlock(&flock);
+	return n;
+}
+
 // a las Notificaciones de la consola (el título, como mucho 32 caracteres)
 void news_post(const char *title, const char *msg)
 {

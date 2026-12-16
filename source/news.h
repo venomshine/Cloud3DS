@@ -21,3 +21,16 @@ void news_init(void);
 /* a las Notificaciones de la consola, ya (de cualquier hilo; sin mirar los ajustes) */
 void news_post(const char *title, const char *msg);
 void news_exit(void);
+
+/* los avisos de la campanita de la app, también para la web (la campanita de la web): los últimos NF_MAX */
+#define NF_MAX 30
+typedef struct {
+	u32 id;
+	int src;          /* de dónde viene (los NA_* de la app: 0 descargas, 1 títulos, 2 actualización, 3 compartir, 4 nube, 5 música, 6 sistema) */
+	u64 at;           /* cuándo (unix) */
+	char title[96];
+	char body[160];
+} NewsItem;
+void news_feed_add(int src, const char *title, const char *body); /* de cualquier hilo */
+u32  news_feed_rev(void);                                        /* cambia con cada aviso nuevo */
+int  news_feed_list(NewsItem *out, int max);                     /* del más nuevo al más viejo */
