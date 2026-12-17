@@ -19874,7 +19874,11 @@ static struct {
 	SharePeer peers[SHARE_PEERS];
 	int np, avail[SHARE_PEERS], na, npaired;
 	u32 rev;
-} SXP = {.rev = ~0u};
+	bool all;      // «Ver todo»: la lista entera en lugar del radar
+	int sent;      // a cuál se está enviando (su sitio en peers) o -1
+	u32 sent_rev;  // (el envío que es)
+	float sent_t;  // desde cuándo se ve cómo acabó
+} SXP = {.rev = ~0u, .sent = -1};
 
 static bool sx_is_open(void) { return SXP.open || SXP.anim > 0.01f; }
 
@@ -19891,7 +19895,39 @@ static void sx_open(void)
 	SXP.size = ms_size(&SXP.ndir);
 	share_discover(); // (comprueba también cuáles de las vinculadas responden ahora)
 	SXP.t0 = g_time, SXP.rev = ~0u, SXP.sel = 0;
+	SXP.all = false, SXP.sent = -1;
 	SXP.open = SXP.just = true;
+}
+
+// una consola en el radar: el logo de i3DS en redondo, su nombre y por dónde llega; enviando, un aro con lo que va
+static void sx_avatar(const SharePeer *p, float cx, float cy, bool hl, bool ring, const ShareXfer *x, float a)
+{
+	const float R = 22;
+	if (hl)
+		draw_circle(cx, cy, R + 5, col_alpha(T.accent, 0.25f * a)), draw_ring(cx, cy, R + 4, 1.5f, col_alpha(T.accent, a));
+	draw_circle(cx, cy, R + 1, col_alpha(T.surface2, a));
+	draw_mark(cx, cy, R * 1.55f, a);
+	if (ring && x) {
+		if (x->st == SF_RUN && x->total) {
+			float f = (float)((double)x->done / x->total);
+			draw_ring(cx, cy, R + 4, 3, col_alpha(T.text3, 0.25f * a));
+			draw_arc(cx, cy, R + 4, 3, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * f, col_alpha(T.accent, a));
+		} else if (x->st == SF_PREP || x->st == SF_WAIT || x->st == SF_RUN) {
+			float a0 = g_a11y.reduce_motion ? 0 : g_time * 5;
+			draw_arc(cx, cy, R + 4, 3, a0, a0 + 1.6f, col_alpha(T.accent, a));
+		} else if (x->st == SF_DONE)
+			sh_badge(cx + R * 0.72f, cy + R * 0.72f, 8, IC_CHECK, T.ok, a);
+		else
+			sh_badge(cx + R * 0.72f, cy + R * 0.72f, 8, IC_CLOSE, T.danger, a);
+	} else if (p->trusted)
+		sh_badge(cx + R * 0.72f, cy + R * 0.72f, 7, IC_SHIELD, T.ok, a);
+	text_draw_center_clip(p->name[0] ? p->name : "3DS", cx, cy + R + 7, 96, TS_SUB, col_alpha(T.text, a));
+	const char *how = _("Wi-Fi");
+	if (ring && x)
+		how = x->st == SF_DONE ? _("Enviado") : x->st == SF_REFUSED ? _("Rechazado") : x->st == SF_NOSPACE ? _("Sin espacio")
+		    : x->st == SF_FAIL ? _("No se envió") : x->st == SF_CANCELED ? _("Cancelado") : x->st == SF_RUN ? _("Enviando…") : _("Esperando…");
+	text_draw_center_clip(how, cx, cy + R + 7 + text_lineh(TS_SUB), 96, TS_SUB,
+	                      col_alpha(ring && x && x->st == SF_DONE ? T.ok : ring && x && x->st >= SF_REFUSED ? T.danger : T.text3, a));
 }
 
 static void sx_draw(void)
@@ -19909,14 +19945,30 @@ static void sx_draw(void)
 			if (SXP.peers[i].paired && SXP.peers[i].online)
 				SXP.avail[SXP.na++] = i;
 		}
+		for (int i = 3; SXP.sent >= 0 && i < SXP.na; i++) // (a la que se envía, siempre entre las tres de delante)
+			if (SXP.avail[i] == SXP.sent) {
+				int t = SXP.avail[2];
+				SXP.avail[2] = SXP.sent, SXP.avail[i] = t;
+			}
 	}
-	const float RH = 36, top = 66, bot = 16;
-	float body = SXP.na ? SXP.na * RH : 84;
+	// como AirDrop: hasta tres consolas en un radar y, si hay más, «Ver todo» con la lista entera
+	ShareXfer x;
+	share_send_state(&x);
+	bool sending = SXP.sent >= 0 && x.rev == SXP.sent_rev;
+	if (sending && x.st >= SF_DONE && !SXP.sent_t)
+		SXP.sent_t = g_time;
+	if (sending && SXP.sent_t && g_time - SXP.sent_t > 1.6f && SXP.open) // (acabó: se ve un momento y se cierra)
+		SXP.open = false;
+	bool list = SXP.all && SXP.na > 3 && !sending;
+	const float RH = 36, top = 66, bot = 16, RAD = 104;
+	float body = !SXP.na ? 84 : list ? SXP.na * RH : RAD + (SXP.na > 3 ? 30 : 0);
+	if (list && top + body + bot > SCR_H - 8)
+		body = SCR_H - 8 - top - bot;
 	float y = f_sheet_bg(SXP.anim, top + body + bot);
 	bool fresh = SXP.just, live = SXP.open && !fresh;
 	SXP.just = false;
 	g_fa = ease_out_cubic(SXP.anim);
-	text_draw_clip(_("Enviar a otra 3DS"), 20, y + 16, BOT_W - 40, 0.56f, FA(T.text));
+	text_draw_clip(list ? _("Todas tus consolas") : _("Enviar a otra 3DS"), 20, y + 16, BOT_W - 40, 0.56f, FA(T.text));
 	char sub[96], sz[24];
 	snprintf(sub, sizeof sub, SXP.n == 1 ? _("1 elemento") : _("%d elementos"), SXP.n);
 	if (!SXP.ndir && SXP.size) {
@@ -19925,26 +19977,75 @@ static void sx_draw(void)
 	}
 	text_draw_clip(sub, 20, y + 36, BOT_W - 40, TS_SUB, FA(T.text3));
 	char cap[48];
-	util_strlcpy(cap, _("Tus consolas"), sizeof cap);
+	util_strlcpy(cap, _("Disponibles"), sizeof cap);
 	f_upper(cap);
 	f_caps(cap, 24, y + top - 14, BOT_W - 48);
 	const float X = 14, W = BOT_W - 28;
 	float cy = y + top;
 	int pick = -1;
+	bool see_all = false;
 	if (!SXP.na) { // aún nada: buscando, o ninguna disponible
 		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
 		draw_surface(X, cy, W, body, 12, g_fa);
 		bool searching = g_time - SXP.t0 < 4;
-		if (searching)
-			un_spinner(BOT_W / 2, cy + 24, 9, T.text2, g_fa);
-		else
+		if (searching) { // las ondas del radar, buscando
+			for (int k = 0; k < 3 && !g_a11y.reduce_motion; k++) {
+				float ph = fmodf(g_time * 0.7f + k / 3.0f, 1);
+				draw_ring(BOT_W / 2, cy + 24, 8 + 22 * ph, 1.2f, FA(col_alpha(T.accent, 0.5f * (1 - ph))));
+			}
+			draw_mark(BOT_W / 2, cy + 24, 20, g_fa);
+		} else
 			draw_icon(IC_3DS, BOT_W / 2, cy + 24, 18, FA(T.text3));
 		const char *t = searching ? _("Buscando tus consolas…") : SXP.npaired ? _("Ninguna está disponible ahora") : _("Aún no has vinculado ninguna consola");
-		const char *s = searching ? "" : SXP.npaired ? _("Abre i3DS en la otra consola, en la misma Wi-Fi.") : _("Vincúlala desde Compartir.");
+		const char *s = searching ? "" : SXP.npaired ? _("Abre i3DS en la otra consola, conectada a la misma red Wi-Fi.") : _("Vincúlala desde Compartir.");
 		text_draw_center_clip(t, BOT_W / 2, cy + 42, W - 20, TS_BODY, FA(T.text));
 		if (*s)
 			text_draw_center_clip(s, BOT_W / 2, cy + 60, W - 20, TS_SUB, FA(T.text2));
-	} else {
+	} else if (!list) {
+		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
+		draw_surface(X, cy, W, body, 12, g_fa);
+		int shown = SXP.na < 3 ? SXP.na : 3;
+		if (SXP.sel >= shown)
+			SXP.sel = 0;
+		if (U.buttons && live && !sending) {
+			if (g_krepeat & KEY_RIGHT) SXP.sel = (SXP.sel + 1) % shown;
+			if (g_krepeat & KEY_LEFT) SXP.sel = (SXP.sel + shown - 1) % shown;
+			if ((g_krepeat & KEY_DOWN) && SXP.na > 3) SXP.sel = 3;
+			if ((g_krepeat & KEY_UP) && SXP.sel == 3) SXP.sel = 0;
+		}
+		// las ondas detrás, que salen del centro
+		float rcy = cy + 34;
+		gfx_clip(X, cy, W, RAD);
+		for (int k = 0; k < 3 && !g_a11y.reduce_motion; k++) {
+			float ph = fmodf(g_time * 0.35f + k / 3.0f, 1);
+			draw_ring(BOT_W / 2, rcy, 20 + 120 * ph, 1, FA(col_alpha(T.accent, 0.22f * (1 - ph))));
+		}
+		gfx_clip_off();
+		float sa = g_fa, colw = W / shown;
+		for (int i = 0; i < shown; i++) {
+			int pi = SXP.avail[i];
+			const SharePeer *p = &SXP.peers[pi];
+			float k = f_stagger(SXP.anim, i + 1), ax = X + colw * (i + 0.5f), ay = rcy + (1 - k) * 8;
+			g_fa = sa * k;
+			bool me = sending && pi == SXP.sent;
+			bool hl = !sending && ((U.buttons && SXP.sel == i) || (live && touch_in(ax - colw / 2, cy, colw, RAD)));
+			sx_avatar(p, ax, ay, hl, me, me ? &x : NULL, g_fa * (sending && !me ? 0.4f : 1));
+			if (live && !sending && (tap(ax - colw / 2, cy, colw, RAD) || (U.buttons && SXP.sel == i && (g_kdown & KEY_A))))
+				pick = pi;
+		}
+		g_fa = sa;
+		if (SXP.na > 3) { // «Ver todo (N)»
+			char va[48];
+			snprintf(va, sizeof va, _("Ver todo (%d)"), SXP.na);
+			float vw = text_width(va, TS_SUB) + 24, vx = BOT_W / 2 - vw / 2, vy = cy + RAD + 2;
+			bool vh = (U.buttons && SXP.sel == 3) || (live && touch_in(vx, vy, vw, 24));
+			draw_rrect(vx, vy, vw, 22, 11, FA(vh ? col_alpha(T.accent, 0.25f) : T.surface2));
+			if (U.buttons && SXP.sel == 3)
+				draw_rrect_outline(vx, vy, vw, 22, 11, 1.5f, FA(T.accent));
+			text_draw_center(va, BOT_W / 2, vy + 11 - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.accent));
+			see_all = live && !sending && (tap(vx, vy, vw, 24) || (U.buttons && SXP.sel == 3 && (g_kdown & KEY_A)));
+		}
+	} else { // la lista entera
 		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
 		draw_surface(X, cy, W, body, 12, g_fa);
 		if (SXP.sel >= SXP.na)
@@ -19953,21 +20054,22 @@ static void sx_draw(void)
 			if (g_krepeat & KEY_DOWN) SXP.sel = (SXP.sel + 1) % SXP.na;
 			if (g_krepeat & KEY_UP) SXP.sel = (SXP.sel + SXP.na - 1) % SXP.na;
 		}
+		int fit = (int)(body / RH), first = SXP.sel >= fit ? SXP.sel - fit + 1 : 0;
 		float sa = g_fa;
-		for (int i = 0; i < SXP.na; i++) {
+		for (int i = first; i < SXP.na && i < first + fit; i++) {
 			const SharePeer *p = &SXP.peers[SXP.avail[i]];
-			float k = f_stagger(SXP.anim, i + 1), ry = cy + i * RH + (1 - k) * 6;
+			int v = i - first;
+			float k = f_stagger(SXP.anim, v + 1), ry = cy + v * RH + (1 - k) * 6;
 			g_fa = sa * k;
-			if (i)
-				draw_rect(X + 42, cy + i * RH, W - 48, 1, FA(T.divider));
+			if (v)
+				draw_rect(X + 42, cy + v * RH, W - 48, 1, FA(T.divider));
 			bool hl = (U.buttons && SXP.sel == i) || (live && touch_in(X, ry, W, RH));
 			if (hl)
 				f_hl(X + 4, ry + 2, W - 8, RH - 4, 9, U.buttons && SXP.sel == i);
-			draw_tile_body(X + 10, ry + 6, 24, g_fa);
-			draw_icon(IC_3DS, X + 22, ry + 18, 12, FA(T.text));
-			draw_circle(X + 12, ry + 28, 4.2f, FA(T.surface)), draw_circle(X + 12, ry + 28, 3, FA(T.ok));
+			draw_circle(X + 22, ry + 18, 13, FA(T.surface2));
+			draw_mark(X + 22, ry + 18, 20, g_fa);
 			text_draw_clip(p->name[0] ? p->name : "3DS", X + 42, ry + 3, W - 70, TS_BODY, FA(T.text));
-			text_draw_clip(p->trusted ? _("Disponible · De confianza") : _("Disponible"), X + 42, ry + 19, W - 70, TS_SUB, FA(T.text3));
+			text_draw_clip(p->trusted ? _("Wi-Fi · De confianza") : _("Wi-Fi"), X + 42, ry + 19, W - 70, TS_SUB, FA(T.text3));
 			draw_icon(IC_SEND, X + W - 18, ry + RH / 2, 11, FA(T.accent));
 			if (live && (tap(X, ry, W, RH) || (U.buttons && SXP.sel == i && (g_kdown & KEY_A))))
 				pick = SXP.avail[i];
@@ -19977,20 +20079,30 @@ static void sx_draw(void)
 	g_fa = 1;
 	if (!live)
 		return;
-	if (pick >= 0) {
+	if (see_all) {
+		SXP.all = true, SXP.sel = 0;
+	} else if (pick >= 0) {
 		const char *pp[F_MAX];
 		for (int i = 0; i < SXP.n; i++)
 			pp[i] = SXP.paths[i];
-		char m[120];
 		if (share_send_files(pick, pp, SXP.n)) {
-			snprintf(m, sizeof m, _("Enviando a %s"), SXP.peers[pick].name[0] ? SXP.peers[pick].name : "3DS");
-			toast_icon(m, IC_SEND, T.accent);
+			share_send_state(&x);
+			SXP.sent = pick, SXP.sent_rev = x.rev, SXP.sent_t = 0;
+			SXP.all = false; // (se ve en el radar, con su aro)
+			for (int i = 0; i < SXP.na; i++) // (la elegida, entre las tres de delante)
+				if (SXP.avail[i] == pick && i >= 3) {
+					int t = SXP.avail[2];
+					SXP.avail[2] = pick, SXP.avail[i] = t;
+				}
 			ms_end();
 		} else
 			toast_icon(_("Ya se está enviando algo. Espera a que termine."), IC_CLOSE, T.danger);
-		SXP.open = false;
-	} else if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
-		SXP.open = false;
+	} else if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y)) {
+		if (SXP.all && (g_kdown & KEY_B))
+			SXP.all = false, SXP.sel = 0;
+		else
+			SXP.open = false; // (lo que se envía sigue: se avisa al acabar)
+	}
 	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
 	g_touch.up = false;
 }
