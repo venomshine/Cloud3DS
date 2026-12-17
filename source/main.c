@@ -3091,6 +3091,7 @@ static bool dw_input(void)
 
 static void soon_top(void);
 static void soon_bottom(void);
+static void music_stage(void);
 static void draw_top(void)
 {
 	gfx_target(g_top, T.bg);
@@ -3125,10 +3126,8 @@ static void draw_top(void)
 		if (vw_cloud_open()) {
 			vw_top();
 			toast_draw_top();
-		} else if (MU.open) {
-			draw_screen_bg(TOP_W);
-			draw_header();
-			music_top(1);
+		} else if (MU.open) { // (la misma pantalla que en Música: con la onda y los comentarios)
+			music_stage();
 			toast_draw_top();
 		} else
 			cl_top();
@@ -3166,6 +3165,8 @@ static void draw_top(void)
 	g_body_y = CARD_Y; // (sin la tira del servidor: cada aplicación, su pantalla de arriba entera)
 	if (U.ins_pend)
 		install_top(1);
+	else if (MU.open) // el reproductor, se abra desde donde se abra: la pantalla de Música, con la onda y los comentarios
+		music_stage();
 	else if (U.app == AP_CONNECT && ox_is_open())
 		ox_top();
 	else if (U.app == AP_CONNECT) {
@@ -3185,8 +3186,6 @@ static void draw_top(void)
 		hi_top();
 	else if (U.app == AP_READER)
 		rl_top();
-	else if (MU.open)
-		music_top(1);
 	else if (U.tab == TAB_FILES) {
 		files_top(1);
 		if (f_is_titles()) {
@@ -10180,7 +10179,6 @@ static void music_sheet(void)
 			cl_open();
 	} else if (go) {
 		MU.open = false;
-		U.tab = TAB_FILES;
 		char dir[512], nm[256];
 		util_strlcpy(dir, MU.s.dir, sizeof dir);
 		util_strlcpy(nm, MU.s.name, sizeof nm);
@@ -10192,8 +10190,9 @@ static void music_sheet(void)
 				*sl = 0;
 			if (!dir[0])
 				util_strlcpy(dir, "/", sizeof dir);
-			hm_launch(AP_FILES); // (a Archivos, a su carpeta)
 		}
+		if (U.app != AP_FILES || hm_is_open() || U.tab != TAB_FILES)
+			hm_launch(AP_FILES); // (a Archivos, a su carpeta, desde donde se abriera el reproductor)
 		f_load(dir);
 		for (int i = 0; i < F.nv; i++)
 			if (F.v[i].kind == FV_ITEM && !strcmp(F.e[F.v[i].idx].name, nm))
@@ -21488,8 +21487,8 @@ static void hm_top(void)
 	draw_header();
 	HM.fade = approach(HM.fade, 1, 8);
 	float a = ease_out_cubic(HM.fade);
-	if (MU.open) { // la música abierta desde aquí: su pantalla de siempre
-		music_top(1);
+	if (MU.open) { // la música abierta desde aquí: la pantalla de Música, con la onda y los comentarios
+		music_stage();
 		toast_draw_top();
 		return;
 	}
