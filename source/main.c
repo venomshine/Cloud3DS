@@ -107,7 +107,6 @@ enum { NA_DL, NA_TITLES, NA_UPD, NA_SHARE, NA_CLOUD, NA_MUSIC, NA_SYS, NA_N };
 static void nt_post(int src, int ic, const char *title, const char *body);
 static int nt_hdr_count(float *pop);
 static bool nt_is_open(void);
-static float nt_anim(void);
 static float g_bell_x = -1, g_bell_t = -1; // dónde quedó la campanita de la cabecera (la pone en cada fotograma)
 // estilo de los iconos del inicio (Ajustes → Iconos)
 enum { IS_GRAPHITE, IS_COLOR, IS_BW, IS_MONO, IS_COUNT };
@@ -23919,20 +23918,11 @@ static void cc_player(CcRect d, float a, bool tap_ok, CcRect r)
 		CCP.sel = CC_PLAYER, cc_music();
 }
 
-// una vez por fotograma, antes de dibujar: cuánto se ve (y la memoria del difuminado, solo mientras se ve)
+// una vez por fotograma, antes de dibujar: cuánto se ve
 static float cc_step(void)
 {
 	float target = CCP.pulling ? CCP.pull : CCP.open ? 1 : 0;
 	CCP.anim = CCP.pulling ? CCP.pull : approach(CCP.anim, target, g_a11y.reduce_motion ? 40 : 14);
-	bool vis = CCP.anim >= 0.01f || nt_anim() >= 0.01f; // (el panel de notificaciones usa los mismos)
-	if (vis && !CCP.blur_fail) {
-		if (!gfx_blur_init(&CCP.bt) || !gfx_blur_init(&CCP.bb))
-			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb), CCP.blur_fail = true;
-	} else if (!vis) {
-		if (CCP.bt.ok || CCP.bb.ok)
-			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb);
-		CCP.blur_fail = false;
-	}
 	return CCP.anim >= 0.01f ? CCP.anim : 0;
 }
 
@@ -24362,10 +24352,6 @@ static bool nt_is_open(void)
 {
 	return NTP.open || NTP.anim >= 0.01f;
 }
-static float nt_anim(void)
-{
-	return NTP.anim;
-}
 
 static void nt_save(void)
 {
@@ -24683,6 +24669,21 @@ static float nt_step(void)
 	if (NTP.open)
 		NTP.ot += g_dt;
 	return NTP.anim >= 0.01f ? NTP.anim : 0;
+}
+
+// la memoria del difuminado (la usan el centro de control y el panel de notificaciones), solo mientras alguno se ve.
+// Se pide y se suelta antes de empezar el fotograma: citro3d no deja borrar una textura de dibujo a mitad de uno
+static void blur_mem(void)
+{
+	bool want = CCP.open || CCP.pulling || CCP.anim >= 0.01f || NTP.open || NTP.pulling || NTP.anim >= 0.01f;
+	if (want && !CCP.blur_fail) {
+		if (!gfx_blur_init(&CCP.bt) || !gfx_blur_init(&CCP.bb))
+			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb), CCP.blur_fail = true;
+	} else if (!want) {
+		if (CCP.bt.ok || CCP.bb.ok)
+			gfx_blur_free(&CCP.bt), gfx_blur_free(&CCP.bb);
+		CCP.blur_fail = false;
+	}
 }
 
 static bool nt_today(u64 at)
@@ -26335,6 +26336,7 @@ int main(int argc, char **argv)
 		WHERE("update");
 		update();
 
+		blur_mem();
 		WHERE("empezar a dibujar");
 		gfx_frame_begin();
 		float ntv = nt_step(), ccv = cc_step(); // (con el centro de control o las notificaciones, las dos pantallas se dibujan en una textura y se difuminan)
