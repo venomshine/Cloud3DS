@@ -2097,16 +2097,36 @@ static void h_rename(Conn *c)
 	parent_of(np, sizeof np, p);
 	size_t l = strlen(np);
 	snprintf(np + l, sizeof np - l, "%s%s", l > 1 ? "/" : "", to);
-	bool dir;
+	bool dir, ddir;
 	u64 sz;
 	if (fsx_stat(p, &dir, &sz) < 0) {
 		resp_err(c, 404, "not_found");
 		return;
 	}
 	/* cambiar solo mayúsculas en FAT: el destino «existe» pero es el mismo */
-	if (strcasecmp(p, np) != 0 && fsx_stat(np, &dir, &sz) == 0) {
-		resp_err(c, 409, "exists");
-		return;
+	if (strcasecmp(p, np) != 0 && fsx_stat(np, &ddir, &sz) == 0) {
+		if (!qflag(c->query, "ow")) {
+			Buf e = {0};
+			buf_printf(&e, "{\"ok\":false,\"error\":\"exists\",\"dir\":%s}", ddir ? "true" : "false");
+			resp_json(c, 409, &e);
+			free(e.p);
+			return;
+		}
+		/* reemplazar (lo pidió la web, después de preguntar): solo un archivo por otro; el de antes va a la papelera */
+		if (dir || ddir) {
+			resp_err(c, 409, ddir ? "is_dir" : "is_file");
+			return;
+		}
+		if (!check_write(c, np, SYS_BLOCK))
+			return;
+		char dev[48];
+		state_lock();
+		util_strlcpy(dev, G.dev[c->dev].name, sizeof dev);
+		state_unlock();
+		if (trash_put(np, dev, 0) < 0 && fsx_rmrf(np) < 0) {
+			resp_err(c, 500, "io");
+			return;
+		}
 	}
 	sdpath(a, sizeof a, p);
 	sdpath(b, sizeof b, np);
@@ -2429,6 +2449,25 @@ static void send_now(int fd, const char *s)
 
 static void upload_finish(Conn *c);
 
+/* ¿ya existe? La web lo pregunta antes de subir: si la consola contesta «ya existe» a mitad de una subida, cierra
+ * la conexión sin leer el archivo y el navegador solo ve un error de red, sin poder preguntar si reemplazarlo */
+static void h_stat(Conn *c)
+{
+	char p[1024];
+	if (!qget(c->query, "p", p, sizeof p) || !fsx_path_ok(p)) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	bool dir = false;
+	u64 sz = 0;
+	bool ex = fsx_stat(p, &dir, &sz) == 0;
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"exists\":%s,\"dir\":%s,\"size\":%llu}", ex ? "true" : "false", ex && dir ? "true" : "false",
+	           (unsigned long long)(ex ? sz : 0));
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
 static void h_upload(Conn *c)
 {
 	char p[1024], dirp[1024];
@@ -2715,6 +2754,8 @@ static void route(Conn *c, const char *body)
 		h_list(c);
 	else if (strcmp(p, "file") == 0 && get)
 		h_file(c);
+	else if (strcmp(p, "stat") == 0 && get)
+		h_stat(c);
 	else if (strcmp(p, "upload") == 0 && strcmp(m, "PUT") == 0)
 		h_upload(c);
 	else if (strcmp(p, "mkdir") == 0 && post)
