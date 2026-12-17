@@ -1162,7 +1162,11 @@ static size_t file_write(Job *j, const char *d, size_t k)
 			return 0;
 		setvbuf(j->f, NULL, _IOFBF, 256 * 1024); // a la SD en bloques grandes
 	}
-	return fwrite(d, 1, k, j->f) == k ? k : 0;
+	u64 t0 = util_ms();
+	size_t w = fwrite(d, 1, k, j->f);
+	if (util_ms() - t0 >= 500) // (en el registro: escribir en la SD tardó)
+		util_log("dl: escribir en la SD tardó %llu ms", (unsigned long long)(util_ms() - t0));
+	return w == k ? k : 0;
 }
 
 static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un)
@@ -1440,9 +1444,15 @@ static bool par_flush(ParConn *k)
 	if (!k->bn)
 		return true;
 	ParCtx *p = k->p;
+	u64 t0 = util_ms();
 	LightLock_Lock(&p->io);
+	u64 t1 = util_ms();
 	bool ok = fseeko(p->f, (off_t)k->bstart, SEEK_SET) == 0 && fwrite(k->buf, 1, k->bn, p->f) == k->bn;
 	LightLock_Unlock(&p->io);
+	u64 t2 = util_ms();
+	if (t2 - t0 >= 500) // (en el registro: escribir en la SD tardó; con la espera por el cerrojo aparte)
+		util_log("dl: escribir %u KB en %llu MB tardó %llu ms (%llu esperando a otra conexión)", (unsigned)(k->bn / 1024),
+		         (unsigned long long)(k->bstart >> 20), (unsigned long long)(t2 - t1), (unsigned long long)(t1 - t0));
 	if (!ok) {
 		p->io_err = true;
 		return false;
@@ -1577,10 +1587,14 @@ static void par_work(ParW *W)
 		}
 		if (p->res != CURLE_OK || p->stop || (!running && !other))
 			break;
+		u64 tp0 = util_ms();
 		if (curl_multi_perform(W->mh, &running) != CURLM_OK) {
 			par_fail(p, CURLE_RECV_ERROR);
 			break;
 		}
+		u64 tp1 = util_ms();
+		if (tp1 - tp0 >= 700) // (en el registro: un parón dentro de curl, p. ej. un saludo TLS o la SD)
+			util_log("dl: hilo %d, %llu ms seguidos dentro de curl (%d conexiones vivas)", W->w, (unsigned long long)(tp1 - tp0), running);
 		CURLMsg *msg;
 		int left;
 		while ((msg = curl_multi_info_read(W->mh, &left))) {
