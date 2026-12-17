@@ -271,10 +271,30 @@ int sheet_update(Sheet *s) {
     return -1;
 }
 
+// cada interruptor recuerda dónde estaba su bolita (por su sitio en la pantalla) para cruzar animada
+static struct { int key; float seen, a; } g_tg[12];
+static float toggle_anim(float x, float y, bool on) {
+    int key = ((int)x << 12) ^ (int)y, slot = 0;
+    float old = 1e9f;
+    for (int i = 0; i < 12; i++) {
+        if (g_tg[i].key == key && g_time - g_tg[i].seen < 0.5f) {
+            g_tg[i].seen = g_time;
+            g_tg[i].a = g_a11y.reduce_motion ? (on ? 1 : 0) : approach(g_tg[i].a, on ? 1 : 0, 14);
+            return g_tg[i].a;
+        }
+        if (g_tg[i].seen < old) { old = g_tg[i].seen; slot = i; }
+    }
+    g_tg[slot].key = key;
+    g_tg[slot].seen = g_time;
+    g_tg[slot].a = on ? 1 : 0;
+    return g_tg[slot].a;
+}
+
 static void draw_toggle(float x, float y, bool on, float alpha) {
-    u32 track = on ? T.accent : T.surface2;
-    draw_rrect(x, y, 30, 16, 8, col_alpha(track, alpha));
-    draw_circle(on ? x + 22 : x + 8, y + 8, 6, col_alpha(on ? T.on_fill : T.text3, alpha));
+    float a = toggle_anim(x, y, on);
+    draw_rrect(x, y, 30, 16, 8, col_alpha(col_lerp(T.surface2, T.accent, a), alpha));
+    float st = g_a11y.reduce_motion ? 0 : 5 * sinf((float)M_PI * a), kw = 12 + st, kx = x + 8 + 14 * a - kw / 2;
+    draw_rrect(kx, y + 2, kw, 12, 6, col_alpha(col_lerp(T.text3, T.on_fill, a), alpha));
 }
 
 // botones bajo un chat deslizado: Fijar a la izquierda; Renombrar y Eliminar a la derecha.

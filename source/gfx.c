@@ -402,11 +402,37 @@ void draw_sheen(float x, float y, float w, float r, float a) {
 }
 
 // el cuerpo de un botón: con su sombra (no apretado), su degradado, su filo de luz; apretado, se hunde un poco
+// cada botón recuerda su muelle por su sitio en la pantalla: al apretarlo se encoge y al soltarlo rebota
+static struct { int key; float seen; Spring s; } g_press[16];
+static float press_scale(float x, float y, bool pressed) {
+    int key = ((int)x << 12) ^ (int)y, free = 0;
+    float old = 1e9f;
+    for (int i = 0; i < 16; i++) {
+        if (g_press[i].key == key && g_time - g_press[i].seen < 0.5f) {
+            g_press[i].seen = g_time;
+            return spring_step(&g_press[i].s, pressed ? 0.94f : 1.0f, SPR_REBOTE);
+        }
+        if (g_press[i].seen < old) { old = g_press[i].seen; free = i; }
+    }
+    if (!pressed) return 1; // sin tocar, no ocupa sitio
+    g_press[free].key = key;
+    g_press[free].seen = g_time;
+    spring_set(&g_press[free].s, 1);
+    return spring_step(&g_press[free].s, 0.94f, SPR_REBOTE);
+}
+
 void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool pressed, float a) {
     bool solid = ((bg >> 24) & 0xFF) > 200;
+    float sc = press_scale(x, y, pressed);
+    if (sc != 1) {
+        float nw = w * sc, nh = h * sc;
+        x += (w - nw) / 2;
+        y += (h - nh) / 2;
+        w = nw;
+        h = nh;
+    }
     if (pressed) {
         bg = col_lerp(bg, T.text, 0.15f);
-        y += 1;
     } else if (solid)
         draw_shadow(x, y + 2, w, h, r, col_alpha(T.shadow, a));
     if (!solid) {
@@ -541,18 +567,50 @@ float round_digits_width(const char *s, float cap) {
     }
     return w;
 }
+// las cifras que cambian ruedan: la vieja sube y se apaga mientras la nueva entra desde abajo (la hora, la temperatura)
+static struct { int key; float seen, t; char cur[16], old[16]; } g_roll[6];
 float draw_round_digits(const char *s, float x, float y, float cap, int align, u32 col) {
     float w = round_digits_width(s, cap);
     if (!w || !(col >> 24)) return w;
     float k = cap / RD_CAP;
+    // su hueco por su sitio en la pantalla (antes de alinear: el ancho cambia con las cifras)
+    int key = ((int)x << 12) ^ (int)y ^ ((int)cap << 24), slot = -1;
     x -= align > 0 ? w : align == 0 ? w / 2 : 0;
+    float oldest = 1e9f;
+    for (int i = 0; i < 6; i++) {
+        if (g_roll[i].key == key && g_time - g_roll[i].seen < 0.5f) { slot = i; break; }
+        if (g_roll[i].seen < oldest) { oldest = g_roll[i].seen; slot = i; }
+    }
+    if (g_roll[slot].key != key || g_time - g_roll[slot].seen >= 0.5f) {
+        g_roll[slot].key = key;
+        g_roll[slot].t = 1;
+        snprintf(g_roll[slot].cur, sizeof g_roll[slot].cur, "%s", s);
+        g_roll[slot].old[0] = 0;
+    } else if (strcmp(g_roll[slot].cur, s)) {
+        memcpy(g_roll[slot].old, g_roll[slot].cur, sizeof g_roll[slot].old);
+        snprintf(g_roll[slot].cur, sizeof g_roll[slot].cur, "%s", s);
+        g_roll[slot].t = g_a11y.reduce_motion ? 1 : 0;
+    }
+    g_roll[slot].seen = g_time;
+    if (g_roll[slot].t < 1) g_roll[slot].t = fminf(1, g_roll[slot].t + g_dt / 0.38f);
+    float e = ease_out_cubic(g_roll[slot].t), dy = cap * 0.45f;
+    bool roll = e < 1 && strlen(g_roll[slot].old) == strlen(s);
     C2D_ImageTint tint;
-    C2D_PlainImageTint(&tint, col, 1.0f);
-    for (; *s; s++) {
-        int i = rd_idx(*s);
+    for (int n = 0; s[n]; n++) {
+        int i = rd_idx(s[n]);
         if (i < 0) continue;
         C2D_Image im = C2D_SpriteSheetGetImage(s_sprites, SPR_RD0 + i);
-        C2D_DrawImageAt(im, x - RD_PAD * k, y - RD_PAD * k, Z, &tint, k, k);
+        int j = roll ? rd_idx(g_roll[slot].old[n]) : -1;
+        if (roll && j >= 0 && g_roll[slot].old[n] != s[n]) {
+            C2D_Image om = C2D_SpriteSheetGetImage(s_sprites, SPR_RD0 + j);
+            C2D_PlainImageTint(&tint, col_alpha(col, 1 - e), 1.0f);
+            C2D_DrawImageAt(om, x - RD_PAD * k, y - RD_PAD * k - dy * e, Z, &tint, k, k);
+            C2D_PlainImageTint(&tint, col_alpha(col, e), 1.0f);
+            C2D_DrawImageAt(im, x - RD_PAD * k, y - RD_PAD * k + dy * (1 - e), Z, &tint, k, k);
+        } else {
+            C2D_PlainImageTint(&tint, col, 1.0f);
+            C2D_DrawImageAt(im, x - RD_PAD * k, y - RD_PAD * k, Z, &tint, k, k);
+        }
         x += (im.subtex->width - 2 * RD_PAD) * k;
     }
     return w;
@@ -1054,6 +1112,21 @@ float ease_out_back(float t) {
     const float c1 = 1.70158f, c3 = c1 + 1;
     return 1 + c3 * powf(t - 1, 3) + c1 * powf(t - 1, 2);
 }
+void spring_set(Spring *s, float x) { s->x = x; s->v = 0; }
+
+// Reducir movimiento: va derecho a su sitio, sin rebote ni recorrido
+float spring_step(Spring *s, float target, float response, float damping) {
+    if (g_a11y.reduce_motion) { s->x = target; s->v = 0; return s->x; }
+    float w = 2 * (float)M_PI / (response > 0.05f ? response : 0.05f), k = w * w, c = 2 * damping * w;
+    float dt = g_dt > 0.1f ? 0.1f : g_dt, h = dt / 4;
+    for (int i = 0; i < 4; i++) {
+        s->v += (-k * (s->x - target) - c * s->v) * h;
+        s->x += s->v * h;
+    }
+    if (fabsf(s->x - target) < 0.002f && fabsf(s->v) < 0.01f) { s->x = target; s->v = 0; }
+    return s->x;
+}
+
 float approach(float v, float target, float speed) {
     float k = 1 - expf(-g_dt * speed * 1.3f); // (todas las animaciones, un poco más vivas)
     float r = v + (target - v) * k;

@@ -145,6 +145,13 @@ float ease_out_cubic(float t);
 float ease_in_out(float t);
 float ease_out_back(float t);
 float approach(float v, float target, float speed);   // suavizado exponencial
+// un muelle como los de iOS: response es lo que tarda (s) y damping cuánto rebota (1 = nada)
+typedef struct { float x, v; } Spring;
+#define SPR_SUAVE  0.50f, 1.00f
+#define SPR_RAPIDO 0.30f, 0.82f
+#define SPR_REBOTE 0.55f, 0.62f
+float spring_step(Spring *s, float target, float response, float damping);
+void spring_set(Spring *s, float x);
 
 // texturas
 typedef struct { C3D_Tex tex; Tex3DS_SubTexture sub; C2D_Image img; int w, h; bool ok; } Texture;

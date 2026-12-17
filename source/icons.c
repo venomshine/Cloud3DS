@@ -423,11 +423,15 @@ void draw_app_glyph(AppGlyph g, float cx, float cy, float s, u32 c, u32 hole) {
             seg(cx, cy, k, 8.6f, y, 3, y + 1.1f, 1.1f, col_alpha(hole, 0.8f));
         }
         break;
-    case AG_SHARE: // avión de papel: el ala de abajo, más clara
-        draw_tri(P(10, -9), P(-10, -0.5f), P(-2.4f, 1.9f), c);
-        draw_tri(P(10, -9), P(-2.4f, 1.9f), P(0.6f, 9.6f), sec);
-        draw_tri(P(-2.4f, 1.9f), P(-1.6f, 6.8f), P(0.6f, 9.6f), c);
+    case AG_SHARE: { // como AirDrop: un círculo con ondas caladas que salen del centro y una cuña abierta abajo
+        const float g0 = (float)M_PI / 2 + 0.55f, g1 = (float)M_PI / 2 + 2 * (float)M_PI - 0.55f;
+        C(0, 0, 10.5f, c);
+        draw_arc(cx, cy, 7.4f * k, 1.5f * k, g0, g1, hole);
+        draw_arc(cx, cy, 4.4f * k, 1.5f * k, g0, g1, hole);
+        draw_tri(P(0, 1), P(-4.6f, 10.6f), P(4.6f, 10.6f), hole);
+        C(0, 0, 1.9f, hole);
         break;
+    }
     case AG_SETTINGS: { // engranaje relleno con su agujero
         C(0, 0, 7.6f, c);
         for (int i = 0; i < 8; i++) {
