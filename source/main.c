@@ -2357,8 +2357,8 @@ static void un_card(void)
 	float ty = icy + 38;
 	text_draw_center(_("No apagues la consola"), cx, ty, TS_TITLE, col_alpha(T.text, a));
 	int ml = (int)((bottom - (ty + lt + 4)) / lb);
-	wrap_center(UN.ins_mode ? _("Ni quites la SD ni pulses HOME.")
-	                        : _("Tampoco quites la tarjeta SD ni pulses HOME: la lista de títulos podría quedar dañada. i3DS seguirá solo al terminar."),
+	wrap_center(UN.ins_mode ? _("No retires la tarjeta SD ni pulses HOME.")
+	                        : _("No retires la tarjeta SD ni pulses HOME: la lista de títulos podría dañarse. i3DS continuará automáticamente al terminar."),
 	            cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
 	if (cancel)
 		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.13f), false, a);
@@ -2407,7 +2407,7 @@ static const char *ins_fail_text(const char *e)
 		{"no_zstd", N_("Esta versión de i3DS no puede descomprimir archivos .zcia.")},
 		{"bad_zcia", N_("El archivo .zcia está dañado o incompleto.")},
 		{"memory", N_("No hay memoria suficiente para descomprimir este archivo.")},
-		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Títulos si quieres volver a esta.")},
+		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Juegos si quieres volver a esta.")},
 		{"same", N_("Esta misma versión ya está instalada.")},
 		{"damaged", N_("El CIA está dañado o incompleto. Vuelve a descargarlo.")},
 		{"am_busy", N_("El servicio de instalación estaba ocupado. Reinicia la consola y vuelve a intentarlo.")},
@@ -2556,7 +2556,7 @@ static void un_poll(void)
 		event_add(EV_DELETE, UN.name, G.console, 0);
 		state_unlock();
 	} else
-		util_strlcpy(UR.line, _("No se ha completado. Vuelve a intentarlo desde Títulos."), sizeof UR.line);
+		util_strlcpy(UR.line, _("No se ha completado. Vuelve a intentarlo desde Juegos."), sizeof UR.line);
 	titles_reload();
 }
 
@@ -2647,7 +2647,7 @@ static void conn_top(void)
 		conn_state(IC_WIFI, _("CONECTADO AL WI-FI"), _("Esperando una dirección"), _("Esperando a que el router asigne una dirección IP…"), true);
 	else if (!V.ip)
 		conn_state(IC_WIFI_OFF, _("SIN CONEXIÓN"), _("No hay Wi-Fi"),
-		           _("Conecta la consola a una red Wi-Fi. Si no tienes router, sirve el punto de acceso de tu móvil."), false);
+		           _("Conecta la consola a una red Wi-Fi. Si no dispones de router, puedes usar el punto de acceso de tu móvil."), false);
 	else if (V.srv_error[0])
 		conn_state(IC_INFO, _("SERVIDOR"), _("No se pudo iniciar el servidor"), _("Cierra otras aplicaciones de red (como FTPD) y vuelve a abrir i3DS."), false);
 	else if (V.srv_off)
@@ -3755,7 +3755,7 @@ static const char *cl_err_text(const char *e)
 	if (!strcmp(e, "delete"))
 		return _("No se pudo eliminar.");
 	if (!strcmp(e, "full"))
-		return _("Hay demasiadas cosas esperando. Espera a que terminen y vuelve a intentarlo.");
+		return _("Hay demasiadas operaciones en cola. Espera a que terminen e inténtalo de nuevo.");
 	if (!strcmp(e, "backup"))
 		return _("La última copia no terminó. Se volverá a intentar.");
 	return _("Microsoft no respondió como se esperaba. Inténtalo de nuevo.");
@@ -4178,12 +4178,12 @@ static void conn_devices(void)
 		}
 		char sub[128], when[24];
 		if (on && d->kind == 3) { // otra 3DS dentro de esta (desde su Conectar): qué hace
-			util_strlcpy(sub, _("Viendo tu SD"), sizeof sub);
+			util_strlcpy(sub, _("Explorando tu tarjeta SD"), sizeof sub);
 			for (int k = 0; k < MAX_XFERS; k++) {
 				const Xfer *x = &V.xfers[k];
 				if (x->st == XS_RUNNING && (x->kind == XF_DOWNLOAD || x->kind == XF_UPLOAD) && !strcmp(x->device, d->name)) {
 					char w[96];
-					snprintf(w, sizeof w, x->kind == XF_DOWNLOAD ? _("Trayendo %s") : _("Enviándote %s"), x->name);
+					snprintf(w, sizeof w, x->kind == XF_DOWNLOAD ? _("Descargando %s") : _("Enviándote %s"), x->name);
 					util_strlcpy(sub + strlen(sub), " · ", sizeof sub - strlen(sub));
 					util_strlcpy(sub + strlen(sub), w, sizeof sub - strlen(sub));
 					break;
@@ -7076,7 +7076,7 @@ static void qrs_draw(void)
 			wrap_center(e, BOT_W / 2, 146, BOT_W - 40, TS_SUB, 3, T.text2);
 		} else {
 			text_draw_center(cs == QRC_STARTING ? _("Abriendo la cámara…") : _("Buscando un código…"), BOT_W / 2, 124, TS_TITLE, T.text);
-			wrap_center(_("Sirve cualquier código QR con un enlace, como los de FBI. Los archivos .cia se instalan al descargarse."),
+			wrap_center(_("Compatible con cualquier código QR que contenga un enlace, como los de FBI. Los archivos .cia se instalan durante la descarga."),
 			            BOT_W / 2, 146, BOT_W - 48, TS_SUB, 3, T.text2);
 		}
 		if (lb_btn(BOT_W / 2 - 90, SCR_H - 44, 180, 34, GLYPH_X, QRS.inner ? _("Cámara exterior") : _("Cámara interior"), T.text, T.surface2) ||
@@ -7107,7 +7107,7 @@ static void qrs_draw(void)
 		if (QRS.nurl > 1)
 			snprintf(sub, sizeof sub, _("%s · y %d más"), host, QRS.nurl - 1);
 		else if (cia)
-			snprintf(sub, sizeof sub, "%s · %s", host, _("se instala al descargarse"));
+			snprintf(sub, sizeof sub, "%s · %s", host, _("se instala durante la descarga"));
 		else
 			util_strlcpy(sub, host, sizeof sub);
 		draw_shadow(CX, y + 3, CW, h, 14, T.shadow);
@@ -7140,7 +7140,7 @@ static void qrs_draw(void)
 			act = 1;
 		if (lb_btn(cia ? 16 + hw + 10 : 16, y, cia ? hw : BOT_W - 32, 32, GLYPH_Y, _("Escanear otro"), T.text, T.surface2) || (g_kdown & KEY_Y))
 			act = 2;
-		text_draw_center(_("Con R también se guarda para luego"), BOT_W / 2, y + 32 + 8, TS_SUB, T.text3);
+		text_draw_center(_("Pulsa R para guardarlo también para luego"), BOT_W / 2, y + 32 + 8, TS_SUB, T.text3);
 	} else if (lb_btn(16, y, BOT_W - 32, 34, GLYPH_Y, _("Escanear otro"), T.on_fill, T.fill) || (g_kdown & (KEY_A | KEY_Y)))
 		act = 2;
 	g_kdown = 0;
@@ -7173,7 +7173,7 @@ static void pm_draw(void)
 	char where[160];
 	const char *nm = strrchr(F.path, '/');
 	snprintf(where, sizeof where, _("En «%s»"), nm && nm[1] ? nm + 1 : "SD");
-	const char *S[N] = {where, _("Archivo .txt en blanco")};
+	const char *S[N] = {where, _("Archivo .txt vacío")};
 	// sale del «+»: baja un poco desde arriba a la derecha y se asienta con un rebote
 	const float W = 220, RH = 44, x = BOT_W - 8 - W, H = N * RH + 8;
 	float y = 32 - (1 - k) * 10;
@@ -7692,18 +7692,18 @@ static const char *cl_on_a(const CloudItem *c)
 		return _("Se abre aquí");
 	const char *ext = f_ext(c->name);
 	if (is_cia_ext(ext))
-		return _("Se instala mientras baja");
+		return _("Se instala durante la descarga");
 	if (music_is_audio(c->name))
-		return _("Suena la carpeta entera");
+		return _("Reproduce la carpeta completa");
 	const FEnt *fe = f_fake(c->name, false);
 	int rk = rd_kind(c->name);
 	if (f_is_img(fe))
-		return _("Se ve sin bajarla a la SD");
+		return _("Se visualiza sin descargarla a la SD");
 	if (rk >= 0 && rk != RK_TXT)
-		return _("Se lee sin bajarlo a la SD");
+		return _("Se abre sin descargarlo a la SD");
 	if (f_is_txt(fe) || !strcasecmp(ext, "zip") || !strcasecmp(ext, "html") || !strcasecmp(ext, "htm"))
-		return _("Se baja y se abre");
-	return _("Se ven sus opciones");
+		return _("Se descarga y se abre");
+	return _("Muestra sus opciones");
 }
 
 // arriba, lo elegido: como en Archivos (su baldosa, qué es, el nombre, dónde y sus datos), sin miniatura. Entra con
@@ -7883,13 +7883,13 @@ static void cl_backups_top(void)
 	else if (ci->syncing && ci->sync_name[0])
 		util_strlcpy(sub, ci->sync_name, sizeof sub);
 	else if (ci->saves && !ci->caps && !ci->saves_found && !ci->saves_queue)
-		util_strlcpy(sub, _("No hay copias de Checkpoint ni de JKSM en la SD. Cuando hagas una con esas apps, se subirá sola."), sizeof sub);
+		util_strlcpy(sub, _("No hay copias de Checkpoint ni de JKSM en la tarjeta SD. Cuando crees una con esas apps, se subirá automáticamente."), sizeof sub);
 	else if (ci->caps && ci->saves)
-		util_strlcpy(sub, _("Las capturas nuevas y las copias de tus partidas se suben solas a la carpeta i3DS de OneDrive."), sizeof sub);
+		util_strlcpy(sub, _("Las capturas nuevas y las copias de tus partidas se suben automáticamente a la carpeta i3DS de OneDrive."), sizeof sub);
 	else if (ci->caps)
 		util_strlcpy(sub, _("Cada captura nueva que hagas desde el menú de Rosalina se sube a /i3DS/Capturas."), sizeof sub);
 	else if (ci->saves)
-		util_strlcpy(sub, _("Las copias de partidas de Checkpoint y JKSM se suben solas a /i3DS/Partidas."), sizeof sub);
+		util_strlcpy(sub, _("Las copias de partidas de Checkpoint y JKSM se suben automáticamente a /i3DS/Partidas."), sizeof sub);
 	else
 		util_strlcpy(sub, _("Actívala abajo para guardar tus capturas y tus partidas en OneDrive."), sizeof sub);
 	int nl = text_wrap_lines(sub, tw, TS_SUB, 3, tx, y, col_alpha(T.text2, a), true);
@@ -8052,7 +8052,7 @@ static void cl_top(void)
 		draw_surface(x, cy, w, h, 14, 1);
 		bool e = ci->err[0];
 		draw_icon(e ? IC_INFO : IC_SHIELD, x + 18, cy + h / 2, 13, e ? T.danger : T.text2);
-		const char *ft = e ? cl_err_text(ci->err) : _("Solo es necesario una vez: el permiso se guarda y se renueva solo.");
+		const char *ft = e ? cl_err_text(ci->err) : _("Solo es necesario una vez: el permiso se guarda y se renueva automáticamente.");
 		int fl = text_wrap_lines(ft, w - 46, TS_SUB, 2, 0, 0, 0, false);
 		text_wrap_lines(ft, w - 46, TS_SUB, 2, x + 34, cy + (h - fl * text_lineh(TS_SUB)) / 2, e ? T.danger : T.text2, true);
 	}
@@ -8073,7 +8073,7 @@ static bool cl_backups_bottom(void)
 		CLU.bk_sel = CLU.bk_sel > 0 ? CLU.bk_sel - 1 : 0;
 	CLU.enter = fminf(1, CLU.enter + g_dt / 0.5f);
 	char cap[64];
-	util_strlcpy(cap, _("Se sube solo a OneDrive"), sizeof cap);
+	util_strlcpy(cap, _("Subida automática a OneDrive"), sizeof cap);
 	f_upper(cap);
 	g_fa = f_stagger(CLU.enter, 0);
 	f_caps(cap, 24, VIEW_Y + 4, BOT_W - 48);
@@ -8108,7 +8108,7 @@ static bool cl_backups_bottom(void)
 		else if (i == 1)
 			util_strlcpy(sb, ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"), sizeof sb);
 		else if (i == 2)
-			util_strlcpy(sb, _("Sube lo que haya pendiente"), sizeof sb);
+			util_strlcpy(sb, _("Sube los elementos pendientes"), sizeof sb);
 		else
 			util_strlcpy(sb, ci->email[0] ? ci->email : ci->name, sizeof sb);
 		float tx = X + 48 + dx, tw = W - 48 - (tg ? 56 : 30);
@@ -8141,7 +8141,7 @@ static bool cl_backups_bottom(void)
 				toast_icon(_("Copia de partidas activada"), IC_GAMEPAD, T.ok);
 		} else if (i == 2) {
 			cloud_backup_now();
-			toast_icon(_("Subiendo lo pendiente a OneDrive"), IC_UPLOAD, T.ok);
+			toast_icon(_("Subiendo los elementos pendientes a OneDrive"), IC_UPLOAD, T.ok);
 		} else {
 			dialog_open(DLG_CLOUT, _("¿Desconectar OneDrive?"), _("i3DS dejará de tener acceso a tu OneDrive. Tus archivos permanecerán en la nube."), _("Desconectar"),
 			            true);
@@ -8389,7 +8389,7 @@ static void cl_list(bool clip, bool *close)
 		} else {
 			int k = fp_upload(par);
 			char m[96];
-			snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Conectar > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
+			snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Móvil y PC > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
 			toast_icon(m, IC_UPLOAD, T.ok);
 		}
 	}
@@ -8572,7 +8572,7 @@ static void cl_options(void)
 		if (c->dir)
 			ic[n] = IC_FOLDER, lab[n] = _("Abrir"), col[n] = T.text, act[n++] = 0;
 		if (!c->dir && !strcasecmp(f_ext(c->name), "txt") && !vw) // un texto, también para leerlo como un libro
-			ic[n] = IC_BOOK, lab[n] = _("Abrir en el Lector"), col[n] = T.text, act[n++] = 7;
+			ic[n] = IC_BOOK, lab[n] = _("Abrir en Libros"), col[n] = T.text, act[n++] = 7;
 		if (!c->dir && !img && (!txt || html) && !vw) // cualquier archivo se puede mirar como texto
 			ic[n] = IC_NOTE, lab[n] = _("Abrir como texto"), col[n] = T.text, act[n++] = 8;
 		ic[n] = IC_DOWNLOAD, lab[n] = _("Descargar a la SD"), col[n] = T.ok, act[n++] = 1;
@@ -9395,7 +9395,7 @@ static void tt_draw(void)
 		if (rr >= 0 && t && rr < TT.rs_n) {
 			snprintf(TT.rs_pick, sizeof TT.rs_pick, "%s/%s", TT.rs_dir, TT.rs_name[rr]);
 			char msg[360];
-			snprintf(msg, sizeof msg, _("Tu progreso de ahora en «%s» se cambiará por el del %s. Si quieres conservarlo, haz antes una copia de seguridad."), t->title,
+			snprintf(msg, sizeof msg, _("El progreso actual de «%s» se sustituirá por el de la copia del %s. Si quieres conservarlo, crea antes una copia de seguridad."), t->title,
 			         TT.rs_lab[rr]);
 			U.dlg_arg = (int)(t - TI);
 			dialog_open(DLG_RESTORE, _("¿Restaurar esta copia?"), msg, _("Restaurar"), true);
@@ -9955,7 +9955,7 @@ static void slp_cycle(void)
 	SLP.end = util_ms() + (u64)SLP.min * 60000;
 	char t[64];
 	if (SLP.min)
-		snprintf(t, sizeof t, _("La música se parará en %d min"), SLP.min);
+		snprintf(t, sizeof t, _("La música se detendrá en %d min"), SLP.min);
 	toast_icon(SLP.min ? t : _("Temporizador apagado"), IC_CLOCK, SLP.min ? T.accent : T.text3);
 }
 
@@ -9966,7 +9966,7 @@ static void slp_tick(void)
 	SLP.min = 0;
 	if (music_playing()) {
 		music_toggle();
-		toast_icon(_("Temporizador: la música se ha parado"), IC_CLOCK, T.text2);
+		toast_icon(_("Temporizador: la música se ha detenido"), IC_CLOCK, T.text2);
 	}
 }
 
@@ -10011,7 +10011,7 @@ static void music_sheet(void)
 		text_draw(rl, lx + 23, ry + 10 - text_lineh(TS_SUB) / 2, TS_SUB, SCS.radio ? ST_SC : T.text2);
 		if (!fresh && tap(lx, ry, rw, 20)) {
 			SCS.radio = !SCS.radio, scs_save();
-			toast_icon(SCS.radio ? _("Radio activada: al acabar la lista seguirán canciones parecidas") : _("Radio desactivada"), IC_SPARK, SCS.radio ? ST_SC : T.text2);
+			toast_icon(SCS.radio ? _("Radio activada: al terminar la lista, sonarán canciones similares") : _("Radio desactivada"), IC_SPARK, SCS.radio ? ST_SC : T.text2);
 		}
 		lx += rw + 6;
 		draw_rrect(lx, ry, 26, 20, 10, touch_in(lx, ry, 26, 20) ? T.surface2 : SCS.comments ? col_alpha(MU_ACC, 0.2f) : T.bg);
@@ -10408,7 +10408,7 @@ static struct {
 static const char *disc_title(const char *t)
 {
 	if (!strcmp(t, "Artists to watch out for"))
-		return _("Artistas que despuntan");
+		return _("Artistas emergentes");
 	if (!strcmp(t, "Curated by SoundCloud"))
 		return _("Seleccionadas por SoundCloud");
 	if (!strcmp(t, "Trending by genre"))
@@ -10471,7 +10471,7 @@ static void sc_tick(void)
 				int add = mu_on() ? music_append(names, n) : 0;
 				if (add) {
 					char m[120];
-					snprintf(m, sizeof m, add == 1 ? _("Radio: 1 canción parecida a continuación") : _("Radio: %d canciones parecidas a continuación"), add);
+					snprintf(m, sizeof m, add == 1 ? _("Radio: 1 canción similar a continuación") : _("Radio: %d canciones similares a continuación"), add);
 					toast_icon(m, IC_SPARK, ST_SC);
 				}
 			}
@@ -10801,7 +10801,7 @@ static const char *sc_err_text(const char *e)
 	if (!strcmp(e, "noid"))
 		return _("No se pudo conectar con SoundCloud. Inténtalo de nuevo más tarde.");
 	if (!strcmp(e, "drm"))
-		return _("Esta canción está protegida (DRM): SoundCloud solo deja escucharla en su app oficial.");
+		return _("Esta canción está protegida (DRM) y solo puede escucharse en la app oficial de SoundCloud.");
 	return _("SoundCloud no respondió. Inténtalo de nuevo.");
 }
 
@@ -10873,7 +10873,7 @@ static void sc_play(const ScTrack *trk, int n, int start, bool shuffle)
 	if (!n || (!names && !(names = malloc(sizeof *names * SC_MAX))))
 		return;
 	if (start >= 0 && start < n && trk[start].locked) {
-		toast_icon(_("Esta canción está protegida (DRM): SoundCloud solo deja escucharla en su app oficial."), IC_LOCK, T.text2);
+		toast_icon(_("Esta canción está protegida (DRM) y solo puede escucharse en la app oficial de SoundCloud."), IC_LOCK, T.text2);
 		return;
 	}
 	int m = 0, st = 0; // (las protegidas, fuera de la lista)
@@ -10910,7 +10910,7 @@ static void sc_toggle_like(const ScTrack *t)
 		g_like_at = g_time;
 	}
 	if (r < 0)
-		toast_icon(_("«Me gusta» está lleno: quita alguna canción primero"), IC_CLOSE, T.danger);
+		toast_icon(_("«Me gusta» ha alcanzado el límite. Quita alguna canción para continuar."), IC_CLOSE, T.danger);
 	else
 		toast_icon(on ? _("Añadida a «Me gusta»") : _("Quitada de «Me gusta»"), IC_HEART, on ? MU_ACC : T.text2);
 	sc_refresh_saved();
@@ -11292,7 +11292,7 @@ static void music_idle_stage(const char *label, const char *big, const char *sub
 	st_label(label, x, y, 2.2f, 0.42f, st_shift(ST_SC, 0, 1, 1));
 	y += 20;
 	y += text_wrap_lines(big ? big : greet, TOP_W - 48, 1.0f, 2, x, y, 0xFFFFFFFF, true) * text_lineh(1.0f);
-	text_draw_clip(sub ? sub : _("¿Qué te apetece escuchar?"), x, y, TOP_W - 48, TS_BODY, 0xB0FFFFFF);
+	text_draw_clip(sub ? sub : _("¿Qué quieres escuchar hoy?"), x, y, TOP_W - 48, TS_BODY, 0xB0FFFFFF);
 	y += text_lineh(TS_BODY) + 18;
 	if (msg) {
 		text_wrap_lines(msg, TOP_W - 48, TS_SUB, 3, x, y, mc, true);
@@ -11317,9 +11317,9 @@ static void sc_toggle_follow(const char *id, const char *name, const char *art)
 	int r = scl_follow(id, name, art, on);
 	char m[160];
 	if (r < 0)
-		snprintf(m, sizeof m, "%s", _("Ya sigues al máximo de artistas: deja de seguir a alguno primero"));
+		snprintf(m, sizeof m, "%s", _("Has alcanzado el máximo de artistas seguidos. Deja de seguir a alguno para continuar."));
 	else
-		snprintf(m, sizeof m, on ? _("Sigues a %s: te avisaremos cuando suba algo") : _("Ya no sigues a %s"), name);
+		snprintf(m, sizeof m, on ? _("Ahora sigues a %s. Te avisaremos cuando publique contenido nuevo.") : _("Ya no sigues a %s"), name);
 	toast_icon(m, r < 0 ? IC_CLOSE : IC_USER, r < 0 ? T.danger : on ? 0xFF0055FF : T.text2);
 	if (on && r > 0)
 		SCN.next = util_ms() + 3000; // (mirar pronto: así queda apuntado lo último que tiene)
@@ -11404,7 +11404,7 @@ static void sc_profile_top(const char *msg, u32 mc)
 	text_draw_clip(l, tx, ty, tw, TS_SUB, 0xB0FFFFFF);
 	ty += text_lineh(TS_SUB) + 4;
 	if (scl_following(SCV.aid)) { // (lo sigues: una etiqueta)
-		const char *fl = _("Lo sigues");
+		const char *fl = _("Siguiendo");
 		float fw = text_width(fl, TS_SUB) + 16;
 		draw_rrect(tx, ty, fw, 16, 8, col_alpha(ST_SC, 0.3f));
 		text_draw(fl, tx + 8, ty + 8 - text_lineh(TS_SUB) / 2, TS_SUB, 0xFFFFFFFF);
@@ -11889,7 +11889,7 @@ static void sc_bottom(void)
 		}
 		if (!sheet && hdr_hit(dx + 1, 4, 24, 24)) {
 			SCS.verified = !SCS.verified, scs_save();
-			toast_icon(SCS.verified ? _("Solo verificados") : _("Todo lo que aparezca"), IC_CHECK, SCS.verified ? MU_ACC : T.text2);
+			toast_icon(SCS.verified ? _("Solo verificados") : _("Todos los resultados"), IC_CHECK, SCS.verified ? MU_ACC : T.text2);
 			sc_go(SCV.q);
 		}
 	}
@@ -12072,14 +12072,14 @@ static void sc_bottom(void)
 		else if (SCV.st == SCQ_ERR && !mine && SCV.lk != LK_NEW)
 			empty_state(IC_CLOSE, res ? _("No se pudo buscar") : _("No se pudo cargar"), sc_err_text(SCV.err));
 		else if (fol)
-			empty_state(IC_USER, _("No sigues a ningún artista"), _("En la página de un artista, ⋮ > Seguir. Cuando suba algo nuevo, i3DS te avisará."));
+			empty_state(IC_USER, _("No sigues a ningún artista"), _("En la página de un artista, ⋮ > Seguir. Cuando publique contenido nuevo, i3DS te avisará."));
 		else if (!res && SCV.lk == LK_NEW)
-			empty_state(IC_SPARK, _("Estás al día"), _("Cuando un artista que sigues suba algo nuevo, aparecerá aquí."));
+			empty_state(IC_SPARK, _("Estás al día"), _("Cuando un artista que sigues publique contenido nuevo, aparecerá aquí."));
 		else if (mine)
 			empty_state(SCV.lk == LK_LIKES ? IC_HEART : IC_LIST, _("Aún no hay canciones"),
-			            _("Con Y en una canción puedes darle «Me gusta» o añadirla a una lista."));
+			            _("Pulsa Y en una canción para marcarla con «Me gusta» o añadirla a una lista."));
 		else if (res && SCS.verified)
-			empty_state(IC_CHECK, _("Nada verificado"), _("No hay nada verificado para esta búsqueda. Toca la marca de arriba para ver todo lo que aparezca."));
+			empty_state(IC_CHECK, _("Sin resultados verificados"), _("No hay resultados verificados para esta búsqueda. Toca el filtro de arriba para ver todos los resultados."));
 		else
 			empty_state(IC_SEARCH, _("Sin resultados"), _("Prueba con otras palabras."));
 	}
@@ -12148,11 +12148,11 @@ static void sc_bottom(void)
 			char fc[16];
 			fmt_count(a->followers, fc, sizeof fc);
 			if (fol)
-				util_strlcpy(t2, _("Artista · lo sigues"), sizeof t2);
+				util_strlcpy(t2, _("Artista · Siguiendo"), sizeof t2);
 			else
 				snprintf(t2, sizeof t2, a->tracks == 1 ? _("Artista · %s seguidores · 1 canción") : _("Artista · %s seguidores · %d canciones"), fc, a->tracks);
 			if (!fol && scl_following(a->id))
-				strncat(t2, _(" · lo sigues"), sizeof t2 - strlen(t2) - 1);
+				strncat(t2, _(" · Siguiendo"), sizeof t2 - strlen(t2) - 1);
 			art = fol ? SCV.fa_art[g - ntr] : a->art, ar = AS / 2, ic = IC_USER, col = art_tone(a->name);
 			if (!fol && a->verified)
 				s1 = (int)strlen(t1);
@@ -12207,7 +12207,7 @@ static void sc_bottom(void)
 		else if (open) {
 			if (g < ntr) {
 				if (placeholder)
-					toast_icon(_("Cargando la lista… un momento"), IC_CLOCK, T.text2);
+					toast_icon(_("Cargando la lista…"), IC_CLOCK, T.text2);
 				else
 					sc_play(trk, ntr, g, false);
 			} else if (g < ntr + nar)
@@ -12251,7 +12251,7 @@ static void sc_bottom(void)
 			ic[n] = i < ntr + nar ? IC_USER : IC_LIST, lab[n] = _("Abrir"), col[n] = MU_ACC, act[n++] = A_OPEN;
 			if (i < ntr + nar) {
 				bool f = scl_following(arts[i - ntr].id);
-				ic[n] = f ? IC_CLOSE : IC_SPARK, lab[n] = f ? _("Dejar de seguir") : _("Seguir (avisar cuando suba algo)"), col[n] = T.text, act[n++] = A_FOLLOW;
+				ic[n] = f ? IC_CLOSE : IC_SPARK, lab[n] = f ? _("Dejar de seguir") : _("Seguir (avisar de nuevas publicaciones)"), col[n] = T.text, act[n++] = A_FOLLOW;
 			}
 		}
 		if (!n)
@@ -12316,7 +12316,7 @@ static void sc_bottom(void)
 		int act[5], n = 0;
 		if (SCV.view == SV_LIST && SCV.lk == LK_ARTIST) {
 			bool f = scl_following(SCV.aid);
-			ic[n] = f ? IC_CLOSE : IC_SPARK, lab[n] = f ? _("Dejar de seguir") : _("Seguir (avisar cuando suba algo)"), col[n] = f ? T.text : 0xFF0055FF, act[n++] = L_FOLLOW;
+			ic[n] = f ? IC_CLOSE : IC_SPARK, lab[n] = f ? _("Dejar de seguir") : _("Seguir (avisar de nuevas publicaciones)"), col[n] = f ? T.text : 0xFF0055FF, act[n++] = L_FOLLOW;
 		}
 		if (SCV.view == SV_LIST && SCV.npt) {
 			ic[n] = IC_SPEAKER, lab[n] = _("Reproducir todo"), col[n] = MU_ACC, act[n++] = L_PLAY;
@@ -13313,7 +13313,7 @@ static void lb_play(const TitleInfo *t)
 	else if (envIsHomebrew())
 		toast_icon(_("Para abrir juegos desde aquí, i3DS tiene que estar instalada como CIA"), IC_INFO, T.warn);
 	else if (xfer_active() || dl_active() || ins_busy() || upd_busy())
-		toast_icon(_("Espera a que termine lo que está en marcha"), IC_INFO, T.warn);
+		toast_icon(_("Espera a que termine la operación en curso"), IC_INFO, T.warn);
 	else {
 		util_log("jugar a %016llX", (unsigned long long)t->tid);
 		aptSetChainloader(t->tid, MEDIATYPE_SD);
@@ -14243,7 +14243,7 @@ static const char *fa_name(int a)
 	case FA_HASH: return _("MD5 y SHA-256");
 	case FA_ZIP: return _("Comprimir en ZIP");
 	case FA_CLOUD: return _("Subir a OneDrive");
-	case FA_READ: return _("Abrir en el Lector");
+	case FA_READ: return _("Abrir en Libros");
 	default: return _("Destacar");
 	}
 }
@@ -15595,7 +15595,7 @@ static void qa_draw(void)
 	if (!QA.drag)
 		QA.pos = approach(QA.pos, (float)QA.sel, 14);
 	float yo = (1 - a) * 24;
-	text_draw_center(_("Traer a la consola"), BOT_W / 2, 6 + yo, TS_TITLE, col_alpha(T.text, a));
+	text_draw_center(_("Descargar a la consola"), BOT_W / 2, 6 + yo, TS_TITLE, col_alpha(T.text, a));
 	// de la más lejana a la marcada, para que la del centro quede encima
 	int order[QA_N];
 	for (int i = 0; i < QA_N; i++)
@@ -15715,7 +15715,7 @@ static void qa_card_text(int i, const char **lab, const char **sb)
 		break;
 	case QA_SCAN: *lab = _("Escanear QR"), *sb = _("Con la cámara,\ncomo en FBI"); break;
 	case QA_LINK: *lab = _("Descargar"), *sb = _("Escribir\nun enlace"); break;
-	default: *lab = _("Enlaces"), *sb = _("Para luego y\nlo descargado"); break;
+	default: *lab = _("Enlaces"), *sb = _("Guardados y\ndescargados"); break;
 	}
 }
 
@@ -15993,7 +15993,7 @@ static void sh_top_pairing(const char *code, int pp)
 	snprintf(cap, sizeof cap, _("Vinculando con %s"), sh_name(pp));
 	float y = sh_head_text(cap, _("Comprueba el código"), NULL, ox, a) - 6;
 	const float tx = 150 + ox, tw = TOP_W - 26 - tx;
-	y += text_wrap_lines(_("La otra consola tiene que mostrar este mismo código. Acepta desde ella."), tw, TS_SUB, 2, tx, y, col_alpha(T.text2, a), true) * text_lineh(TS_SUB) + 8;
+	y += text_wrap_lines(_("La otra consola debe mostrar este mismo código. Acepta la vinculación desde ella."), tw, TS_SUB, 2, tx, y, col_alpha(T.text2, a), true) * text_lineh(TS_SUB) + 8;
 	// el código, cifra a cifra en su caja
 	int nd = (int)strlen(code);
 	float bw = nd * 26 + 24, bh = 38;
@@ -16004,7 +16004,7 @@ static void sh_top_pairing(const char *code, int pp)
 		text_draw_center(d, tx + 12 + i * 26 + 13, y + (bh - text_lineh(0.9f)) / 2, 0.9f, col_alpha(T.text, a));
 	}
 	un_spinner(36, SCR_H - 22, 7, T.text2, a);
-	text_draw_clip(_("Esperando a que la acepten en la otra consola"), 50, SCR_H - 22 - text_lineh(TS_SUB) / 2, TOP_W - 76, TS_SUB, col_alpha(T.text2, a));
+	text_draw_clip(_("Esperando la confirmación de la otra consola"), 50, SCR_H - 22 - text_lineh(TS_SUB) / 2, TOP_W - 76, TS_SUB, col_alpha(T.text2, a));
 }
 
 static void sh_top_building(const char *bn, const char *bw, u64 bd, u64 bt)
@@ -16054,7 +16054,7 @@ static void sh_top_xfer(const ShareXfer *x, bool out)
 		util_strlcpy(t, x->first, sizeof t);
 	else
 		snprintf(t, sizeof t, _("%d elementos"), x->count);
-	const char *ln = x->st == SF_PREP ? _("Preparando la lista…") : x->st == SF_WAIT ? _("Esperando a que lo acepte") : out ? _("Puedes seguir usando la consola.") : NULL;
+	const char *ln = x->st == SF_PREP ? _("Preparando la lista…") : x->st == SF_WAIT ? _("Esperando la confirmación") : out ? _("Puedes seguir usando la consola.") : NULL;
 	if (!out) {
 		snprintf(line, sizeof line, _("Se guarda en %s"), SHARE_RECV_DIR);
 		ln = line;
@@ -16076,7 +16076,7 @@ static void sh_top_idle(void)
 	cl_tile(IC_SEND, T.text, px, py, PS, a);
 	float y = sh_head_text(_("Compartir"), _("Compartir homebrew"), NULL, ox, a) - 6;
 	const float tx = 150 + ox, tw = TOP_W - 26 - tx;
-	y += text_wrap_lines(_("Pasa apps homebrew y archivos a otra consola por la Wi-Fi. No se comparten juegos de cartucho, de la eShop ni del sistema."), tw, TS_SUB, 3, tx, y,
+	y += text_wrap_lines(_("Envía apps homebrew y archivos a otra consola a través de la red Wi-Fi. No se comparten juegos de cartucho, de la eShop ni del sistema."), tw, TS_SUB, 3, tx, y,
 	                     col_alpha(T.text2, a), true) *
 	         text_lineh(TS_SUB) + 6;
 	float cx = tx;
@@ -16109,9 +16109,9 @@ static void sh_top_peer(int pi)
 	if (p->trusted)
 		ui_chip(150 + ox, y, _("De confianza"), IC_SHIELD, true, T.ok, col_alpha(T.ok, 0.15f), true, a);
 	if (p->paired)
-		sh_cols(_("Si te pide una app"), p->trusted ? _("Se envía sin confirmar") : _("Te pregunta antes"), T.text, _("Al pulsar A"), _("Ves sus apps"), T.text, NULL, NULL, 0, a);
+		sh_cols(_("Si solicita una app"), p->trusted ? _("Se envía sin confirmación") : _("Se te pregunta antes"), T.text, _("Al pulsar A"), _("Muestra sus apps"), T.text, NULL, NULL, 0, a);
 	else
-		sh_cols(_("Al pulsar A"), _("Empiezas a vincularla"), T.text, NULL, NULL, 0, NULL, NULL, 0, a);
+		sh_cols(_("Al pulsar A"), _("Inicia la vinculación"), T.text, NULL, NULL, 0, NULL, NULL, 0, a);
 	sh_me_bar(a);
 }
 
@@ -16164,14 +16164,14 @@ static void sh_top_app(int i, bool mine)
 	else if (!st && !mine && cx + ui_chip(0, 0, sh_kind_word(it), IC_FILE, false, 0, 0, false, a) <= TOP_W - 26)
 		ui_chip(cx, y, sh_kind_word(it), IC_FILE, false, T.text2, 0, true, a);
 	if (mine)
-		sh_cols(_("Se comparte"), it->hidden ? _("No") : _("Sí"), it->hidden ? T.text2 : T.text, _("Al pulsar A"), it->hidden ? _("Vuelves a compartirla") : _("Dejas de compartirla"), T.text,
+		sh_cols(_("Se comparte"), it->hidden ? _("No") : _("Sí"), it->hidden ? T.text2 : T.text, _("Al pulsar A"), it->hidden ? _("Se volverá a compartir") : _("Se dejará de compartir"), T.text,
 		        NULL, NULL, 0, a);
 	else if (st) {
 		bool run = it->st == SHR_WAIT || it->st == SHR_PREP || it->st == SHR_DOWNLOADING;
-		sh_cols(_("Estado"), st, sc, run ? _("Al terminar") : _("Al pulsar A"), run ? (it->kind == SK_3DSX ? _("Se guarda en /3ds") : _("Podrás instalarla")) : _("La vuelves a pedir"),
+		sh_cols(_("Estado"), st, sc, run ? _("Al terminar") : _("Al pulsar A"), run ? (it->kind == SK_3DSX ? _("Se guarda en /3ds") : _("Podrás instalarla")) : _("Se volverá a solicitar"),
 		        T.text, NULL, NULL, 0, a);
 	} else
-		sh_cols(_("Tipo"), sh_kind_word(it), T.text, _("Al pulsar A"), _("La pides"), T.text, NULL, NULL, 0, a);
+		sh_cols(_("Tipo"), sh_kind_word(it), T.text, _("Al pulsar A"), _("Se solicitará"), T.text, NULL, NULL, 0, a);
 	sh_me_bar(a);
 }
 
@@ -16493,10 +16493,10 @@ static void sh_ask_trust(int pi)
 	SH.trust_peer = pi, SH.trust_on = !p->trusted;
 	if (SH.trust_on) {
 		snprintf(t, sizeof t, _("¿Marcar «%s» como de confianza?"), sh_name(pi));
-		dialog_open(DLG_SHTRUST, t, _("Cuando te pida una app, se enviará sin preguntarte."), _("Marcar"), false);
+		dialog_open(DLG_SHTRUST, t, _("Las apps que solicite se enviarán sin pedir confirmación."), _("Marcar"), false);
 	} else {
-		snprintf(t, sizeof t, _("¿Quitar «%s» de las de confianza?"), sh_name(pi));
-		dialog_open(DLG_SHTRUST, t, _("Volverás a confirmar cada app que te pida."), _("Quitar"), false);
+		snprintf(t, sizeof t, _("¿Quitar «%s» de las consolas de confianza?"), sh_name(pi));
+		dialog_open(DLG_SHTRUST, t, _("Se te pedirá confirmación para cada app que solicite."), _("Quitar"), false);
 	}
 	dialog_icon(IC_SHIELD);
 }
@@ -16608,7 +16608,7 @@ static void sh_consoles(void)
 				if (!h->out && h->st == HS_RUN)
 					snprintf(sub, sizeof sub, _("Recibiendo %s…"), t);
 				else if (h->out)
-					snprintf(sub, sizeof sub, _("Tú: %s · %s"), t, sh_hist_word(h));
+					snprintf(sub, sizeof sub, _("Esta consola: %s · %s"), t, sh_hist_word(h));
 				else
 					snprintf(sub, sizeof sub, "%s · %s", t, sh_hist_word(h));
 			} else
@@ -16629,7 +16629,7 @@ static void sh_consoles(void)
 	g_fa = f_stagger(SH.enter, SH.np + 1);
 	// debajo, cómo añadir otra
 	float hy = y0 + end + 10;
-	wrap_center(_("¿Falta alguna? Abre i3DS en ella, o añádela por su IP con «+» (la ves en su app Conectar)."), BOT_W / 2, hy, 270, TS_SUB, 3, FA(T.text3));
+	wrap_center(_("¿No aparece alguna? Abre i3DS en ella o añádela por su IP con «+» (la encontrarás en su app Móvil y PC)."), BOT_W / 2, hy, 270, TS_SUB, 3, FA(T.text3));
 	g_fa = 1;
 	gfx_clip_off();
 	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A))
@@ -16682,7 +16682,7 @@ static void sh_apps(bool mine)
 			snprintf(cap + strlen(cap), sizeof cap - strlen(cap), " · %s", c2);
 		}
 	} else {
-		snprintf(c2, sizeof c2, SH.ni == 1 ? _("1 app que puedes pedir") : _("%d apps que puedes pedir"), SH.ni);
+		snprintf(c2, sizeof c2, SH.ni == 1 ? _("1 app disponible para solicitar") : _("%d apps disponibles para solicitar"), SH.ni);
 		snprintf(cap, sizeof cap, "%s · %s", sh_name(SH.cat_peer), c2);
 	}
 	f_upper(cap);
@@ -17272,12 +17272,12 @@ static void ox_top(void)
 		IconId ci[2] = {IC_WIFI, IC_3DS};
 		u32 cf[2] = {T.text2, T.text2}, cb[2] = {0, 0};
 		float cw = ox_chips(0, 0, ct, ci, cf, cb, 2, false, a);
-		OxH h = ox_head(124, 124, _("Otra 3DS"), _("Abre su SD"), _("En la otra consola, abre Conectar y escanea su código, o elígela abajo."), T.text2, cw, 20, 196, 192, ox, a);
+		OxH h = ox_head(124, 124, _("Otra 3DS"), _("Accede a su tarjeta SD"), _("En la otra consola, abre Móvil y PC y escanea su código, o selecciónala abajo."), T.text2, cw, 20, 196, 192, ox, a);
 		sh_console_tile(h.ix, h.iy, 124, a);
 		ox_chips(h.tx, h.y, ct, ci, cf, cb, 2, true, a);
 	} else if (OX.scr == OXS_PIN) { // las cuatro cajitas del PIN
 		a = ox_top_in(2, &ox);
-		snprintf(cap, sizeof cap, _("Entrar en %s"), OX.name);
+		snprintf(cap, sizeof cap, _("Acceder a %s"), OX.name);
 		const float BW = 42, BH = 50, G = 8, ew = 4 * BW + 3 * G;
 		bool bad = OX.pin_err == 1 && !OX.pin[0];
 		OxH h = ox_head(124, 124, cap, _("Escribe su PIN"), NULL, T.text2, ew, BH + (OX.pin_err ? 18 : 0), 200, 192, ox, a);
@@ -17301,10 +17301,10 @@ static void ox_top(void)
 				draw_circle(bx + BW / 2, h.y + BH / 2, 5, col_alpha(T.text, a));
 		}
 		if (OX.pin_err)
-			text_draw_clip(OX.pin_err == 2 ? _("Demasiados intentos. Espera un poco.") : _("Ese no es su PIN"), h.tx, h.y + BH + 6, ew + 40, TS_SUB, col_alpha(T.danger, a));
+			text_draw_clip(OX.pin_err == 2 ? _("Demasiados intentos. Espera un momento e inténtalo de nuevo.") : _("El PIN no es correcto"), h.tx, h.y + BH + 6, ew + 40, TS_SUB, col_alpha(T.danger, a));
 	} else if (OX.scr == OXS_JOIN) { // entrando: su consola con la ruedita
 		a = ox_top_in(3, &ox);
-		OxH h = ox_head(124, 124, _("Entrando"), OX.name, _("Abriendo su tarjeta SD…"), T.text2, 0, 0, 196, 192, ox, a);
+		OxH h = ox_head(124, 124, _("Accediendo"), OX.name, _("Abriendo su tarjeta SD…"), T.text2, 0, 0, 196, 192, ox, a);
 		sh_console_tile(h.ix, h.iy, 124, a);
 		float bx = h.ix + 124 - 8, by = h.iy + 124 - 8;
 		draw_circle(bx, by, 13, col_alpha(T.bg, a));
@@ -17318,13 +17318,13 @@ static void ox_top(void)
 	} else if (run) { // trayendo o enviando: lo que va y la barra
 		bool out = x.push;
 		a = ox_top_in(out ? 5 : 6, &ox);
-		snprintf(cap, sizeof cap, out ? _("Enviando a %s") : _("Trayendo de %s"), OX.name);
+		snprintf(cap, sizeof cap, out ? _("Enviando a %s") : _("Copiando desde %s"), OX.name);
 		if (x.count == 1)
 			util_strlcpy(t, x.first, sizeof t);
 		else
 			snprintf(t, sizeof t, _("%d elementos"), x.count);
 		const float S = 104;
-		OxH h = ox_head(S + OX_STK, S, cap, t, out ? _("Puedes seguir usando la consola.") : _("Puedes seguir mirando su SD mientras tanto."), T.text2, 0, 36, 196, 192, ox, a);
+		OxH h = ox_head(S + OX_STK, S, cap, t, out ? _("Puedes seguir usando la consola.") : _("Puedes seguir explorando su tarjeta SD mientras tanto."), T.text2, 0, 36, 196, 192, ox, a);
 		ox_stack(h.ix, h.iy, S, x.first, false, x.count, a);
 		float w = fmaxf(h.w, 200), cy = h.y;
 		draw_shadow(h.tx, cy + 3, w, 36, 14, col_alpha(T.shadow, a));
@@ -17369,13 +17369,13 @@ static void ox_top(void)
 				snprintf(v0, sizeof v0, _("Su carpeta %s"), fd ? fd + 1 : OX.rpath);
 			bool has = ot_space(&fr, &tt);
 			util_fmt_size(v1, sizeof v1, fr);
-			ox_cols(150, _("Se guarda en"), v0, _("Le queda libre"), has ? v1 : "…", a);
+			ox_cols(150, _("Se guarda en"), v0, _("Su espacio libre"), has ? v1 : "…", a);
 		} else {
 			util_strlcpy(v0, OT_RECV_DIR, sizeof v0);
 			if (!sd_space(&fr, &tt))
 				fr = 0;
 			util_fmt_size(v1, sizeof v1, fr);
-			ox_cols(150, _("Se guarda en"), v0, _("Tienes libre"), v1, a);
+			ox_cols(150, _("Se guarda en"), v0, _("Tu espacio libre"), v1, a);
 		}
 	} else { // dentro de su SD, sin nada elegido
 		a = ox_top_in(9, &ox);
@@ -17385,7 +17385,7 @@ static void ox_top(void)
 		IconId ci[2] = {IC_WIFI, IC_GLOBE};
 		u32 cf[2] = {T.ok, T.text2}, cb[2] = {col_alpha(T.ok, 0.16f), 0};
 		float cw = ox_chips(0, 0, ct, ci, cf, cb, 2, false, a);
-		OxH h = ox_head(96, 96, _("Conectada por Wi-Fi"), OX.name, _("Ves su tarjeta SD. Trae a esta consola lo que elijas, o envíale lo tuyo con «Enviar aquí»."), T.text2, cw, 20, 240, 146, ox, a);
+		OxH h = ox_head(96, 96, _("Conectada por Wi-Fi"), OX.name, _("Estás viendo su tarjeta SD. Copia a esta consola lo que elijas o envía tus archivos con «Enviar aquí»."), T.text2, cw, 20, 240, 146, ox, a);
 		sh_console_tile(h.ix, h.iy, 96, a);
 		ox_chips(h.tx, h.y, ct, ci, cf, cb, 2, true, a);
 		u64 fr, tt;
@@ -17396,8 +17396,8 @@ static void ox_top(void)
 			snprintf(v0, sizeof v0, _("%s libres de %s"), f, tz);
 		} else
 			util_strlcpy(v0, "…", sizeof v0);
-		snprintf(v1, sizeof v1, _("Va a %s"), OT_RECV_DIR);
-		ox_cols(150, _("Su SD"), v0, _("Lo que traes"), v1, a);
+		snprintf(v1, sizeof v1, _("Destino: %s"), OT_RECV_DIR);
+		ox_cols(150, _("Su SD"), v0, _("Copiando a esta consola"), v1, a);
 	}
 	sh_me_bar(a);
 }
@@ -17461,7 +17461,7 @@ static void ox_pick_screen(void)
 	float dx0, k0 = ox_row_in(0, &dx0), y0 = VIEW_Y - l->off;
 	float by;
 	if (!OX.na) {
-		ox_wait(_("Buscando consolas…"), _("¿No aparece? Abre Conectar en ella y escanea su código."), false, true);
+		ox_wait(_("Buscando consolas…"), _("¿No aparece? Abre Móvil y PC en ella y escanea su código."), false, true);
 		by = SCR_H - 44;
 	} else {
 		char cap[48];
@@ -17518,7 +17518,7 @@ static void ox_pick_screen(void)
 	if (f_btn(BOT_W / 2 - bw / 2 + dx, by, bw, 28, GLYPH_X, _("Escanear su QR"), 1, false))
 		qr = true;
 	if (OX.na)
-		text_draw_center_clip(_("¿No aparece? Abre Conectar en ella y escanea su código."), BOT_W / 2 + dx, by + 36, BOT_W - 30, TS_SUB, FA(T.text3));
+		text_draw_center_clip(_("¿No aparece? Abre Móvil y PC en ella y escanea su código."), BOT_W / 2 + dx, by + 36, BOT_W - 30, TS_SUB, FA(T.text3));
 	g_fa = 1;
 	gfx_clip_off();
 	if (qr)
@@ -17536,7 +17536,7 @@ static void ox_pin_screen(void)
 	}
 	float dx, k = ox_row_in(0, &dx);
 	g_fa = k;
-	text_draw_center_clip(_("Lo ves en su app Conectar"), BOT_W / 2 + dx, VIEW_Y + 8, BOT_W - 30, TS_SUB, FA(T.text3));
+	text_draw_center_clip(_("Aparece en su app Móvil y PC"), BOT_W / 2 + dx, VIEW_Y + 8, BOT_W - 30, TS_SUB, FA(T.text3));
 	const float KW = 94, KH = 30, G = 6, SY = 38, x0 = (BOT_W - 3 * KW - 2 * G) / 2, y0 = VIEW_Y + 28;
 	const char *lab[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", _("Borrar"), "0", _("Entrar")};
 	int hit = -1;
@@ -17601,7 +17601,7 @@ static void ox_join_screen(void)
 		return;
 	}
 	char t[96];
-	snprintf(t, sizeof t, _("Entrando en %s…"), OX.name);
+	snprintf(t, sizeof t, _("Accediendo a %s…"), OX.name);
 	ox_wait(t, NULL, false, true);
 	float dx;
 	g_fa = ox_row_in(2, &dx);
@@ -17621,7 +17621,7 @@ static void ox_lost_screen(void)
 	}
 	char t[96], m[200];
 	snprintf(t, sizeof t, _("%s ya no responde"), OX.name);
-	snprintf(m, sizeof m, _("Puede que haya cerrado i3DS o salido de la Wi-Fi. Lo que ya llegó está en %s."), OT_RECV_DIR);
+	snprintf(m, sizeof m, _("Es posible que se haya cerrado i3DS o que se haya desconectado de la red Wi-Fi. Lo recibido hasta ahora está en %s."), OT_RECV_DIR);
 	ox_wait(t, m, true, false);
 	float dx;
 	g_fa = ox_row_in(2, &dx);
@@ -17899,7 +17899,7 @@ static void ox_sd_screen(void)
 	(void)pw;
 	if (go_push && !g_dialog.open) {
 		if (busy)
-			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+			toast_icon(_("Espera a que termine la operación en curso"), IC_INFO, T.text2);
 		else {
 			OX.nlsel = 0;
 			ox_lload("/", NULL);
@@ -17914,7 +17914,7 @@ static void ox_sd_screen(void)
 			ox_rload(up);
 			ox_go(OXS_SD, -1);
 		} else if (busy)
-			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+			toast_icon(_("Espera a que termine la operación en curso"), IC_INFO, T.text2);
 		else {
 			ot_disconnect();
 			OX.nsel = 0;
@@ -17938,12 +17938,12 @@ static void ox_sd_screen(void)
 	if (busy && !OX.nsel)
 		util_strlcpy(lab, _("Cancelar"), sizeof lab);
 	else
-		ox_sel_label(false, _("Traer"), lab, sizeof lab);
+		ox_sel_label(false, _("Copiar aquí"), lab, sizeof lab);
 	if (ox_pill(bar, lab, busy && !OX.nsel ? IC_CLOSE : IC_DOWN)) {
 		if (!OX.nsel)
 			ot_cancel();
 		else if (busy)
-			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+			toast_icon(_("Espera a que termine la operación en curso"), IC_INFO, T.text2);
 		else {
 			const char *pp[OX_SEL];
 			for (int i = 0; i < OX.nsel; i++)
@@ -17998,7 +17998,7 @@ static void ox_push_screen(void)
 		for (int i = 0; i < OX.nlsel; i++)
 			pp[i] = OX.lsel[i];
 		if (ox_busy())
-			toast_icon(_("Espera a que termine lo que está pasando"), IC_INFO, T.text2);
+			toast_icon(_("Espera a que termine la operación en curso"), IC_INFO, T.text2);
 		else if (ot_push(pp, OX.lseldir, OX.nlsel, OX.rpath)) {
 			OX.nlsel = 0;
 			ox_go(OXS_SD, -1); // (se ve cómo va arriba, sobre su SD)
@@ -18044,13 +18044,13 @@ static void ox_events(void)
 		else if (x.st == OTX_DONE)
 			snprintf(m, sizeof m, _("Enviado a %s"), OX.name), toast_icon(m, IC_CHECK, T.ok);
 		else if (x.st == OTX_NOSPACE)
-			toast_icon(x.push ? _("No le queda espacio suficiente") : _("No hay espacio suficiente en la SD"), IC_CLOSE, T.danger);
+			toast_icon(x.push ? _("La otra consola no tiene espacio suficiente") : _("No hay espacio suficiente en la SD"), IC_CLOSE, T.danger);
 		else if (x.st == OTX_DENIED)
-			toast_icon(_("Esa carpeta suya está protegida"), IC_LOCK, T.danger);
+			toast_icon(_("Esa carpeta está protegida en la otra consola"), IC_LOCK, T.danger);
 		else if (x.st == OTX_CANCELED)
 			toast_icon(_("Cancelado"), IC_CLOSE, T.text2);
 		else if (x.st == OTX_FAIL)
-			toast_icon(_("No se pudo terminar"), IC_CLOSE, T.danger);
+			toast_icon(_("No se pudo completar"), IC_CLOSE, T.danger);
 		if (x.st != OTX_LOST)
 			ot_clear();
 		OX.lok = false; // (lo de aquí se vuelve a leer: puede haber cosas nuevas)
@@ -18110,7 +18110,7 @@ static void ox_qr_bottom(void)
 		snprintf(e, sizeof e, _("No se pudo abrir la cámara (error %08lX). Ciérrala en otras aplicaciones y vuelve a intentarlo."), (unsigned long)err);
 		ox_wait(_("No se pudo abrir la cámara"), e, true, false);
 	} else
-		ox_wait(_("Apunta la cámara de fuera"), _("al código que muestra Conectar en la otra consola."), false, false);
+		ox_wait(_("Apunta la cámara exterior"), _("al código que muestra Móvil y PC en la otra consola."), false, false);
 	g_kdown = 0;
 	g_touch.up = false;
 }
@@ -18589,17 +18589,17 @@ static void set_main(bool live)
 	r[SET_LANG] = (SRow){.kind = SG_NAV, .ic = IC_GLOBE, .t = _("Idioma"), .val = lang_setting_name(V.lang),
 	                     .desc = _("Idioma de la consola. La web usa el idioma de tu móvil o tu PC.")};
 	r[SET_A11Y] = (SRow){.kind = SG_NAV, .ic = IC_TEXTSIZE, .t = _("Accesibilidad"), .s = _("Texto, contraste y movimiento"),
-	                     .desc = _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón, como en iOS.")};
+	                     .desc = _("Texto más grande o en negrita, más contraste, menos movimiento y formas de botón.")};
 	r[SET_FILES] = (SRow){.cap = _("Funciones"), .kind = SG_NAV, .ic = IC_FOLDER, .t = _("Archivos"), .s = _("Orden, vista e instalar"),
-	                      .desc = _("Cómo se ordenan y se ven los archivos, y qué pasa con el CIA después de instalarlo.")};
+	                      .desc = _("Cómo se ordenan y se muestran los archivos, y qué ocurre con el archivo CIA tras instalarlo.")};
 	r[SET_MUSIC] = (SRow){.kind = SG_NAV, .ic = IC_SPEAKER, .t = _("Música"), .s = _("Ecualizador y tapa cerrada"),
 	                      .desc = _("El ecualizador y si la música sigue sonando con la tapa cerrada.")};
 	r[SET_CLOUD] = (SRow){.kind = SG_NAV, .ic = IC_CLOUD, .t = _("Nube"), .s = _("OneDrive, capturas y partidas"),
-	                      .desc = _("Tu cuenta de OneDrive y lo que se sube solo: las capturas nuevas y las partidas.")};
+	                      .desc = _("Tu cuenta de OneDrive y la copia automática de capturas y partidas.")};
 	r[SET_SHARE] = (SRow){.kind = SG_NAV, .ic = IC_SEND, .t = _("Compartir"), .s = _("Apps, confianza y otras 3DS"),
 	                      .desc = _("Las apps que compartes, las consolas de confianza y las otras 3DS en las que entras sin PIN.")};
-	r[SET_CC] = (SRow){.kind = SG_NAV, .ic = IC_MENU, .t = _("Centro de control"), .s = _("Qué botones salen"),
-	                   .desc = _("Elige qué botones salen en el centro de control. Los que quites dejan su hueco.")};
+	r[SET_CC] = (SRow){.kind = SG_NAV, .ic = IC_MENU, .t = _("Centro de control"), .s = _("Botones visibles"),
+	                   .desc = _("Elige qué botones aparecen en el centro de control. Los que quites dejarán su espacio libre.")};
 	r[SET_NOTIF] = (SRow){.kind = SG_NAV, .ic = IC_BELL, .t = _("Notificaciones"), .s = _("También en el menú HOME"),
 	                      .desc = _("Qué avisos de i3DS llegan también a las Notificaciones de la consola, en el menú HOME.")};
 	r[SET_UPDATE] = (SRow){.cap = _("Sistema"), .kind = SG_NAV, .ic = IC_REFRESH, .t = _("Actualizaciones"),
@@ -18613,8 +18613,8 @@ static void set_main(bool live)
 	}
 	snprintf(ab, sizeof ab, "v%s · %s", APP_VERSION, "VENOMSHiNE");
 	r[SET_ABOUT] = (SRow){.kind = SG_NAV, .ic = IC_INFO, .t = _("Acerca de i3DS"), .s = ab, .desc = _("Versión, créditos y enlaces a la comunidad.")};
-	r[SET_RESET] = (SRow){.kind = SG_NAV, .ic = IC_UNDO, .t = _("Restablecer ajustes"), .s = _("Tus archivos no se tocan"),
-	                      .desc = _("Los ajustes vuelven a como venían. Tus archivos, el PIN y las consolas guardadas se quedan igual.")};
+	r[SET_RESET] = (SRow){.kind = SG_NAV, .ic = IC_UNDO, .t = _("Restablecer ajustes"), .s = _("Tus archivos no se modifican"),
+	                      .desc = _("Los ajustes vuelven a sus valores predeterminados. Tus archivos, el PIN y las consolas guardadas no cambian.")};
 	r[SET_EXIT] = (SRow){.cap = "", .kind = SG_NONE, .ic = IC_POWER, .t = _("Salir"), .s = _("También con START"), .danger = true,
 	                     .desc = _("Cierra i3DS. Se detendrán las copias e instalaciones en curso.")};
 	switch (srows(r, SET_COUNT, live)) {
@@ -18648,7 +18648,7 @@ static void set_main(bool live)
 	case SET_ABOUT: set_open(PAGE_ABOUT, AB_APP); break;
 	case SET_RESET:
 		dialog_open(DLG_RESET, _("¿Restablecer los ajustes?"),
-		            _("Vuelven a como venían. Tus archivos, el PIN y las consolas guardadas se quedan igual."), _("Restablecer"), true);
+		            _("Vuelven a sus valores predeterminados. Tus archivos, el PIN y las consolas guardadas no cambian."), _("Restablecer"), true);
 		dialog_icon(IC_UNDO);
 		break;
 	case SET_EXIT: ask_exit(); break; // el mismo diálogo que START
@@ -18667,7 +18667,7 @@ static void set_conn(bool live)
 	              .s = off ? _("Desactivado · La Nube sigue disponible") : _("Activado · Web y subidas disponibles"),
 	              .desc = off ? _("Sin servidor no están disponibles la web, i3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.")
 	                          : _("Con el servidor activo, el móvil o el PC acceden a la consola desde el navegador para ver, subir y descargar archivos e instalar CIA."),
-	              .st = off ? _("Desactivado consume menos batería. Se activa aquí o al abrir Conectar.") : _("Si no lo usas, puedes desactivarlo para ahorrar batería.")};
+	              .st = off ? _("Desactivado consume menos batería. Se activa aquí o al abrir Móvil y PC.") : _("Si no lo usas, puedes desactivarlo para ahorrar batería.")};
 	if (V.mdns && !(V.remote_ok & 1) && V.running)
 		util_strlcpy(s1, _("No se pudo activar en esta red"), sizeof s1);
 	else
@@ -18714,10 +18714,10 @@ static void set_files(bool live)
 	SRow r[6];
 	memset(r, 0, sizeof r);
 	r[0] = (SRow){.cap = _("Orden y vista"), .kind = SG_NAV, .ic = IC_SORT, .t = _("Ordenar por"), .val = _(SV_SORT[V.f_sort % 4]),
-	              .st = V.f_desc ? _("Al revés") : NULL,
-	              .desc = _("El orden de los archivos y las carpetas. Si eliges el mismo otra vez, se le da la vuelta.")};
+	              .st = V.f_desc ? _("Orden inverso") : NULL,
+	              .desc = _("El orden de los archivos y las carpetas. Si vuelves a elegir el mismo, se invierte el orden.")};
 	r[1] = (SRow){.kind = SG_NAV, .ic = IC_LIST, .t = _("Agrupar por"), .val = _(SV_GROUP[V.f_group % 5]),
-	              .desc = _("Junta los archivos en apartados por su tipo, su fecha, su tamaño o su color.")};
+	              .desc = _("Agrupa los archivos en secciones según su tipo, fecha, tamaño o color.")};
 	r[2] = (SRow){.kind = SG_TAP, .ic = IC_GRID, .t = _("Vista"), .val = V.f_grid ? _("Iconos") : _("Lista"),
 	              .desc = _("Los archivos en una lista o en una cuadrícula de iconos. Tócalo para cambiar.")};
 	r[3] = (SRow){.cap = _("Carpetas"), .kind = SG_TOG, .ic = IC_SHIELD, .t = _("Separar sistema"), .s = _("Nintendo 3DS, luma y otras"), .on = V.f_sysapart,
@@ -18725,10 +18725,10 @@ static void set_files(bool live)
 	              .desc = _("Las carpetas del sistema van en su propio apartado, separadas de las tuyas.")};
 	r[4] = (SRow){.kind = SG_TOG, .ic = IC_STAR, .t = _("Destacados primero"), .s = _("Los que tienen color"), .on = V.f_pin,
 	              .st = on_off(V.f_pin), .stc = V.f_pin ? T.ok : T.text3,
-	              .desc = _("Las carpetas y los archivos que destacas con un color desde la web salen arriba del todo.")};
+	              .desc = _("Las carpetas y los archivos que marcas con un color desde la web aparecen en primer lugar.")};
 	r[5] = (SRow){.cap = _("Al instalar un CIA"), .kind = SG_TOG, .ic = IC_TRASH, .t = _("Borrar el .cia al terminar"), .on = V.ins_del,
 	              .st = on_off(V.ins_del), .stc = V.ins_del ? T.ok : T.text3,
-	              .desc = _("Al instalar un CIA que recibes, el archivo .cia se borra después para no ocupar espacio. También se cambia en la tarjeta de instalar.")};
+	              .desc = _("Al instalar un CIA que recibes, el archivo .cia se borra después para liberar espacio. También puedes cambiarlo en la pantalla de instalación.")};
 	switch (srows(r, 6, live)) {
 	case 0:
 	case 1: {
@@ -18775,10 +18775,10 @@ static void set_music(bool live)
 	memset(r, 0, sizeof r);
 	int eq = music_eq();
 	r[0] = (SRow){.cap = _("Sonido"), .kind = SG_NAV, .ic = IC_SORT, .t = _("Ecualizador"), .val = eq >= 0 && eq < MU_EQ_N ? _(EQ_NAMES[eq]) : NULL,
-	              .desc = _("Ajusta los graves, los medios y los agudos con cinco barras, o elige un preajuste. Se oye al momento.")};
-	r[1] = (SRow){.cap = _("Con la tapa cerrada"), .kind = SG_TOG, .ic = IC_SPEAKER, .t = _("Seguir sonando"), .s = _("La consola no se duerme mientras suena"),
+	              .desc = _("Ajusta los graves, los medios y los agudos con cinco barras, o elige un preajuste. Los cambios se aplican al instante.")};
+	r[1] = (SRow){.cap = _("Con la tapa cerrada"), .kind = SG_TOG, .ic = IC_SPEAKER, .t = _("Seguir sonando"), .s = _("La consola no entra en reposo mientras suena"),
 	              .on = V.mu_lid, .st = on_off(V.mu_lid), .stc = V.mu_lid ? T.ok : T.text3,
-	              .desc = _("Al cerrar la tapa, la música sigue sonando. Si lo apagas, se pausa y la consola se duerme.")};
+	              .desc = _("Al cerrar la tapa, la música sigue sonando. Si lo desactivas, se pausa y la consola entra en reposo.")};
 	switch (srows(r, 2, live)) {
 	case 0: EQB.open = EQB.just = true; break;
 	case 1: set_flag(&G.mu_lid); break;
@@ -18804,12 +18804,12 @@ static void set_cloud(bool live)
 	else
 		r[0] = (SRow){.cap = "OneDrive", .kind = SG_NAV, .ic = IC_CLOUD, .t = _("Conectar OneDrive"),
 		              .desc = _("Abre la Nube para conectar tu cuenta de OneDrive.")};
-	r[1] = (SRow){.cap = _("Subir solo"), .kind = SG_TOG, .ic = IC_CAMERA, .t = _("Las capturas nuevas"), .on = on && ci->caps, .dim = !on,
+	r[1] = (SRow){.cap = _("Subida automática"), .kind = SG_TOG, .ic = IC_CAMERA, .t = _("Las capturas nuevas"), .on = on && ci->caps, .dim = !on,
 	              .s = ci->caps ? _("Al instante, en /i3DS/Capturas") : _("Desactivado"), .st = on_off(on && ci->caps), .stc = on && ci->caps ? T.ok : T.text3,
-	              .desc = _("Cada captura de pantalla nueva se sube sola a la carpeta i3DS de OneDrive.")};
+	              .desc = _("Cada captura de pantalla nueva se sube automáticamente a la carpeta i3DS de OneDrive.")};
 	r[2] = (SRow){.kind = SG_TOG, .ic = IC_GAMEPAD, .t = _("Las partidas"), .on = on && ci->saves, .dim = !on,
 	              .s = ci->saves ? _("Checkpoint y JKSM, en /i3DS/Partidas") : _("Desactivado"), .st = on_off(on && ci->saves), .stc = on && ci->saves ? T.ok : T.text3,
-	              .desc = _("Las copias de tus partidas de Checkpoint y JKSM se suben solas a la carpeta i3DS de OneDrive.")};
+	              .desc = _("Las copias de tus partidas de Checkpoint y JKSM se suben automáticamente a la carpeta i3DS de OneDrive.")};
 	switch (srows(r, 3, live)) {
 	case 0: hm_launch(AP_CLOUD); break;
 	case 1:
@@ -18846,12 +18846,12 @@ static void set_share(bool live)
 	snprintf(v2, sizeof v2, "%d", SV.nsess);
 	SRow r[3];
 	memset(r, 0, sizeof r);
-	r[0] = (SRow){.cap = _("Lo que compartes"), .kind = SG_NAV, .ic = IC_GEM, .t = _("Mis apps"), .val = v0,
-	              .desc = _("Elige qué apps de esta consola pueden pedirte las otras 3DS.")};
-	r[1] = (SRow){.cap = _("Otras consolas"), .kind = SG_NAV, .ic = IC_SHIELD, .t = _("De confianza"), .s = _("Lo que piden se envía sin preguntarte"), .val = v1,
-	              .desc = _("Cuando una consola de confianza te pide una app, se le envía sin preguntarte. Las demás esperan a que digas que sí.")};
-	r[2] = (SRow){.kind = SG_NAV, .ic = IC_3DS, .t = _("Otras 3DS abiertas"), .s = _("Las que se abren sin PIN"), .val = v2,
-	              .desc = _("Las 3DS en las que ya entraste desde Conectar. Mientras estén aquí, entras sin escribir su PIN ni escanear su QR.")};
+	r[0] = (SRow){.cap = _("Contenido compartido"), .kind = SG_NAV, .ic = IC_GEM, .t = _("Mis apps"), .val = v0,
+	              .desc = _("Elige qué apps de esta consola pueden solicitar otras 3DS.")};
+	r[1] = (SRow){.cap = _("Otras consolas"), .kind = SG_NAV, .ic = IC_SHIELD, .t = _("De confianza"), .s = _("Sus solicitudes se envían sin confirmación"), .val = v1,
+	              .desc = _("Cuando una consola de confianza solicita una app, se envía sin pedir confirmación. Las demás requieren tu aprobación.")};
+	r[2] = (SRow){.kind = SG_NAV, .ic = IC_3DS, .t = _("Otras 3DS abiertas"), .s = _("Acceso sin PIN"), .val = v2,
+	              .desc = _("Las 3DS a las que ya accediste desde Móvil y PC. Mientras estén en esta lista, podrás acceder sin introducir su PIN ni escanear su QR.")};
 	int h = srows(r, 3, live);
 	if (h == 0)
 		set_open(PAGE_SHAPPS, 0);
@@ -18867,7 +18867,7 @@ static void set_apps(bool live)
 	sv_share_refresh(true);
 	if (!SV.napps) {
 		g_fa = f_stagger(SV.enter, 0);
-		empty_state(IC_GEM, _("No hay apps para compartir"), _("Las apps instaladas que se pueden compartir saldrán aquí."));
+		empty_state(IC_GEM, _("No hay apps para compartir"), _("Las apps instaladas que se pueden compartir aparecerán aquí."));
 		g_fa = 1;
 		return;
 	}
@@ -18876,10 +18876,10 @@ static void set_apps(bool live)
 	memset(r, 0, sizeof r);
 	for (int i = 0; i < n; i++) {
 		const ShareItem *it = &SV.apps[i];
-		r[i] = (SRow){.cap = i ? NULL : _("Las pueden pedir"), .kind = SG_TOG, .ic = IC_GEM, .tex = SV.atex[i].ok ? &SV.atex[i] : NULL, .t = it->name,
+		r[i] = (SRow){.cap = i ? NULL : _("Disponibles para solicitar"), .kind = SG_TOG, .ic = IC_GEM, .tex = SV.atex[i].ok ? &SV.atex[i] : NULL, .t = it->name,
 		              .s = it->author[0] ? it->author : NULL, .on = !it->hidden, .st = it->hidden ? _("No se comparte") : _("Se comparte"),
 		              .stc = it->hidden ? T.text3 : T.ok, .tcap = _("Mis apps"),
-		              .desc = _("Si está activado, las otras 3DS pueden pedirte esta app. Si no, no la ven.")};
+		              .desc = _("Si está activado, otras 3DS pueden solicitar esta app. Si no, no la verán.")};
 	}
 	int h = srows(r, n, live);
 	if (h >= 0) {
@@ -18909,8 +18909,8 @@ static void set_trust(bool live)
 		const SharePeer *p = &SV.peers[idx[k]];
 		r[k] = (SRow){.cap = k ? NULL : _("Consolas vinculadas"), .kind = SG_TOG, .ic = IC_3DS, .t = p->name[0] ? p->name : "3DS",
 		              .s = p->online ? _("Conectada") : _("Sin conexión"), .on = p->trusted, .tcap = _("De confianza"),
-		              .st = p->trusted ? _("De confianza") : _("Pide permiso"), .stc = p->trusted ? T.ok : T.text3,
-		              .desc = _("Si está activado, cuando esta consola te pida una app, se le envía sin preguntarte.")};
+		              .st = p->trusted ? _("De confianza") : _("Requiere confirmación"), .stc = p->trusted ? T.ok : T.text3,
+		              .desc = _("Si está activado, las apps que solicite esta consola se enviarán sin pedir confirmación.")};
 	}
 	int h = srows(r, n, live);
 	if (h < 0)
@@ -18920,10 +18920,10 @@ static void set_trust(bool live)
 	SH.trust_peer = idx[h], SH.trust_on = !p->trusted;
 	if (SH.trust_on) {
 		snprintf(t, sizeof t, _("¿Marcar «%s» como de confianza?"), p->name[0] ? p->name : "3DS");
-		dialog_open(DLG_SHTRUST, t, _("Cuando te pida una app, se enviará sin preguntarte."), _("Marcar"), false);
+		dialog_open(DLG_SHTRUST, t, _("Las apps que solicite se enviarán sin pedir confirmación."), _("Marcar"), false);
 	} else {
-		snprintf(t, sizeof t, _("¿Quitar «%s» de las de confianza?"), p->name[0] ? p->name : "3DS");
-		dialog_open(DLG_SHTRUST, t, _("Volverás a confirmar cada app que te pida."), _("Quitar"), false);
+		snprintf(t, sizeof t, _("¿Quitar «%s» de las consolas de confianza?"), p->name[0] ? p->name : "3DS");
+		dialog_open(DLG_SHTRUST, t, _("Se te pedirá confirmación para cada app que solicite."), _("Quitar"), false);
 	}
 	dialog_icon(IC_SHIELD);
 }
@@ -18937,7 +18937,7 @@ static void set_others(bool live)
 	int n = SV.nsess;
 	if (!n) {
 		g_fa = f_stagger(SV.enter, 0);
-		empty_state(IC_3DS, _("Ninguna 3DS abierta"), _("Cuando entres en otra 3DS desde Conectar, saldrá aquí y la próxima vez entrarás sin PIN."));
+		empty_state(IC_3DS, _("Ninguna 3DS abierta"), _("Cuando accedas a otra 3DS desde Móvil y PC, aparecerá aquí y la próxima vez podrás acceder sin PIN."));
 		g_fa = 1;
 		return;
 	}
@@ -18949,13 +18949,13 @@ static void set_others(bool live)
 		if (SV.sess[i].when)
 			sh_when_short(SV.sess[i].when, w, sizeof w);
 		snprintf(s[i], sizeof s[i], _("Última vez: %s"), w);
-		r[i] = (SRow){.cap = i ? NULL : _("Entras sin PIN"), .kind = SG_BTN, .ic = IC_3DS, .t = SV.sess[i].name[0] ? SV.sess[i].name : "3DS",
+		r[i] = (SRow){.cap = i ? NULL : _("Acceso sin PIN"), .kind = SG_BTN, .ic = IC_3DS, .t = SV.sess[i].name[0] ? SV.sess[i].name : "3DS",
 		              .s = SV.sess[i].when ? s[i] : NULL, .btn = _("Olvidar"), .tcap = _("Otras 3DS abiertas"),
-		              .desc = _("Mientras esté aquí, entras sin escribir su PIN ni escanear su QR.")};
+		              .desc = _("Mientras esté en esta lista, podrás acceder sin introducir su PIN ni escanear su QR.")};
 	}
 	int h = srows(r, n, live);
 	g_fa = f_stagger(SV.enter, 1);
-	wrap_center(_("Si la olvidas, la próxima vez te pedirá su PIN o su QR."), BOT_W / 2, SV.end_y + 10, 260, TS_SUB, 2, FA(T.text3));
+	wrap_center(_("Si la olvidas, la próxima vez se te pedirá su PIN o su QR."), BOT_W / 2, SV.end_y + 10, 260, TS_SUB, 2, FA(T.text3));
 	g_fa = 1;
 	if (h >= 0) {
 		char m[96];
@@ -18983,8 +18983,8 @@ static void set_cc(bool live)
 	memset(r, 0, sizeof r);
 	for (int i = 0; i < CC_N; i++) {
 		bool on = !(V.cc_hide & (1u << i));
-		r[i] = (SRow){.cap = i ? NULL : _("Botones que salen"), .kind = SG_TOG, .ic = ic[i], .t = nm[i], .on = on, .st = on ? _("Sale") : _("No sale"),
-		              .stc = on ? T.ok : T.text3, .desc = _("Si lo quitas, no sale en el centro de control y su sitio se queda vacío.")};
+		r[i] = (SRow){.cap = i ? NULL : _("Botones visibles"), .kind = SG_TOG, .ic = ic[i], .t = nm[i], .on = on, .st = on ? _("Visible") : _("Oculto"),
+		              .stc = on ? T.ok : T.text3, .desc = _("Si lo ocultas, no aparecerá en el centro de control y su espacio quedará libre.")};
 	}
 	int h = srows(r, CC_N, live);
 	if (h >= 0) {
@@ -19050,15 +19050,15 @@ static void set_notif(bool live)
 	r[R_HOME] = (SRow){.cap = _("En el menú HOME"), .kind = SG_TOG, .ic = IC_HOME, .t = _("También en el menú HOME"),
 	                   .s = _("En las Notificaciones de la consola"), .on = home, .st = home ? lim : _("Desactivado"), .stc = T.text3,
 	                   .desc = home ? _("Los avisos que elijas llegan a las Notificaciones de la consola y se enciende su luz, aunque estés en otra app del menú HOME.")
-	                                : _("Ahora los avisos solo salen dentro de i3DS, como tiras y en el panel de notificaciones.")};
-	r[R_UPD] = (SRow){.cap = _("Qué avisos llegan"), .kind = SG_TOG, .ic = IC_REFRESH, .t = _("Versión nueva de i3DS"), .s = _("Cuando sale una actualización"),
+	                                : _("Los avisos solo se muestran dentro de i3DS, como banners y en el panel de notificaciones.")};
+	r[R_UPD] = (SRow){.cap = _("Qué avisos llegan"), .kind = SG_TOG, .ic = IC_REFRESH, .t = _("Versión nueva de i3DS"), .s = _("Cuando hay una actualización disponible"),
 	                  .desc = _("Cuando i3DS encuentra una versión nueva, al abrirla o en la búsqueda de cada 6 horas."), .st = lim, .stc = T.text3};
 	r[R_DL] = (SRow){.kind = SG_TOG, .ic = IC_DOWNLOAD, .t = _("Descargas"), .s = _("Terminadas o fallidas"),
-	                 .desc = _("Cuando una descarga termina, no se pudo hacer o su comprobación no coincide.")};
-	r[R_REQ] = (SRow){.kind = SG_TOG, .ic = IC_LINK, .t = _("Solicitudes"), .s = _("Vincularse, pedirte una app o enviarte algo"),
-	                  .desc = _("Cuando otra 3DS quiere vincularse, te pide una app o te quiere enviar archivos. Vuelve a i3DS antes de 2 minutos para contestar.")};
-	r[R_SHARE] = (SRow){.kind = SG_TOG, .ic = IC_3DS, .t = _("Recibido de otra 3DS"), .s = _("Lo que te envían por Compartir"),
-	                    .desc = _("Cuando otra 3DS te termina de enviar algo por Compartir, o no se pudo recibir.")};
+	                 .desc = _("Cuando una descarga termina, falla o su comprobación no coincide.")};
+	r[R_REQ] = (SRow){.kind = SG_TOG, .ic = IC_LINK, .t = _("Solicitudes"), .s = _("Vinculaciones, solicitudes de apps y envíos"),
+	                  .desc = _("Cuando otra 3DS solicita vincularse, pide una app o quiere enviarte archivos. Vuelve a i3DS antes de 2 minutos para responder.")};
+	r[R_SHARE] = (SRow){.kind = SG_TOG, .ic = IC_3DS, .t = _("Recibido de otra 3DS"), .s = _("Archivos recibidos por Compartir"),
+	                    .desc = _("Cuando finaliza la recepción de algo enviado por Compartir, o si no se pudo recibir.")};
 	for (int i = R_UPD; i < R_N; i++) {
 		r[i].on = home && (V.nw_mask & bit[i]);
 		r[i].dim = !home;
@@ -19119,7 +19119,7 @@ static void set_icons(bool live)
 	}
 	int h = srows(r, IS_COUNT, live);
 	SV.top_bot = 150; // (debajo, la muestra del inicio)
-	set_foot(_("Se aplica al momento en el inicio. Arriba ves cómo queda cada estilo."), 1);
+	set_foot(_("Se aplica al instante en el inicio. En la pantalla superior se muestra una vista previa."), 1);
 	if (h < 0 || V.icon_style == h)
 		return;
 	state_lock();
@@ -19140,16 +19140,16 @@ static void set_a11y(bool live)
 	snprintf(now, sizeof now, _("Ahora: %s"), ax_text_name(V.a11y_text));
 	r[AX_TEXT] = (SRow){.cap = _("Texto"), .kind = SG_NAV, .ic = IC_TEXTSIZE, .t = _("Texto más grande"), .s = _("A para cambiar el tamaño"),
 	                    .val = ax_text_name(V.a11y_text), .st = now,
-	                    .desc = _("Agranda el texto de toda la consola. Lo que no quepa en su sitio se desplaza para leerlo entero o pasa a la línea siguiente.")};
+	                    .desc = _("Aumenta el tamaño del texto en toda la app. El texto que no quepa se desplaza para leerlo completo o continúa en la línea siguiente.")};
 	r[AX_BOLD] = (SRow){.kind = SG_TOG, .ic = IC_FONT, .t = _("Texto en negrita"), .s = _("Todo el texto más grueso"), .on = V.a11y_bold,
 	                    .st = on_off(V.a11y_bold), .stc = V.a11y_bold ? T.ok : T.text3,
 	                    .desc = _("Dibuja todo el texto más grueso, para leerlo mejor en las pantallas pequeñas.")};
 	r[AX_CONTRAST] = (SRow){.cap = _("Pantalla"), .kind = SG_TOG, .ic = IC_PALETTE, .t = _("Aumentar contraste"), .s = _("Textos y líneas más marcados"),
 	                        .on = V.a11y_contrast, .st = on_off(V.a11y_contrast), .stc = V.a11y_contrast ? T.ok : T.text3,
 	                        .desc = _("Oscurece o aclara los textos secundarios y las líneas para que se distingan mejor del fondo.")};
-	r[AX_MOTION] = (SRow){.kind = SG_TOG, .ic = IC_BOLT, .t = _("Reducir movimiento"), .s = _("Sin giros ni texto que se mueve"), .on = V.a11y_motion,
+	r[AX_MOTION] = (SRow){.kind = SG_TOG, .ic = IC_BOLT, .t = _("Reducir movimiento"), .s = _("Sin giros ni texto en movimiento"), .on = V.a11y_motion,
 	                      .st = on_off(V.a11y_motion), .stc = V.a11y_motion ? T.ok : T.text3,
-	                      .desc = _("Quita los giros, los pulsos y el texto que se desplaza solo. Los nombres largos terminan en «...».")};
+	                      .desc = _("Elimina los giros, los pulsos y el desplazamiento automático del texto. Los nombres largos terminan en «...».")};
 	r[AX_SHAPES] = (SRow){.kind = SG_TOG, .ic = IC_EDIT, .t = _("Formas de botón"), .s = _("Contornos e interruptores I/O"), .on = V.a11y_shapes,
 	                      .st = on_off(V.a11y_shapes), .stc = V.a11y_shapes ? T.ok : T.text3,
 	                      .desc = _("Marca con un contorno los botones que solo son texto, y con «I» y «O» si un interruptor está encendido o apagado.")};
@@ -19222,7 +19222,7 @@ static void set_update(bool live)
 	r[R_AUTO] = (SRow){.cap = "", .kind = SG_TOG, .ic = IC_CLOCK, .t = _("Buscar al abrir la app"), .s = _("Consulta GitHub en segundo plano"), .on = V.upd_auto};
 	r[R_6H] = (SRow){.kind = SG_TOG, .ic = IC_REFRESH, .t = _("Buscar cada 6 horas"), .s = _("Mientras i3DS esté abierta"), .on = V.upd_6h,
 	                 .tcap = _("Actualizaciones"),
-	                 .desc = _("Si dejas i3DS abierta o detrás del menú HOME, vuelve a mirar en GitHub cada 6 horas. Si hay versión nueva, te avisa en el menú HOME.")};
+	                 .desc = _("Si dejas i3DS abierta o en segundo plano tras el menú HOME, consulta GitHub cada 6 horas. Si hay una versión nueva, te avisa en el menú HOME.")};
 	int h = srows(r, R_N, live);
 	// arriba, siempre cómo va: el logo con su marca, qué pasa y las versiones
 	const char *info = _("i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).");
@@ -19285,7 +19285,7 @@ static void set_about(bool live)
 	r[AB_APP] = (SRow){.cap = "", .kind = SG_CON, .logo = true, .t = "i3DS " APP_VERSION, .s = _("Gracias por usar i3DS"), .tcap = _("Acerca de"),
 	                   .desc = _(ABOUT_TEXT)};
 	r[AB_REPORT] = (SRow){.cap = _("Ayuda"), .kind = SG_NONE, .qr = true, .ic = IC_EDIT, .t = _("Informar de un problema"),
-	                      .s = _("Con tu versión y consola ya puestas")};
+	                      .s = _("Incluye tu versión y modelo de consola")};
 	r[AB_GITHUB] = (SRow){.cap = _("Enlaces"), .kind = SG_NONE, .qr = true, .ic = IC_CODE, .t = "GitHub", .s = _("Código fuente e informes de errores")};
 	r[AB_DISCORD] = (SRow){.kind = SG_NONE, .qr = true, .ic = IC_CHAT, .t = "Discord", .s = _("Comunidad y ayuda")};
 	r[AB_KOFI] = (SRow){.kind = SG_NONE, .qr = true, .ic = IC_HEART, .t = "Ko-fi", .s = _("Apoyar el desarrollo")};
@@ -19323,7 +19323,7 @@ static bool about_qr_top(float a, float k)
 	const char *desc[3] = {_("Código fuente y nuevas versiones. Si encuentras un error, puedes notificarlo abriendo una incidencia (issue)."),
 	                       _("Únete a la comunidad: soporte, ideas y novedades de cada versión."),
 	                       _("Si i3DS te resulta útil, puedes apoyar su desarrollo con una donación.")};
-	const char *d = rep ? _("Escanéalo con tu móvil: se abre un informe en GitHub con estos datos ya puestos. Solo tienes que contar qué pasó.") : desc[lk];
+	const char *d = rep ? _("Escanéalo con tu móvil: se abrirá un informe en GitHub con estos datos ya incluidos. Solo tienes que describir el problema.") : desc[lk];
 	const float L = text_lineh(TS_SUB);
 	int nd = text_wrap_lines(d, W, TS_SUB, 5, 0, 0, 0, false);
 	// el enlace: si no cabe, se corta en la última «/» y no a mitad del código
@@ -19472,7 +19472,7 @@ static void sh_history(void)
 	if (!SH.nh) {
 		char tx[200];
 		snprintf(tx, sizeof tx, _("Aquí aparecerá todo lo que le envíes a %s y todo lo que recibas de ella."), sh_name(SH.cat_peer));
-		sh_empty(IC_CHAT, false, false, _("Todavía no se ha pasado nada"), tx, VIEW_Y + 14);
+		sh_empty(IC_CHAT, false, false, _("Aún no hay transferencias"), tx, VIEW_Y + 14);
 		gfx_clip_off();
 		return;
 	}
@@ -19612,7 +19612,7 @@ static void sh_pair_bottom(const char *code, int pp)
 		text_draw_clip(st[i], X + 44 + dx, cy - text_lineh(TS_BODY) / 2, W - 56, TS_BODY, FA(T.text));
 	}
 	g_fa = f_stagger(SH.enter, 3);
-	wrap_center(_("Solo hace falta la primera vez. Después verás sus apps y ella las tuyas."), BOT_W / 2, Y + 2 * RH + 10, 270, TS_SUB, 2, FA(T.text2));
+	wrap_center(_("Solo es necesario la primera vez. Después, cada consola podrá ver las apps de la otra."), BOT_W / 2, Y + 2 * RH + 10, 270, TS_SUB, 2, FA(T.text2));
 	g_fa = f_stagger(SH.enter, 4);
 	if (f_btn(70, Y + 2 * RH + 46, BOT_W - 140, 30, GLYPH_B, _("Cancelar"), 1, U.buttons) || (g_kdown & KEY_B))
 		share_pair_cancel();
@@ -20224,7 +20224,7 @@ static void hm_strip(bool modal)
 		open_app = kd == XF_FETCH ? AP_DL : kd == XF_UPLOAD || kd == XF_DOWNLOAD ? AP_CONNECT : kd == XF_INSTALL ? -2 : AP_FILES;
 	} else { // nada en marcha: la SD y, cada 6 s, un consejo
 		static const char *const TIPS[] = {N_("Consejo: con la tapa cerrada, L y R pausan o cambian la música"), N_("Consejo: en Música, el Circle Pad de lado recorre la canción"),
-		                                   N_("Consejo: escanea el QR de Conectar con el móvil para ver tu SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación"),
+		                                   N_("Consejo: escanea el QR de Móvil y PC con el móvil para ver tu tarjeta SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación"),
 		                                   N_("Consejo: Y cambia el tamaño de los iconos del inicio")};
 		int slot = (int)(util_ms() / 6000);
 		u64 fr = 0, tot = 0;
@@ -20598,7 +20598,7 @@ static void hi_tick(void)
 		if (V.dev[k].used && !strcmp(V.dev[k].token, HI.send_tok))
 			on = dev_online(&V.dev[k]);
 	char m[160];
-	snprintf(m, sizeof m, on ? _("Enviado a %s") : _("Le llegará a %s al abrir la web"), HI.send_dev);
+	snprintf(m, sizeof m, on ? _("Enviado a %s") : _("%s lo recibirá al abrir la web"), HI.send_dev);
 	toast_icon(m, IC_CHECK, T.ok);
 	if (HI.dv && !HI.prev.ok) { // (se abrió otra mientras se guardaba esta: su vista previa, ahora)
 		static HistEnt pe;
@@ -20613,7 +20613,7 @@ static void hi_send_open(const char *url)
 {
 	int idx[MAX_DEVICES];
 	if (!device_order(idx)) {
-		dialog_open(DLG_NODEV, _("No hay ningún móvil vinculado"), _("Vincúlalo en Conectar escaneando su QR."), _("Ir a Conectar"), false);
+		dialog_open(DLG_NODEV, _("No hay ningún móvil vinculado"), _("Vincúlalo en Móvil y PC escaneando el código QR."), _("Ir a Móvil y PC"), false);
 		return;
 	}
 	util_strlcpy(HI.send_url, url, sizeof HI.send_url);
@@ -20735,7 +20735,7 @@ static void hi_top(void)
 		if (HI.tab == 0)
 			app_idle_top(IC_LINK, _("Enlaces"), _("Guarda enlaces para descargarlos luego, o compártelos con su código QR."));
 		else
-			app_idle_top(IC_CLOCK, _("Enlaces"), _("Aquí quedarán los enlaces de lo que descargues, para volver a bajarlo cuando quieras."));
+			app_idle_top(IC_CLOCK, _("Enlaces"), _("Aquí se guardarán los enlaces de tus descargas para que puedas volver a descargarlas cuando quieras."));
 		return;
 	}
 	if (strcmp(HI.top_url, e.url)) { // otro: entra con un fundido
@@ -20802,7 +20802,7 @@ static void hi_options(void)
 		return;
 	if (r == O_GET) {
 		if (dl_add(e.url, dl_dest_dir(e.url), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) == 0)
-			toast_icon(later ? _("Descargando; síguelo en Descargas") : _("Descargando de nuevo; síguelo en Descargas"), IC_DOWNLOAD, T.accent);
+			toast_icon(later ? _("Descargando. Puedes seguir el progreso en Descargas.") : _("Descargando de nuevo. Puedes seguir el progreso en Descargas."), IC_DOWNLOAD, T.accent);
 		else
 			toast_icon(_("No se pudo descargar ese enlace"), IC_CLOSE, T.danger);
 	} else if (r == O_SEND)
@@ -20811,7 +20811,7 @@ static void hi_options(void)
 		util_strlcpy(HI.want_name, e.url, sizeof HI.want_name);
 	else if (r == O_COPY) {
 		clip_set_text(e.url);
-		toast_icon(_("Enlace copiado: pégalo en Descargas"), IC_DUP, T.accent2);
+		toast_icon(_("Enlace copiado. Puedes pegarlo en Descargas."), IC_DUP, T.accent2);
 	} else {
 		hist_del(hi);
 		toast_icon(later ? _("Quitado de la lista") : _("Quitado del historial"), IC_TRASH, T.text2);
@@ -20874,7 +20874,7 @@ static void hi_keyboards(void)
 		i = hist_find(u);
 		if (i >= 0) {
 			hist_set_label(i, nm);
-			toast_icon(nm[0] ? _("Nombre cambiado") : _("Vuelve a llamarse como el archivo"), IC_EDIT, T.text);
+			toast_icon(nm[0] ? _("Nombre cambiado") : _("Se restableció el nombre del archivo"), IC_EDIT, T.text);
 		}
 	}
 }
@@ -20896,8 +20896,8 @@ static void hi_bottom(void)
 		draw_rrect(bx, 5, bw, 22, 11, touch_in(bx, 0, bw, VIEW_Y) ? col_alpha(T.danger, 0.28f) : col_alpha(T.danger, 0.14f));
 		text_draw_center(bl, bx + bw / 2, 16 - text_lineh(TS_SUB) / 2, TS_SUB, T.danger);
 		if (!busy && (hdr_hit(bx, 5, bw, 22) || (g_kdown & KEY_X)))
-			dialog_open(DLG_HISTCLEAR, _("¿Borrar lo descargado?"),
-			            _("Se olvidan los enlaces de lo descargado. Lo guardado para luego se queda, y lo que ya descargaste sigue en la tarjeta SD."),
+			dialog_open(DLG_HISTCLEAR, _("¿Borrar los descargados?"),
+			            _("Se eliminarán los enlaces de los elementos descargados. Los enlaces guardados para luego se conservan y los archivos descargados permanecen en la tarjeta SD."),
 			            _("Borrar"), true);
 	}
 	if (!busy && (g_kdown & KEY_B)) {
@@ -21033,7 +21033,7 @@ static void hi_bottom(void)
 		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, LA(T.text3));
 	}
 	if (n && HI.tab == 0) // debajo de lo guardado: qué es
-		text_draw_center(_("Lo que guardes aquí no se descarga hasta que tú quieras."), BOT_W / 2 + ox, TOPY + cur + 8 - l->off, TS_SUB, LA(T.text3));
+		text_draw_center(_("Los enlaces guardados aquí no se descargan hasta que lo decidas."), BOT_W / 2 + ox, TOPY + cur + 8 - l->off, TS_SUB, LA(T.text3));
 	gfx_clip_off();
 #undef LA
 	g_kdown = kd, g_krepeat = kr;
@@ -21095,16 +21095,16 @@ static const char *ap_desc(int i)
 {
 	switch (i) {
 	case AP_FILES: return _("La tarjeta SD: carpetas, capturas, fotos, CIA, homebrew, partidas y papelera.");
-	case AP_TITLES: return _("Tus juegos y apps, como una biblioteca: el tiempo que has jugado, Jugar, copias de la partida y desinstalación.");
+	case AP_TITLES: return _("Tus juegos y apps en una biblioteca: tiempo de juego, inicio rápido, copias de seguridad de partidas y desinstalación.");
 	case AP_CONNECT: return _("Transfiere archivos con el móvil o el ordenador desde el navegador, con un código QR. Incluye la actividad y los dispositivos vinculados.");
 	case AP_DL: return _("Descarga archivos desde un enlace o un código QR y consulta los archivos descargados (carpeta /Downloads). Los CIA se instalan durante la descarga.");
 	case AP_CLOUD:
-		return cl_connected() ? _("Tu OneDrive en la consola: explora y organiza tus archivos. Las capturas y las copias de tus partidas se suben solas, mientras sigues usando la app.")
+		return cl_connected() ? _("Tu OneDrive en la consola: explora y organiza tus archivos. Las capturas y las copias de tus partidas se suben automáticamente en segundo plano.")
 		                      : _("Conecta tu cuenta de OneDrive con un código QR, sin escribir contraseñas en la consola.");
-	case AP_HIST: return _("Los enlaces que guardas para luego y los de todo lo que descargas: vuelve a bajarlos, compártelos con su código QR o mándalos al móvil.");
+	case AP_HIST: return _("Los enlaces que guardas para luego y los de tus descargas: vuelve a descargarlos, compártelos con su código QR o envíalos al móvil.");
 	case AP_MUSIC: return _("Escucha SoundCloud en streaming y la música de tu tarjeta SD. Sigue sonando en segundo plano.");
-	case AP_READER: return _("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT de la SD, con biblioteca. Se lee con la consola girada a la izquierda, con zoom.");
-	case AP_SHARE: return _("Comparte apps homebrew instaladas con otra consola de la misma red Wi-Fi: vincúlalas una vez, consulta sus apps y solicítalas.");
+	case AP_READER: return _("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT de la tarjeta SD, organizados en una biblioteca. Se leen con la consola en vertical, con zoom.");
+	case AP_SHARE: return _("Envía archivos y apps homebrew a otras consolas cercanas de la misma red Wi-Fi. Vincúlalas una vez y comparte con un toque.");
 	default: return _("Conexión, seguridad, idioma, tema y actualizaciones.");
 	}
 }
@@ -21992,7 +21992,7 @@ static void rl_top_none(void)
 			cnt[RL.lib[i].kind]++;
 	const float x = 26, y = BODY_Y + 12, S = 84, tx = x + S + 20, tw = TOP_W - 22 - tx;
 	ui_tile(NULL, IC_BOOK, x, y, S, 1);
-	text_draw_clip(_("LECTOR"), tx, y + 4, tw, TS_CAPS, T.text3);
+	text_draw_clip(_("LIBROS"), tx, y + 4, tw, TS_CAPS, T.text3);
 	text_draw_clip(_("Tu biblioteca"), tx, y + 17, tw, 0.72f, T.text);
 	char l1[96];
 	if (sc)
@@ -23062,7 +23062,7 @@ static void dl_bottom(void)
 			run = 3, sel = 3;
 	} else {
 		ui_tile(NULL, IC_DOWNLOAD, 22, y + 8, 28, 0.5f);
-		text_draw_clip(_("Nada descargándose ahora"), 58, y + RH / 2 - text_lineh(TS_BODY) / 2, BOT_W - 36 - 58, TS_BODY, T.text3);
+		text_draw_clip(_("No hay descargas en curso"), 58, y + RH / 2 - text_lineh(TS_BODY) / 2, BOT_W - 36 - 58, TS_BODY, T.text3);
 	}
 	// lo guardado: /Downloads, como en Archivos
 	y += RH + 8;
@@ -23173,7 +23173,7 @@ static void dlq_bottom(void)
 	}
 	l.target = clampf(l.target, 0, max);
 	l.off = approach(l.off, l.target, 18);
-	const char *gn[2] = {_("EN MARCHA"), _("TERMINADAS")};
+	const char *gn[2] = {_("EN CURSO"), _("TERMINADAS")};
 	gfx_clip(0, VIEW_Y, BOT_W, VIEW_H);
 	bool inview = g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H;
 	for (int r = 0; r < n; r++) {
@@ -23336,7 +23336,7 @@ static void dlv_top(void)
 	draw_shadow(x, cy + 3, TOP_W - 2 * x, ch, 14, T.shadow);
 	draw_surface(x, cy, TOP_W - 2 * x, ch, 14, 1);
 	draw_icon(h ? IC_LINK : IC_FOLDER, x + 18, cy + 16, 11, T.text3);
-	text_draw(h ? _("DE DÓNDE VIENE") : _("DÓNDE ESTÁ"), x + 28, cy + 10, TS_CAPS, T.text3);
+	text_draw(h ? _("ORIGEN") : _("UBICACIÓN"), x + 28, cy + 10, TS_CAPS, T.text3);
 	char path[700];
 	if (!h)
 		snprintf(path, sizeof path, "%s/%s", DL_DIR, e->name);
@@ -23344,7 +23344,7 @@ static void dlv_top(void)
 	dlv_count();
 	char t[96];
 	util_fmt_size(sz, sizeof sz, DLV_sz);
-	snprintf(t, sizeof t, _("Todo lo que hay en /Downloads ocupa %s"), sz);
+	snprintf(t, sizeof t, _("El contenido de /Downloads ocupa %s"), sz);
 	text_draw_center(t, TOP_W / 2, fy, TS_SUB, T.text3);
 }
 
@@ -23860,7 +23860,7 @@ static void cc_player(CcRect d, float a, bool tap_ok, CcRect r)
 		float cx = d.x + d.w / 2;
 		draw_circle(cx, d.y + 32, 18, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.09f)));
 		cc_note(cx, d.y + 32, col_alpha(T.text, a));
-		text_draw_center_clip(_("No suena nada"), cx, d.y + 58, d.w - 12, TS_SUB, col_alpha(T.text, a));
+		text_draw_center_clip(_("No se está reproduciendo nada"), cx, d.y + 58, d.w - 12, TS_SUB, col_alpha(T.text, a));
 		text_draw_center_clip(_("Toca para abrir Música"), cx, d.y + 74, d.w - 12, TS_SUB, col_alpha(T.text3, a));
 		if (tap_ok && cc_tap(r))
 			CCP.sel = CC_PLAYER, cc_music();
@@ -24205,7 +24205,7 @@ static void cc_draw(float vis)
 			util_strlcpy(l2, _("Toca para pausar"), sizeof l2);
 		} else if (CCP.dl_paused) {
 			snprintf(l1, sizeof l1, _("En pausa · %d"), CCP.dl_paused);
-			util_strlcpy(l2, _("Toca para seguir"), sizeof l2);
+			util_strlcpy(l2, _("Toca para reanudar"), sizeof l2);
 		} else {
 			util_strlcpy(l1, _("Sin descargas"), sizeof l1);
 			util_strlcpy(l2, _("Abrir Enlaces"), sizeof l2);
@@ -25016,7 +25016,7 @@ static void nt_draw(float vis)
 		draw_circle(BOT_W / 2, cy, 24, col_alpha(T.dark ? 0xFFFFFFFF : 0xFF000000, a * (T.dark ? 0.15f : 0.08f)));
 		draw_icon(IC_BELL, BOT_W / 2, cy, 24, col_alpha(T.text, a));
 		text_draw_center(_("Sin notificaciones"), BOT_W / 2, cy + 34, TS_BODY, col_alpha(T.text, a));
-		text_draw_center(_("Aquí se guardan los avisos al ocultarse"), BOT_W / 2, cy + 52, TS_SUB, col_alpha(T.text3, a));
+		text_draw_center(_("Aquí se guardan las notificaciones recibidas"), BOT_W / 2, cy + 52, TS_SUB, col_alpha(T.text3, a));
 	}
 	draw_rrect(BOT_W / 2 - 18, SCR_H - 7 + oy, 36, 4, 2, col_alpha(T.text2, a)); // la raya de abajo: hacia arriba, se cierra
 }
@@ -25319,7 +25319,7 @@ static void handle_dialog(int ctx, bool ok)
 		const TitleInfo *t = &TI[U.dlg_arg];
 		if (t->size + t->upd_size + t->dlc_size >= (1ull << 30)) { // lo grande se confirma dos veces
 			char msg[200];
-			snprintf(msg, sizeof msg, _("«%s» ocupa más de 1 GB y habría que volver a descargarlo o instalarlo. Esta acción no se puede deshacer."), t->title);
+			snprintf(msg, sizeof msg, _("«%s» ocupa más de 1 GB y tendrías que volver a descargarlo o instalarlo. Esta acción no se puede deshacer."), t->title);
 			dialog_open(DLG_UNINSTALL2, _("¿Continuar?"), msg, _("Desinstalar"), true);
 		} else
 			ctx = DLG_UNINSTALL2;
@@ -26045,7 +26045,7 @@ static void update(void)
 	if (SH.want_ip) { // Compartir: añadir una consola por su IP
 		SH.want_ip = false;
 		char ip[32];
-		if (kb_input(_("IP de la otra consola (se muestra en su app Conectar)"), "192.168.", ip, sizeof ip, false, false) && ip[0]) {
+		if (kb_input(_("IP de la otra consola (se muestra en su app Móvil y PC)"), "192.168.", ip, sizeof ip, false, false) && ip[0]) {
 			if (share_add_ip(ip))
 				toast_icon(_("Conectando con esa IP…"), IC_DEVICES, T.accent);
 			else

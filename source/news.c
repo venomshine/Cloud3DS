@@ -179,9 +179,9 @@ static void tick_share(void)
 		else
 			snprintf(t, sizeof t, _("«%s» solicita una app"), sp[i].who);
 		if (sp[i].kind == SP_SEND)
-			snprintf(m, sizeof m, _("Pide «%s». Vuelve a i3DS antes de 2 minutos para contestar."), sp[i].item);
+			snprintf(m, sizeof m, _("Solicita «%s». Vuelve a i3DS antes de 2 minutos para responder."), sp[i].item);
 		else
-			snprintf(m, sizeof m, "%s", _("Vuelve a i3DS antes de 2 minutos para contestar."));
+			snprintf(m, sizeof m, "%s", _("Vuelve a i3DS antes de 2 minutos para responder."));
 		post(t, m);
 	}
 }

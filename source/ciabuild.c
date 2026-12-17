@@ -405,7 +405,7 @@ static int cb_verify(const char *path, u64 tid, volatile u64 *done, volatile boo
 		ar_open = true;
 	if (!ar_open || R_FAILED(FSUSER_OpenFile(&h, ar, fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0))) {
 		h = 0;
-		snprintf(err, en, "%s", _("No se pudo leer lo escrito en la SD"));
+		snprintf(err, en, "%s", _("No se pudo verificar lo escrito en la tarjeta SD"));
 		goto out;
 	}
 	u64 fsize = 0;
@@ -563,7 +563,7 @@ static int cb_verify(const char *path, u64 tid, volatile u64 *done, volatile boo
 	goto out;
 bad:
 	util_log("compartir: CIA de %016llX NO verificado (%s)", (unsigned long long)tid, part ? part : "?");
-	snprintf(err, en, _("El instalador armado no pasó la verificación (%s)."), part ? part : "?");
+	snprintf(err, en, _("El instalador generado no superó la verificación (%s)."), part ? part : "?");
 out:
 	if (h)
 		FSFILE_Close(h);
@@ -782,7 +782,7 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 				goto out;
 			u32 want = left < BLK * 16 ? (u32)left : BLK * 16;
 			if (!rd_at(o.h, at, buf, want)) {
-				snprintf(err, en, "%s", _("No se pudo leer lo escrito en la SD"));
+				snprintf(err, en, "%s", _("No se pudo verificar lo escrito en la tarjeta SD"));
 				goto out;
 			}
 			sha256_update(&s, buf, want);
