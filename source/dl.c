@@ -1011,6 +1011,7 @@ typedef struct {
 	char cd_name[256]; /* de Content-Disposition */
 	int xid;
 	u64 t_last, d_last, speed;
+	u64 t_log, d_log;  /* el registro: cada 5 s, lo que llegó (para ver los parones) */
 	bool no_space;
 	bool too_big;      /* 4 GB o más: no cabe en un archivo de la SD (FAT32) */
 	/* instalar mientras baja: primero se juntan los primeros KB para saber qué CIA es */
@@ -1025,6 +1026,23 @@ typedef struct {
 	u64 t0;            /* cuándo empezó (para la velocidad media del registro) */
 	int conns;         /* conexiones a la vez (1, o más si se partió) */
 } Job;
+
+/* en el registro (net.log), cada 5 s: cuánto llegó en ese rato, para ver si la velocidad va a tirones */
+static void dl_log_rate(Job *j, u64 now, u64 done, int conns)
+{
+	if (!j->t_log) {
+		j->t_log = now, j->d_log = done;
+		return;
+	}
+	if (now - j->t_log < 5000)
+		return;
+	u64 dd = done > j->d_log ? done - j->d_log : 0;
+	util_log("dl: %llu KB en %llu ms (%llu KB/s), mostrado %llu KB/s, %d conexiones, %llu de %llu KB", (unsigned long long)(dd / 1024),
+	         (unsigned long long)(now - j->t_log), (unsigned long long)(dd * 1000 / (now - j->t_log) / 1024),
+	         (unsigned long long)(j->speed / 1024), conns, (unsigned long long)(done / 1024),
+	         (unsigned long long)(j->snap ? j->snap->total / 1024 : 0));
+	j->t_log = now, j->d_log = done;
+}
 
 enum { SM_FILE, SM_PROBE, SM_STREAM };
 #define SM_HEAD_MAX (128 * 1024)
@@ -1178,6 +1196,7 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 		u64 sp = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
 		j->speed = j->speed ? (j->speed * 3 + sp) / 4 : sp;
 		j->t_last = now, j->d_last = done;
+		dl_log_rate(j, now, done, 1);
 		lock();
 		DlItem *it = find(j->snap->id);
 		if (it) {
@@ -1636,6 +1655,7 @@ static void par_work(ParW *W)
 				u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
 				j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
 				j->t_last = now, j->d_last = done;
+				dl_log_rate(j, now, done, p->nk);
 				lock();
 				DlItem *it = find(j->snap->id);
 				if (it) {

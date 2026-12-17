@@ -351,6 +351,11 @@ static void resp_head(Conn *c, int code, const char *ctype, u64 clen, const char
 
 static void resp(Conn *c, int code, const char *ctype, const void *body, size_t n, const char *extra)
 {
+	/* en el registro (net.log): lo que la web pide cambiar y cualquier error, con lo que contestó la consola */
+	if (c->path && !strncmp(c->path, "/api/", 5) && (strcmp(c->method, "GET") != 0 || code >= 400) && !strstr(c->path, "login") &&
+	    !strstr(c->path, "handoff") && !strstr(c->path, "live"))
+		util_log("web %s %s%s%.300s -> %d %.*s", c->method, c->path, c->query && *c->query ? "?" : "", c->query ? c->query : "", code,
+		         code >= 400 && body ? (int)(n < 160 ? n : 160) : 0, code >= 400 && body ? (const char *)body : "");
 	resp_head(c, code, ctype, n, extra);
 	if (n && strcmp(c->method, "HEAD") != 0)
 		buf_add(&c->out, body, n);
