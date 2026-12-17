@@ -3117,7 +3117,11 @@ function uploadOne(it,opt){
    if(x.status===401){showLogin();}
    it.state="error";it.err=errText({code:j.error||String(x.status)});resolve();
   };
-  x.onerror=()=>{it.state="error";it.err=t("err_net");setOffline(true);resolve()};
+  x.onerror=async()=>{
+   // la consola corta la conexión si el archivo ya existe (no lee lo que falta): se mira si es eso y se pregunta
+   if(!opt.ow){let s=null;try{s=await api("GET","stat",{p:it.path})}catch(e){}
+    if(s&&s.exists){resolve(await upConflict(it,opt,s.dir));return}}
+   it.state="error";it.err=t("err_net");setOffline(true);resolve()};
   x.onabort=()=>{it.state="canceled";resolve()};
   x.send(it.file);
   renderQueue();

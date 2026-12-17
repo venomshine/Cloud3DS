@@ -655,7 +655,7 @@ static void h_index(Conn *c)
 		return;
 	}
 	resp(c, 200, "text/html; charset=utf-8", page, page_len,
-	     "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+	     "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\nCache-Control: no-cache\r\n"); // (tras actualizar la app, la página nueva)
 }
 
 static bool h_static(Conn *c, const char *p)

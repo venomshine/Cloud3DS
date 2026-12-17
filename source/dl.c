@@ -1410,7 +1410,9 @@ typedef struct ParConn {
 	u64 at, end;   /* lo que falta: [at, end] (at: lo próximo que llega) */
 	u64 got;       /* lo que ha traído en total (para el progreso) */
 	u64 bstart;    /* dónde va lo que hay en buf */
-	u8 *buf;
+	u8 *buf;       /* el que se está llenando: uno de los dos de bufs */
+	u8 *bufs[2];   /* mientras uno se escribe en la SD (en el hilo que escribe), el otro sigue recibiendo */
+	volatile bool pend[2]; /* ese búfer está en la cola o escribiéndose */
 	size_t bn;
 	int tries;
 	int w;         /* el hilo que la lleva */
@@ -1429,6 +1431,20 @@ typedef struct ParCtx {
 	const char *url;
 	CURLSH *psh;
 	volatile CURLcode res;
+	/* la escritura en la SD va en su propio hilo: las conexiones no esperan a la tarjeta (ni unas a otras por ella) */
+	LightLock wlk;
+	CondVar wcv;
+	struct { u8 *buf; u64 off; size_t n; struct ParConn *k; int bi; } wq[2 * PAR_MAX];
+	int wh, wn;
+	bool wbusy, wquit;
+	Thread wth;
+	u64 w_ms, w_bytes; /* lo que tardó la SD y cuánto escribió (para el registro) */
+	/* la velocidad, sumando todas las conexiones: cada medio segundo, desde el hilo que pase por ahí */
+	u64 ui_t, smp_t[8], smp_d[8];
+	int smp_n;
+	bool tls_logged;
+	Job *j;
+	u64 total;
 } ParCtx;
 
 static void par_fail(ParCtx *p, CURLcode r)
@@ -1439,10 +1455,8 @@ static void par_fail(ParCtx *p, CURLcode r)
 	LightLock_Unlock(&p->lk);
 }
 
-static bool par_flush(ParConn *k)
+static bool par_write_now(ParConn *k)
 {
-	if (!k->bn)
-		return true;
 	ParCtx *p = k->p;
 	u64 t0 = util_ms();
 	LightLock_Lock(&p->io);
@@ -1459,6 +1473,116 @@ static bool par_flush(ParConn *k)
 	}
 	k->bstart += k->bn, k->bn = 0;
 	return true;
+}
+
+static void par_writer(void *a)
+{
+	ParCtx *p = a;
+	LightLock_Lock(&p->wlk);
+	for (;;) {
+		while (!p->wn && !p->wquit)
+			CondVar_Wait(&p->wcv, &p->wlk);
+		if (!p->wn)
+			break;
+		int h = p->wh;
+		u8 *buf = p->wq[h].buf;
+		u64 off = p->wq[h].off;
+		size_t n = p->wq[h].n;
+		ParConn *k = p->wq[h].k;
+		int bi = p->wq[h].bi;
+		p->wh = (h + 1) % (2 * PAR_MAX), p->wn--, p->wbusy = true;
+		LightLock_Unlock(&p->wlk);
+		u64 t0 = util_ms();
+		LightLock_Lock(&p->io);
+		bool ok = !p->io_err && fseeko(p->f, (off_t)off, SEEK_SET) == 0 && fwrite(buf, 1, n, p->f) == n;
+		LightLock_Unlock(&p->io);
+		u64 t1 = util_ms();
+		if (t1 - t0 >= 500)
+			util_log("dl: escribir %u KB en %llu MB tardó %llu ms", (unsigned)(n / 1024), (unsigned long long)(off >> 20), (unsigned long long)(t1 - t0));
+		LightLock_Lock(&p->wlk);
+		if (!ok)
+			p->io_err = true;
+		k->pend[bi] = false;
+		p->wbusy = false;
+		p->w_ms += t1 - t0, p->w_bytes += n;
+		CondVar_Broadcast(&p->wcv);
+	}
+	LightLock_Unlock(&p->wlk);
+}
+
+/* lo que hay en el búfer, a la cola de la SD; se sigue con el otro búfer en cuanto esté libre */
+static bool par_flush(ParConn *k)
+{
+	if (!k->bn)
+		return true;
+	ParCtx *p = k->p;
+	if (!p->wth || !k->bufs[1])
+		return par_write_now(k);
+	LightLock_Lock(&p->wlk);
+	int bi = k->buf == k->bufs[0] ? 0 : 1, o = bi ^ 1;
+	int t = (p->wh + p->wn) % (2 * PAR_MAX);
+	p->wq[t].buf = k->buf, p->wq[t].off = k->bstart, p->wq[t].n = k->bn, p->wq[t].k = k, p->wq[t].bi = bi;
+	p->wn++;
+	k->pend[bi] = true;
+	CondVar_Broadcast(&p->wcv);
+	while (k->pend[o] && !p->io_err) // (los dos llenos: espera a que la SD termine el otro)
+		CondVar_Wait(&p->wcv, &p->wlk);
+	bool ok = !p->io_err;
+	LightLock_Unlock(&p->wlk);
+	k->buf = k->bufs[o];
+	k->bstart += k->bn, k->bn = 0;
+	return ok;
+}
+
+/* hasta que la SD haya escrito todo lo que hay en la cola */
+static void par_drain(ParCtx *p)
+{
+	if (!p->wth)
+		return;
+	LightLock_Lock(&p->wlk);
+	while (p->wn || p->wbusy)
+		CondVar_Wait(&p->wcv, &p->wlk);
+	LightLock_Unlock(&p->wlk);
+}
+
+/* la velocidad que se ve: lo que llegó en los últimos 3 s, entre todas las conexiones, medido cada medio segundo */
+static LightLock RATE_LK = 1;
+static void par_rate(ParCtx *p, u64 now, u64 done)
+{
+	Job *j = p->j;
+	LightLock_Lock(&RATE_LK);
+	int n = p->smp_n < 7 ? p->smp_n : 7;
+	for (int i = n; i > 0; i--)
+		p->smp_t[i] = p->smp_t[i - 1], p->smp_d[i] = p->smp_d[i - 1];
+	p->smp_t[0] = now, p->smp_d[0] = done;
+	if (p->smp_n < 8)
+		p->smp_n++;
+	int o = p->smp_n - 1 < 6 ? p->smp_n - 1 : 6; // (la de hace ~3 s, o la más vieja que haya)
+	if (o > 0 && now > p->smp_t[o])
+		j->speed = (done - p->smp_d[o]) * 1000 / (now - p->smp_t[o]);
+	if (j->t_log && now - j->t_log >= 5000) {
+		LightLock_Lock(&p->wlk);
+		u64 wm = p->w_ms, wb = p->w_bytes;
+		p->w_ms = p->w_bytes = 0;
+		LightLock_Unlock(&p->wlk);
+		util_log("dl: la SD tardó %llu ms en escribir %llu KB de esos %llu ms", (unsigned long long)wm, (unsigned long long)(wb / 1024),
+		         (unsigned long long)(now - j->t_log));
+	}
+	dl_log_rate(j, now, done, p->nk);
+	LightLock_Unlock(&RATE_LK);
+	lock();
+	DlItem *it = find(j->snap->id);
+	if (it) {
+		it->done = done, it->total = p->total, it->speed = j->speed;
+		D.rev++;
+	}
+	unlock();
+	state_lock();
+	xfer_progress(j->xid, done);
+	Xfer *x = xfer_get(j->xid);
+	if (x) // (la misma cifra en todas partes)
+		x->speed = j->speed;
+	state_unlock();
 }
 
 static size_t par_body(char *d, size_t sz, size_t nm, void *u)
@@ -1479,7 +1603,28 @@ static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 		n = (size_t)(k->end + 1 - k->at);
 	u64 at = k->at;
 	k->at += n, k->got += n;
+	u64 now = util_ms(), done = 0;
+	bool rate = p->j && now - p->ui_t >= 500;
+	if (rate) {
+		p->ui_t = now;
+		for (int i = 0; i < p->nk; i++)
+			done += p->k[i].got;
+	}
+	bool tls = !p->tls_logged;
+	p->tls_logged = true;
 	LightLock_Unlock(&p->lk);
+	if (tls) { // (una vez por descarga: con qué cifrado va, que en la CPU de la 3DS no da igual)
+		struct curl_tlssessioninfo *ti = NULL;
+		if (curl_easy_getinfo(k->c, CURLINFO_TLS_SSL_PTR, &ti) == CURLE_OK && ti && ti->backend == CURLSSLBACKEND_MBEDTLS && ti->internals)
+			util_log("dl: %s, %s", mbedtls_ssl_get_version(ti->internals), mbedtls_ssl_get_ciphersuite(ti->internals));
+	}
+	if (rate)
+		par_rate(p, now, done);
+	if (D.quit || D.pause || D.cancel) { // (sin esperar a que el hilo 0 salga de curl, que puede tardar segundos)
+		p->stop = true;
+		par_fail(p, CURLE_ABORTED_BY_CALLBACK);
+		return 0;
+	}
 	if (p->pk && n) {
 		LightLock_Lock(&p->io);
 		ins_peek_feed(p->pk, at, d, n);
@@ -1658,29 +1803,7 @@ static void par_work(ParW *W)
 		}
 		if (p->io_err)
 			par_fail(p, CURLE_WRITE_ERROR);
-		if (W->w == 0) { // el progreso y la velocidad, como con una conexión
-			Job *j = W->j;
-			u64 done = 0, now = util_ms();
-			LightLock_Lock(&p->lk);
-			for (int i = 0; i < p->nk; i++)
-				done += k[i].got;
-			LightLock_Unlock(&p->lk);
-			if (now - j->t_last >= 500) {
-				u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
-				j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
-				j->t_last = now, j->d_last = done;
-				dl_log_rate(j, now, done, p->nk);
-				lock();
-				DlItem *it = find(j->snap->id);
-				if (it) {
-					it->done = done, it->total = W->total, it->speed = j->speed;
-					D.rev++;
-				}
-				unlock();
-				state_lock();
-				xfer_progress(j->xid, done);
-				state_unlock();
-			}
+		if (W->w == 0) { // el progreso y la velocidad ya los lleva par_body (cada medio segundo, venga de la conexión que venga)
 			if (D.quit || D.pause || D.cancel || t_stopped()) {
 				p->stop = true;
 				par_fail(p, CURLE_ABORTED_BY_CALLBACK);
@@ -1821,7 +1944,9 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	pc.pk = j->autoins ? ins_peek_new() : NULL;
 	LightLock_Init(&pc.lk);
 	LightLock_Init(&pc.io);
-	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK;
+	LightLock_Init(&pc.wlk);
+	CondVar_Init(&pc.wcv);
+	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK, pc.j = j, pc.total = total;
 	if (!pc.f) {
 		ins_peek_free(pc.pk);
 		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
@@ -1852,13 +1977,16 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 		k[i].p = &pc, k[i].w = i % nw, k[i].at = a, k[i].end = (i == want - 1 || a + piece >= total ? total : a + piece) - 1;
 		k[i].live = true;
 		nk = pc.nk = i + 1;
-		if (!(k[i].buf = malloc(PAR_BUF)) || !par_add(&W[k[i].w], &k[i]))
+		k[i].bufs[1] = malloc(PAR_BUF); // (sin el segundo, esa conexión escribe ella misma, como antes)
+		if (!(k[i].buf = k[i].bufs[0] = malloc(PAR_BUF)) || !par_add(&W[k[i].w], &k[i]))
 			k[i].live = false, ok = false;
 	}
 	j->conns = nk;
 	if (!ok)
 		pc.res = CURLE_OUT_OF_MEMORY;
 	// 3. todos a la vez; el progreso es la suma; un trozo que se corta, se vuelve a pedir desde donde iba (3 veces)
+	if (ok) // (la SD, en su hilo: por delante de la interfaz, que casi todo el rato está esperando a la tarjeta)
+		pc.wth = threadCreate(par_writer, &pc, 16 * 1024, PAR_PRIO - 2, -2, false);
 	PAR_OTHER = NULL;
 	if (ok && nw == 2) {
 		W[1].th = threadCreate(par_thread, &W[1], 64 * 1024, PAR_PRIO + 1, 0, false);
@@ -1891,8 +2019,18 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	for (int w = 0; w < 2; w++)
 		if (W[w].mh)
 			curl_multi_cleanup(W[w].mh);
+	if (pc.wth) { // lo que quede en la cola, a la SD; y el hilo, fuera
+		par_drain(&pc);
+		LightLock_Lock(&pc.wlk);
+		pc.wquit = true;
+		CondVar_Broadcast(&pc.wcv);
+		LightLock_Unlock(&pc.wlk);
+		threadJoin(pc.wth, U64_MAX);
+		threadFree(pc.wth);
+		pc.wth = NULL;
+	}
 	for (int i = 0; i < nk; i++)
-		free(k[i].buf);
+		free(k[i].bufs[0]), free(k[i].bufs[1]);
 	CURLcode res = pc.res;
 	if (pc.io_err && res == CURLE_OK)
 		res = CURLE_WRITE_ERROR;
