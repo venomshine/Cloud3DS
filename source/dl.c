@@ -750,9 +750,11 @@ static int sockopt_cb(void *u, curl_socket_t fd, curlsocktype purpose)
 		return CURL_SOCKOPT_OK; // mDNS y el navegador tienen los suyos)
 	// 48 KB, como 3dsDL: con 256 KB no quedaba sitio en el búfer de soc:U y la conexión no llegaba a recibir nada (en la
 	// consola, «SSL connection timeout» a los 60 s en todas las descargas; en el emulador no pasaba)
-	int sz = 48 * 1024;
-	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
-	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+	// Ahora 64 KB para recibir (más datos en camino sin esperar a la consola) y 16 KB para enviar (solo salen las
+	// peticiones y los acuses): con 6 conexiones son 480 KB del búfer de soc:U (1 MB), lejos de lo que lo llenaba
+	int rcv = 64 * 1024, snd = 16 * 1024;
+	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &snd, sizeof snd);
 	return CURL_SOCKOPT_OK;
 }
 
@@ -1394,8 +1396,8 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * trozo junta 256 KB y los escribe en su sitio del archivo, que se reserva entero al principio. No vale para instalar
  * mientras baja (AM necesita los datos en orden). Si algo no cuadra, se baja como siempre, con una sola conexión */
 #define PAR_N 4           /* Old 3DS */
-#define PAR_N_NEW 4       /* New 3DS: igual que 3dsDL, 4 en un solo hilo (en el tercer núcleo). Con 6 en dos hilos, uno
-                             de ellos en el núcleo de la interfaz, no pasaba de unos 550 KB/s; 3dsDL llega a 1,3 MB/s */
+#define PAR_N_NEW 6       /* New 3DS: 6, todas en un solo hilo (en el tercer núcleo). Antes de sockwait.c, 6 en dos hilos
+                             no pasaban de 550 KB/s, pero era por el poll que bloqueaba soc:U, no por las conexiones */
 #define PAR_MAX 6
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
 #define PAR_BUF (256 * 1024)
@@ -1477,9 +1479,23 @@ static bool par_write_now(ParConn *k)
 	return true;
 }
 
+static void par_trunc(ParCtx *p)
+{
+	u64 t0 = util_ms();
+	LightLock_Lock(&p->io);
+	ftruncate(fileno(p->f), (off_t)p->total);
+	LightLock_Unlock(&p->io);
+	u64 ms = util_ms() - t0;
+	if (ms >= 200)
+		util_log("dl: reservar %llu KB en la SD tardó %llu ms (mientras ya bajaba)", (unsigned long long)(p->total >> 10), (unsigned long long)ms);
+}
+
 static void par_writer(void *a)
 {
 	ParCtx *p = a;
+	/* el archivo entero, de una vez (para que no se trocee en la SD): aquí y no antes de empezar, porque con uno grande
+	 * la tarjeta tarda segundos en reservarlo (721 MB: ~3 s) y las conexiones esperaban; ahora ya están bajando */
+	par_trunc(p);
 	LightLock_Lock(&p->wlk);
 	for (;;) {
 		while (!p->wn && !p->wquit)
@@ -1954,7 +1970,7 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 		return true;
 	}
 	setvbuf(pc.f, NULL, _IONBF, 0); // (ya se escribe en bloques de 256 KB)
-	ftruncate(fileno(pc.f), (off_t)total);
+	// (el tamaño se reserva en el hilo de la SD, ya con las conexiones bajando: par_writer)
 	state_lock();
 	Xfer *x = xfer_get(j->xid);
 	if (x)
@@ -1988,6 +2004,8 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	// 3. todos a la vez; el progreso es la suma; un trozo que se corta, se vuelve a pedir desde donde iba (3 veces)
 	if (ok) // (la SD, en su hilo: por delante de la interfaz, que casi todo el rato está esperando a la tarjeta)
 		pc.wth = threadCreate(par_writer, &pc, 16 * 1024, PAR_PRIO - 2, -2, false);
+	if (ok && !pc.wth)
+		par_trunc(&pc); // (sin ese hilo, aquí mismo, como antes)
 	PAR_OTHER = NULL;
 	if (ok && nw == 2) {
 		W[1].th = threadCreate(par_thread, &W[1], 64 * 1024, PAR_PRIO + 1, 0, false);

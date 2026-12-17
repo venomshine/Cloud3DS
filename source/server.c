@@ -106,6 +106,7 @@ static volatile bool quit, restart, paused;
 static u32 *soc_buf;
 static bool soc_ok;
 static u8 *page;
+static u32 page_id; /* huella de la página: cambia con cada versión de la app (APP_VERSION no, entre pruebas) */
 static size_t page_len;
 /* los iconos de la web, para añadirla a la pantalla de inicio del móvil o del PC (sin sesión: el sistema los pide solo) */
 static struct { const char *file; u8 *buf; size_t len; } s_icons[] = {
@@ -700,7 +701,7 @@ static void h_hello(Conn *c)
 	Buf b = {0};
 	bool revoked = c->dev < 0 && revoked_token(c->token); /* toma el cerrojo: antes del bloque */
 	state_lock();
-	buf_puts(&b, "{\"app\":\"Cloud3DS\",\"version\":\"" APP_VERSION "\",\"console\":");
+	buf_printf(&b, "{\"app\":\"Cloud3DS\",\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
 	buf_json_str(&b, G.console);
 	buf_printf(&b, ",\"authed\":%s,\"revoked\":%s", c->dev >= 0 ? "true" : "false", revoked ? "true" : "false");
 	/* las dos formas de entrar: para pasar la sesión de una a otra (h_handoff) */
@@ -1004,7 +1005,7 @@ static void h_info(Conn *c)
 	fsx_space(&fr, &tot);
 	Buf b = {0};
 	state_lock();
-	buf_puts(&b, "{\"ok\":true,\"version\":\"" APP_VERSION "\",\"console\":");
+	buf_printf(&b, "{\"ok\":true,\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
 	buf_json_str(&b, G.console);
 	buf_puts(&b, ",\"device\":");
 	buf_json_str(&b, G.dev[c->dev].name);
@@ -3170,8 +3171,13 @@ static void load_page(void)
 	long n = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	page = malloc(n);
-	if (page && fread(page, 1, n, f) == (size_t)n)
+	if (page && fread(page, 1, n, f) == (size_t)n) {
 		page_len = n;
+		u32 h = 2166136261u;
+		for (long i = 0; i < n; i++)
+			h = (h ^ page[i]) * 16777619u;
+		page_id = h;
+	}
 	fclose(f);
 }
 

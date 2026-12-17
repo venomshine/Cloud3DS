@@ -1462,6 +1462,9 @@ async function refreshInfo(){
  try{
   const prev=S.info.protect+"/"+S.info.readonly;
   S.info=await api("GET","info");
+  /* la app se actualizó (otra página dentro): se recarga sola, salvo si hay subidas o una ventana abierta (luego) */
+  if(S.info.build){if(!S.build)S.build=S.info.build;else if(S.info.build!==S.build)S.newBuild=true}
+  if(S.newBuild&&!Q.items.some(i=>i.state==="run"||i.state==="queued")&&!document.querySelector(".scrim")&&!document.querySelector("input:focus,textarea:focus")){location.reload();return}
   $("#cname").textContent=S.info.console;
   $("#sfree").textContent=t("free",fsize(S.info.free),fsize(S.info.total));
   $("#sbar").style.width=(100-S.info.free/S.info.total*100).toFixed(1)+"%";
