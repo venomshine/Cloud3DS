@@ -3,6 +3,7 @@
 y el corte en la esquina, y los sonidos de banner propuestos (estéreo, 32728 Hz, menos de 3 s).
 Uso: python3 tools/gen_brand.py            -> cia/icon.png y cia/banner.png
      python3 tools/gen_brand.py --sprites  -> solo el logo de dentro de la app (gfx/mark*.png y gfx/mk_*.png)
+     python3 tools/gen_brand.py --web      -> los iconos de la web para la pantalla de inicio (romfs/web/icon-*.png)
      python3 tools/gen_brand.py --sonidos  -> además, cia/banner.wav («Cielo», sin eco) y los tres sonidos propuestos en build/marca/
 (el resto de imágenes de la app sale de tools/gen_art.py)"""
 import os, sys, numpy as np
@@ -166,6 +167,25 @@ def sprites():
     glow = Image.new("RGBA", (W, W), (255, 255, 255, 0)); glow.putalpha(gl)
     small(glow, "mk_glow.png")
 
+def web_icons():
+    """los iconos de la web, para añadirla a la pantalla de inicio (iPhone y PC): la misma 3DS en negro sobre blanco.
+    El de iPhone va a sangre (iOS le pone él mismo las esquinas); los del manifiesto, con la forma redondeada"""
+    S = 1024
+    im = lin(S, S, PAPER, 90)
+    g = ds_glyph((S, S), S / 2, S / 2, S * 0.60, BITE)
+    im.alpha_composite(solid((S, S), INK, g))
+    D = os.path.join(ROOT, "romfs", "web")
+    os.makedirs(D, exist_ok=True)
+    im.convert("RGB").resize((180, 180), Image.LANCZOS).save(os.path.join(D, "icon-180.png"), optimize=True)
+    m = squircle(S, S * 0.23)
+    rnd = Image.new("RGBA", (S, S), (0, 0, 0, 0)); rnd.paste(im, (0, 0), m)
+    for n in (32, 192, 512):
+        rnd.resize((n, n), Image.LANCZOS).save(os.path.join(D, f"icon-{n}.png"), optimize=True)
+
+if "--web" in sys.argv:
+    web_icons()
+    print("ok")
+    sys.exit(0)
 if "--sprites" in sys.argv:
     sprites()
     print("ok")

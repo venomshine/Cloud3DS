@@ -107,6 +107,16 @@ static u32 *soc_buf;
 static bool soc_ok;
 static u8 *page;
 static size_t page_len;
+/* los iconos de la web, para añadirla a la pantalla de inicio del móvil o del PC (sin sesión: el sistema los pide solo) */
+static struct { const char *file; u8 *buf; size_t len; } s_icons[] = {
+	{"romfs:/web/icon-180.png"}, {"romfs:/web/icon-192.png"}, {"romfs:/web/icon-512.png"}, {"romfs:/web/icon-32.png"},
+};
+static const char MANIFEST[] =
+	"{\"name\":\"i3DS\",\"short_name\":\"i3DS\",\"start_url\":\"/\",\"scope\":\"/\",\"display\":\"standalone\","
+	"\"background_color\":\"#f2f2f7\",\"theme_color\":\"#f2f2f7\",\"icons\":["
+	"{\"src\":\"/icon-192.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"},"
+	"{\"src\":\"/icon-512.png\",\"sizes\":\"512x512\",\"type\":\"image/png\"},"
+	"{\"src\":\"/apple-touch-icon.png\",\"sizes\":\"180x180\",\"type\":\"image/png\",\"purpose\":\"maskable\"}]}";
 static u8 *fbuf; /* lectura de archivos compartida: un envío por vuelta */
 
 /* ---------- utilidades ---------- */
@@ -641,6 +651,30 @@ static void h_index(Conn *c)
 	}
 	resp(c, 200, "text/html; charset=utf-8", page, page_len,
 	     "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+}
+
+static bool h_static(Conn *c, const char *p)
+{
+	int i = -1;
+	if (strcmp(p, "/apple-touch-icon.png") == 0 || strcmp(p, "/apple-touch-icon-precomposed.png") == 0 ||
+	    strcmp(p, "/icon-180.png") == 0)
+		i = 0;
+	else if (strcmp(p, "/icon-192.png") == 0)
+		i = 1;
+	else if (strcmp(p, "/icon-512.png") == 0)
+		i = 2;
+	else if (strcmp(p, "/favicon.ico") == 0 || strcmp(p, "/icon-32.png") == 0)
+		i = 3;
+	else if (strcmp(p, "/manifest.webmanifest") == 0) {
+		resp(c, 200, "application/manifest+json", MANIFEST, sizeof MANIFEST - 1, "Cache-Control: max-age=86400\r\n");
+		return true;
+	} else
+		return false;
+	if (!s_icons[i].buf)
+		resp(c, 404, "text/plain", "404", 3, NULL);
+	else
+		resp(c, 200, "image/png", s_icons[i].buf, s_icons[i].len, "Cache-Control: max-age=86400\r\n");
+	return true;
 }
 
 static bool revoked_token(const char *tok)
@@ -2546,6 +2580,8 @@ static void route(Conn *c, const char *body)
 		h_index(c);
 		return;
 	}
+	if (get && h_static(c, p))
+		return;
 	if (strncmp(p, "/api/", 5) != 0) {
 		resp(c, 404, "text/plain", "404", 3, NULL);
 		return;
@@ -3060,8 +3096,27 @@ static void timeouts(void)
 	}
 }
 
+static void load_icons(void)
+{
+	for (size_t i = 0; i < sizeof s_icons / sizeof s_icons[0]; i++) {
+		FILE *f = fopen(s_icons[i].file, "rb");
+		if (!f)
+			continue;
+		fseek(f, 0, SEEK_END);
+		long n = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		u8 *b = n > 0 ? malloc(n) : NULL;
+		if (b && fread(b, 1, n, f) == (size_t)n)
+			s_icons[i].buf = b, s_icons[i].len = n;
+		else
+			free(b);
+		fclose(f);
+	}
+}
+
 static void load_page(void)
 {
+	load_icons();
 	FILE *f = fopen("romfs:/web/index.html.gz", "rb");
 	if (!f)
 		return;
