@@ -1,7 +1,7 @@
 BasicInfo:
   Title                   : i3DS
   ProductCode             : CTR-H-C3DS
-  Logo                    : Homebrew
+  Logo                    : Nintendo
 
 RomFs:
   RootPath                : romfs
