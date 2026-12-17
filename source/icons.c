@@ -447,3 +447,16 @@ void draw_app_glyph(AppGlyph g, float cx, float cy, float s, u32 c, u32 hole) {
         break;
     }
 }
+
+// un ícono girado ang radianes sobre su centro (el de actualizar, mientras busca)
+void draw_icon_rot(IconId id, float cx, float cy, float s, u32 c, float ang) {
+    if (g_a11y.reduce_motion || fabsf(ang) < 0.001f) {
+        draw_icon(id, cx, cy, s, c);
+        return;
+    }
+    C2D_Flush();
+    C2D_ViewTranslate(cx, cy), C2D_ViewRotate(ang), C2D_ViewTranslate(-cx, -cy);
+    draw_icon(id, cx, cy, s, c);
+    C2D_Flush();
+    C2D_ViewTranslate(cx, cy), C2D_ViewRotate(-ang), C2D_ViewTranslate(-cx, -cy);
+}

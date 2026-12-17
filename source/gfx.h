@@ -87,6 +87,11 @@ void draw_shadow(float x, float y, float w, float h, float r, u32 c);  // sombra
 void draw_rrect_vgrad(float x, float y, float w, float h, float r, u32 top, u32 bot);
 void draw_sheen(float x, float y, float w, float r, float a);            // el filo de luz de arriba
 void draw_screen_bg(float w);
+// la pantalla de abajo encogida detrás de una hoja (como en iOS)
+void gfx_sheet_note(float k);   // una hoja abierta en k (0..1) en este fotograma
+void gfx_sheet_frame(void);     // al empezar a dibujar la de abajo
+void gfx_view_unshrink(void);   // antes del velo de la hoja (y al terminar la pantalla)
+void gfx_view_custom(bool on);  // hay otra transformación puesta (el lector girado)
 void draw_surface(float x, float y, float w, float h, float r, float a); // una tarjeta (T.surface) con volumen
 void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool pressed, float a);                                            // el fondo, con su degradado
 void draw_grad_v(float x, float y, float w, float h, u32 c0, u32 c1);

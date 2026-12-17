@@ -236,6 +236,62 @@ void gfx_blur_end(GfxBlur *b, C3D_RenderTarget *screen, float amount) {
     }
 }
 
+// ------------------------------------------------------------ la pantalla de abajo se encoge detrás de una hoja
+// Como en iOS: lo que queda detrás de una hoja se hace un poco más pequeño, con las esquinas redondeadas sobre negro.
+// Las hojas avisan de cuánto están abiertas (gfx_sheet_note); el fotograma siguiente empieza encogido y la hoja
+// vuelve a la escala normal antes de dibujar su velo (gfx_view_unshrink)
+static float s_sk_prev, s_sk_now;
+static bool s_shrunk;
+static float s_vs = 1, s_vpx, s_vpy, s_vty;
+static void vmap(float *x, float *y) {
+    *x = s_vpx + (*x - s_vpx) * s_vs;
+    *y = s_vpy + (*y - s_vpy) * s_vs + s_vty;
+}
+void gfx_sheet_note(float k) {
+    if (k > s_sk_now) s_sk_now = k;
+}
+void gfx_view_custom(bool on) { // (otra transformación por medio, como el lector girado: se deja estar)
+    if (on) s_shrunk = false;
+}
+void gfx_sheet_frame(void) {
+    s_sk_prev = s_sk_now, s_sk_now = 0;
+    float k = clampf(s_sk_prev, 0, 1);
+    if (k < 0.002f || g_a11y.reduce_motion || s_redirected)
+        return;
+    draw_rect(0, 0, BOT_W, SCR_H, 0xFF000000);
+    s_vs = 1 - 0.075f * k, s_vpx = BOT_W / 2.0f, s_vpy = SCR_H / 2.0f, s_vty = 4 * k;
+    C2D_Flush();
+    C2D_ViewReset();
+    C2D_ViewTranslate(s_vpx, s_vpy + s_vty), C2D_ViewScale(s_vs, s_vs), C2D_ViewTranslate(-s_vpx, -s_vpy);
+    s_shrunk = true;
+    draw_screen_bg(BOT_W);
+}
+static void corner_mask(float px, float py, float dx, float dy, float r, u32 c) {
+    float ox = px + dx * r, oy = py + dy * r, a0 = atan2f(-dy, 0) , a1 = atan2f(0, -dx);
+    // (el arco va de la vertical a la horizontal por el lado de la esquina)
+    if (fabsf(a1 - a0) > (float)M_PI) a1 += a1 < a0 ? 2 * (float)M_PI : -2 * (float)M_PI;
+    const int N = 6;
+    for (int i = 0; i < N; i++) {
+        float t0 = a0 + (a1 - a0) * i / N, t1 = a0 + (a1 - a0) * (i + 1) / N;
+        draw_tri(px, py, ox + cosf(t0) * r, oy + sinf(t0) * r, ox + cosf(t1) * r, oy + sinf(t1) * r, c);
+    }
+}
+void gfx_view_unshrink(void) {
+    if (!s_shrunk) return;
+    s_shrunk = false;
+    C2D_Flush();
+    C2D_ViewReset();
+    float x0 = 0, y0 = 0, x1 = BOT_W, y1 = SCR_H;
+    vmap(&x0, &y0), vmap(&x1, &y1);
+    float r = 14 * clampf(s_sk_prev, 0, 1);
+    if (r > 0.5f) {
+        corner_mask(x0, y0, 1, 1, r, 0xFF000000);
+        corner_mask(x1, y0, -1, 1, r, 0xFF000000);
+        corner_mask(x0, y1, 1, -1, r, 0xFF000000);
+        corner_mask(x1, y1, -1, -1, r, 0xFF000000);
+    }
+}
+
 // recorte rectangular (coordenadas de pantalla; el framebuffer de la 3DS está girado 90°)
 // el recorte que está puesto (para que un texto que se desplaza recorte dentro de él y luego lo devuelva)
 static struct { bool on; float x, y, w, h; } s_clipr;
@@ -249,6 +305,11 @@ static void scissor(float x, float y, float w, float h) {
     if (s_redirected) { // (en la textura que se difumina, sin recortar: no está girada como la pantalla y no se nota)
         C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
         return;
+    }
+    if (s_shrunk) { // (lo de detrás de una hoja está encogido: el recorte también)
+        float x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+        vmap(&x0, &y0), vmap(&x1, &y1);
+        x = x0, y = y0, w = x1 - x0, h = y1 - y0;
     }
     int sw = s_cur == g_top ? TOP_W : BOT_W;
     int l = 240 - (int)(y + h), t = sw - (int)(x + w), r = 240 - (int)y, b = sw - (int)x;

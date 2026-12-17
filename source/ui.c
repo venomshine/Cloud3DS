@@ -438,6 +438,14 @@ void toast_icon(const char *msg, int ic, u32 col) {
 void toast(const char *msg) { toast_icon(msg, IC_CHECK, T.accent); }
 
 
+// el icono del aviso; el de actualizar gira mientras se ve (algo se está buscando)
+static void toast_ic_draw(float cx, float cy, u32 c) {
+    if (s_toast_ic == IC_REFRESH)
+        draw_icon_rot(IC_REFRESH, cx, cy, 11, c, g_time * 5.5f);
+    else
+        draw_icon((IconId)s_toast_ic, cx, cy, 11, c);
+}
+
 static float toast_alpha(void) {
     float in = clampf(s_toast_t / 0.2f, 0, 1), out = clampf((TOAST_LIFE - s_toast_t) / 0.35f, 0, 1);
     return fminf(in, out);
@@ -455,7 +463,7 @@ void toast_draw_top(void) {
     if (s_toast_t > TOAST_LIFE) { s_toast_t = -1; return; }
     float a = toast_alpha(), left = 1 - s_toast_t / TOAST_LIFE;
     float h = 22, y = (1 - a) * -6;
-    draw_icon((IconId)s_toast_ic, 16, y + h / 2, 11, col_alpha(s_toast_col, a));
+    toast_ic_draw(16, y + h / 2, col_alpha(s_toast_col, a));
     text_draw_ticker(s_toast, 28, y + (h - text_lineh(TOAST_TS)) / 2, TOP_W - 40, TOAST_TS, col_alpha(T.text, a), s_toast_t);
     draw_rect(0, h - 1, TOP_W * left, 1.5f, col_alpha(s_toast_col, a * 0.9f));
 }
@@ -470,7 +478,7 @@ void toast_draw_float(void) {
     float x = (TOP_W - w) / 2, y = SCR_H - 14 - h + (1 - a) * 8;
     draw_shadow(x, y + 2, w, h, h / 2, col_alpha(T.shadow, a));
     draw_surface(x, y, w, h, h / 2, a);
-    draw_icon((IconId)s_toast_ic, x + 17, y + h / 2, 11, col_alpha(s_toast_col, a));
+    toast_ic_draw(x + 17, y + h / 2, col_alpha(s_toast_col, a));
     text_draw_clip(s_toast, x + 30, y + (h - text_lineh(TOAST_TS)) / 2, tw, TOAST_TS, col_alpha(T.text, a));
 }
 

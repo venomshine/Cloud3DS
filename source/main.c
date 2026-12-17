@@ -767,6 +767,8 @@ static float g_sheet_off; // (lo que se ha bajado arrastrándola)
 static float f_sheet_bg(float anim, float h)
 {
 	float a = ease_out_cubic(anim), k = g_a11y.reduce_motion ? a : ease_out_back(anim);
+	gfx_sheet_note(a * (1 - fminf(1, g_sheet_off / h)));
+	gfx_view_unshrink();
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a * (1 - fminf(1, g_sheet_off / h))));
 	float y = SCR_H - h + (1 - k) * (h + 12) + g_sheet_off;
 	draw_shadow(6, y + 2, BOT_W - 12, SCR_H - y + 24, 20, col_alpha(T.shadow, a));
@@ -7463,6 +7465,8 @@ static int sheet_list(bool *open, bool *just, float *anim, int *sel, const char 
 	bool dclose = false;
 	float drag = *open ? sheet_drag(anim, y0, PAD + HH, &dclose) : SDRAG.who == anim ? SDRAG.off : 0;
 	float y = y0 + (1 - rise) * (h + 12) + drag;
+	gfx_sheet_note(a * (1 - fminf(1, drag / h)));
+	gfx_view_unshrink();
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a * (1 - fminf(1, drag / h))));
 	draw_shadow(X, y + 3, W, h, 18, col_alpha(T.shadow, a));
 	draw_surface(X, y, W, h, 18, 1);
@@ -13481,6 +13485,7 @@ static void lb_body(void)
 }
 
 // una píldora de la cabecera (con su icono, su texto o los dos) que acaba en rx; devuelve su x y, en hit, si se pulsó
+static float s_spin_t = -10, s_spin_x; // (el botón de actualizar que se tocó: da una vuelta)
 static float f_hpill(float rx, const char *t, IconId ic, bool has_ic, u32 fg, u32 bg, bool *hit)
 {
 	bool txt = t && *t;
@@ -13494,10 +13499,15 @@ static float f_hpill(float rx, const char *t, IconId ic, bool has_ic, u32 fg, u3
 		if (has_ic)
 			draw_icon(ic, x + 12, 16, 10, fg);
 		text_draw(t, x + (has_ic ? 21 : 10), 16 - text_lineh(TS_SUB) / 2, TS_SUB, fg);
-	} else
+	} else if (ic == IC_REFRESH && g_time - s_spin_t < 0.9f && fabsf(s_spin_x - x) < 1) // (al tocarlo, una vuelta)
+		draw_icon_rot(ic, x + 13, 16, 11, fg, 2 * (float)M_PI * ease_out_cubic((g_time - s_spin_t) / 0.9f));
+	else
 		draw_icon(ic, x + 13, 16, 11, fg);
-	if (hit)
+	if (hit) {
 		*hit = !g_dialog.open && hdr_hit(x, 5, w, 22);
+		if (*hit && ic == IC_REFRESH)
+			s_spin_t = g_time, s_spin_x = x;
+	}
 	return x;
 }
 
@@ -22277,6 +22287,8 @@ static void rl_bottom(void)
 		if (RL.om_anim > 0.01f && b) {
 			g_sheets_now++;
 			float a = ease_out_cubic(RL.om_anim);
+			gfx_sheet_note(a);
+			gfx_view_unshrink();
 			draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 			const float X = 6, W = BOT_W - 12, h = 156, P = 14;
 			float y = SCR_H - h - 6 + (1 - a) * 40;
@@ -22446,6 +22458,7 @@ static void rf_rect(float lx, float ly, float lw, float lh, float *x, float *y, 
 }
 static void rf_begin(void)
 {
+	gfx_view_custom(true);
 	C2D_Flush();
 	C2D_ViewReset();
 	C2D_ViewTranslate(BOT_W, 0), C2D_ViewRotateDegrees(90);
@@ -25066,6 +25079,7 @@ static void nt_poll(void)
 static void draw_bottom(void)
 {
 	gfx_target(g_bot, T.bg);
+	gfx_sheet_frame(); // (con una hoja abierta, lo de detrás se encoge)
 	g_clip_ell = false;
 	g_sheets_now = 0;
 	if ((U.app == AP_MUSIC && !hm_is_open()) || MU.open) // (en Música o con el reproductor: el Circle Pad recorre la canción)
@@ -26336,6 +26350,7 @@ int main(int argc, char **argv)
 		if (bv > 0)
 			gfx_blur_begin(&CCP.bb, g_bot);
 		draw_bottom();
+		gfx_view_unshrink();
 		zm_draw(); // (abrir o cerrar una app desde su icono)
 		cc_draw(ccv); // (encima de todo, en la de abajo)
 		nt_draw(ntv);
