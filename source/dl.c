@@ -750,9 +750,8 @@ static int sockopt_cb(void *u, curl_socket_t fd, curlsocktype purpose)
 		return CURL_SOCKOPT_OK; // mDNS y el navegador tienen los suyos)
 	// 48 KB, como 3dsDL: con 256 KB no quedaba sitio en el búfer de soc:U y la conexión no llegaba a recibir nada (en la
 	// consola, «SSL connection timeout» a los 60 s en todas las descargas; en el emulador no pasaba)
-	// Ahora 64 KB para recibir (más datos en camino sin esperar a la consola) y 16 KB para enviar (solo salen las
-	// peticiones y los acuses): con 6 conexiones son 480 KB del búfer de soc:U (1 MB), lejos de lo que lo llenaba
-	int rcv = 64 * 1024, snd = 16 * 1024;
+	// (64 KB no: con 65536, uno más que la ventana de TCP sin escalado, la consola bajó a 85 KB/s en total)
+	int rcv = 48 * 1024, snd = 48 * 1024;
 	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
 	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &snd, sizeof snd);
 	return CURL_SOCKOPT_OK;
@@ -1447,6 +1446,8 @@ typedef struct ParCtx {
 	u64 ui_t, smp_t[8], smp_d[8];
 	int smp_n;
 	bool tls_logged;
+	volatile bool rsv; /* ya se reservó el archivo: hasta entonces, nada de util_log desde las conexiones (escribe en la
+	                    * SD y se queda esperando detrás de la reserva, con todas las conexiones paradas) */
 	Job *j;
 	u64 total;
 } ParCtx;
@@ -1485,6 +1486,7 @@ static void par_trunc(ParCtx *p)
 	LightLock_Lock(&p->io);
 	ftruncate(fileno(p->f), (off_t)p->total);
 	LightLock_Unlock(&p->io);
+	p->rsv = true;
 	u64 ms = util_ms() - t0;
 	if (ms >= 200)
 		util_log("dl: reservar %llu KB en la SD tardó %llu ms (mientras ya bajaba)", (unsigned long long)(p->total >> 10), (unsigned long long)ms);
@@ -1578,7 +1580,7 @@ static void par_rate(ParCtx *p, u64 now, u64 done)
 	int o = p->smp_n - 1 < 6 ? p->smp_n - 1 : 6; // (la de hace ~3 s, o la más vieja que haya)
 	if (o > 0 && now > p->smp_t[o])
 		j->speed = (done - p->smp_d[o]) * 1000 / (now - p->smp_t[o]);
-	if (j->t_log && now - j->t_log >= 5000) {
+	if (p->rsv && j->t_log && now - j->t_log >= 5000) {
 		LightLock_Lock(&p->wlk);
 		u64 wm = p->w_ms, wb = p->w_bytes;
 		p->w_ms = p->w_bytes = 0;
@@ -1586,7 +1588,8 @@ static void par_rate(ParCtx *p, u64 now, u64 done)
 		util_log("dl: la SD tardó %llu ms en escribir %llu KB de esos %llu ms", (unsigned long long)wm, (unsigned long long)(wb / 1024),
 		         (unsigned long long)(now - j->t_log));
 	}
-	dl_log_rate(j, now, done, p->nk);
+	if (p->rsv)
+		dl_log_rate(j, now, done, p->nk);
 	LightLock_Unlock(&RATE_LK);
 	lock();
 	DlItem *it = find(j->snap->id);
@@ -1628,8 +1631,9 @@ static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 		for (int i = 0; i < p->nk; i++)
 			done += p->k[i].got;
 	}
-	bool tls = !p->tls_logged;
-	p->tls_logged = true;
+	bool tls = !p->tls_logged && p->rsv;
+	if (tls)
+		p->tls_logged = true;
 	LightLock_Unlock(&p->lk);
 	if (tls) { // (una vez por descarga: con qué cifrado va, que en la CPU de la 3DS no da igual)
 		struct curl_tlssessioninfo *ti = NULL;
@@ -1756,7 +1760,7 @@ static void par_work(ParW *W)
 			break;
 		}
 		u64 tp1 = util_ms();
-		if (tp1 - tp0 >= 700) // (en el registro: un parón dentro de curl, p. ej. un saludo TLS o la SD)
+		if (tp1 - tp0 >= 700 && W->p->rsv) // (en el registro: un parón dentro de curl, p. ej. un saludo TLS o la SD)
 			util_log("dl: hilo %d, %llu ms seguidos dentro de curl (%d conexiones vivas)", W->w, (unsigned long long)(tp1 - tp0), running);
 		CURLMsg *msg;
 		int left;
@@ -2002,6 +2006,8 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	if (!ok)
 		pc.res = CURLE_OUT_OF_MEMORY;
 	// 3. todos a la vez; el progreso es la suma; un trozo que se corta, se vuelve a pedir desde donde iba (3 veces)
+	if (ok) // (antes de que el hilo de la SD empiece a reservar: luego el registro tendría que esperarle)
+		util_log("dl: %d conexiones en %d hilo%s", nk, nw, nw > 1 ? "s" : "");
 	if (ok) // (la SD, en su hilo: por delante de la interfaz, que casi todo el rato está esperando a la tarjeta)
 		pc.wth = threadCreate(par_writer, &pc, 16 * 1024, PAR_PRIO - 2, -2, false);
 	if (ok && !pc.wth)
@@ -2021,8 +2027,6 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 			W[1].alive = false;
 		}
 	}
-	if (ok)
-		util_log("dl: %d conexiones en %d hilo%s", nk, PAR_OTHER ? 2 : 1, PAR_OTHER ? "s" : "");
 	par_work(&W[0]);
 	if (PAR_OTHER) {
 		threadJoin(W[1].th, U64_MAX);
