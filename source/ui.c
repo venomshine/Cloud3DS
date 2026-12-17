@@ -16,6 +16,10 @@
 #include <stdlib.h>
 
 Touch g_touch;
+// el estado del dedo de verdad: lo de arriba es la copia de cada fotograma, que las capas de encima vacían o se
+// quedan para que no llegue a lo de debajo; si se siguiera desde esa copia, cada fotograma vaciado parecería un
+// toque nuevo (y no se podría arrastrar, por ejemplo, el centro de control hacia abajo)
+static Touch s_touch;
 u32 g_kdown, g_kheld, g_krepeat;
 Dialog g_dialog;
 
@@ -28,7 +32,8 @@ void input_update(void) {
     touchPosition tp;
     hidTouchRead(&tp);
     bool held = (g_kheld & KEY_TOUCH) != 0;
-    Touch *t = &g_touch;
+    Touch *t = &s_touch;
+    if (g_touch.long_fired && t->held) t->long_fired = true; // (la pulsación larga ya la usó alguien)
     t->down = held && !t->held;
     t->up = !held && t->held;
     if (t->down) {
@@ -43,6 +48,7 @@ void input_update(void) {
         t->px = t->x; t->py = t->y;
     }
     t->held = held;
+    g_touch = *t;
 }
 
 static bool in_rect(int x, int y, float rx, float ry, float rw, float rh) {
