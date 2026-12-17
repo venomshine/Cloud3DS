@@ -1969,4 +1969,9 @@ TR = {
     'Las carpetas y los archivos que marcas con un color desde la web aparecen en primer lugar.': ('Folders and files you mark with a color from the web appear first.', 'Webから色を付けたフォルダとファイルが先頭に表示されます。'),
     'Sin resultados verificados': ('No verified results', '認証済みの結果はありません'),
     'Conecta la consola a una red Wi-Fi. Si no dispones de router, puedes usar el punto de acceso de tu móvil.': ("Connect the console to a Wi-Fi network. If you don't have a router, you can use your phone's hotspot.", '本体をWi-Fiに接続してください。ルーターがない場合は、スマートフォンのテザリングを利用できます。'),
+    'Repetir': ('Repeat', 'リピート'),
+    'Repetir una': ('Repeat one', '1曲リピート'),
+    'Comentarios': ('Comments', 'コメント'),
+    '%s Abrir · %s Cambiar de página · START Salir': ('%s Open · %s Change page · START Exit', '%s 開く · %s ページ切替 · START 終了'),
+    '%s Abrir · START Salir': ('%s Open · START Exit', '%s 開く · START 終了'),
 }

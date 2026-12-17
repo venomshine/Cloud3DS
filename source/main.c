@@ -81,7 +81,8 @@ u32 __stacksize__ = 256 * 1024;
 // pantalla inferior
 #define TABBAR_H 0 /* (sin barra de pestañas: cada aplicación ocupa su pantalla; el inicio, con su botón) */
 #define VIEW_Y   32
-#define VIEW_H   (SCR_H - TABBAR_H - VIEW_Y)
+static float g_mu_inset; // lo que ocupa al pie la barrita de la música: las listas terminan encima y se pueden bajar hasta verlo todo
+#define VIEW_H   (SCR_H - TABBAR_H - VIEW_Y - g_mu_inset)
 #define QR_PAD   8
 #define MINI_H   30 // tira de arriba con el QR cerrado
 #define SDB_H    44 // tarjeta de la SD, al pie de la pantalla de arriba
@@ -110,6 +111,9 @@ static bool nt_is_open(void);
 static float g_bell_x = -1, g_bell_t = -1; // dónde quedó la campanita de la cabecera (la pone en cada fotograma)
 // estilo de los iconos del inicio (Ajustes → Iconos)
 enum { IS_GRAPHITE, IS_COLOR, IS_BW, IS_MONO, IS_COUNT };
+// el cambio de tamaño de los iconos del inicio, apagado por ahora (con tan pocas apps no aporta nada)
+#define HM_SIZE_SWITCH 0
+
 #define AP_WEB AP_HIST // el navegador: su pantalla de «próximamente» se conserva para una versión futura
 
 
@@ -1642,6 +1646,15 @@ static bool vw_is_open(void);
 static bool mu_bar_shown(void)
 {
 	return mu_on() && !MU.open && !g_sheets_now && !(U.tab == TAB_FILES && vw_is_open()) && !U.ins_pend;
+}
+
+// el hueco de la barrita al pie de las listas: aparece y se va con ella, sin saltos
+static void mu_inset_step(bool shown)
+{
+	float want = shown ? MU_BAR_H + 8 : 0;
+	g_mu_inset = g_a11y.reduce_motion ? want : approach(g_mu_inset, want, 16);
+	if (fabsf(g_mu_inset - want) < 0.5f)
+		g_mu_inset = want;
 }
 
 static void music_bar(void)
@@ -4109,7 +4122,7 @@ static void conn_devices(void)
 			cur = i;
 	if (cur < 0)
 		cur = 0, util_strlcpy(U.dev_tok, V.dev[idx[0]].token, sizeof U.dev_tok);
-	const float RH = 40, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46, vh = BY - 6 - Y0;
+	const float RH = 40, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46 - g_mu_inset, vh = BY - 6 - Y0;
 	float ry[MAX_DEVICES];
 	signed char rg[MAX_DEVICES];
 	float cy = 4;
@@ -9973,6 +9986,58 @@ static void slp_tick(void)
 	}
 }
 
+// los símbolos del reproductor que no están entre los iconos: aleatorio, repetir y saltar (con su raya)
+static void mu_shuffle_icon(float cx, float cy, float s, u32 c)
+{
+	float k = s / 24, th = fmaxf(1.4f, 2 * k);
+	draw_line(cx - 10 * k, cy - 6 * k, cx - 5 * k, cy - 6 * k, th, c);
+	draw_line(cx - 5 * k, cy - 6 * k, cx + 4 * k, cy + 6 * k, th, c);
+	draw_line(cx + 4 * k, cy + 6 * k, cx + 7 * k, cy + 6 * k, th, c);
+	draw_line(cx - 10 * k, cy + 6 * k, cx - 5 * k, cy + 6 * k, th, c);
+	draw_line(cx - 5 * k, cy + 6 * k, cx + 4 * k, cy - 6 * k, th, c);
+	draw_line(cx + 4 * k, cy - 6 * k, cx + 7 * k, cy - 6 * k, th, c);
+	draw_tri(cx + 7 * k, cy - 10 * k, cx + 7 * k, cy - 2 * k, cx + 11 * k, cy - 6 * k, c);
+	draw_tri(cx + 7 * k, cy + 2 * k, cx + 7 * k, cy + 10 * k, cx + 11 * k, cy + 6 * k, c);
+}
+static void mu_repeat_icon(float cx, float cy, float s, bool one, u32 c)
+{
+	float k = s / 24, th = fmaxf(1.4f, 2 * k), r = 6 * k;
+	draw_line(cx - 4 * k, cy - 6 * k, cx + 4 * k, cy - 6 * k, th, c);
+	draw_line(cx + 4 * k, cy + 6 * k, cx - 4 * k, cy + 6 * k, th, c);
+	draw_arc(cx + 4 * k, cy, r, th, -(float)M_PI / 2, (float)M_PI / 2, c);
+	draw_arc(cx - 4 * k, cy, r, th, (float)M_PI / 2, 1.5f * (float)M_PI, c);
+	draw_tri(cx - 1 * k, cy - 10 * k, cx - 1 * k, cy - 2 * k, cx + 4 * k, cy - 6 * k, c);
+	draw_tri(cx + 1 * k, cy + 2 * k, cx + 1 * k, cy + 10 * k, cx - 4 * k, cy + 6 * k, c);
+	if (one)
+		text_draw_center("1", cx, cy - text_lineh(0.3f) / 2, 0.3f, c);
+}
+static void mu_skip_icon(float cx, float cy, float s, bool fwd, u32 c)
+{
+	float k = s / 24, d = fwd ? 1 : -1;
+	draw_tri(cx - 7 * d * k, cy - 7 * k, cx - 7 * d * k, cy + 7 * k, cx + 4 * d * k, cy, c);
+	draw_rect(fwd ? cx + 4 * k : cx - 7 * k, cy - 7 * k, 3 * k, 14 * k, c);
+}
+
+// una pastilla del reproductor: siempre con su icono y su nombre (ic -2: las barritas del ecualizador)
+#define MU_PILL_H 24
+static bool mu_pill(float x, float y, float w, int ic, const char *label, bool on, u32 acc, bool fresh)
+{
+	const float H = MU_PILL_H;
+	bool hl = touch_in(x, y, w, H);
+	draw_rrect(x, y, w, H, H / 2, hl ? col_lerp(T.surface2, T.text, 0.1f) : on ? col_alpha(acc, 0.2f) : T.surface2);
+	u32 c = on ? acc : T.text2;
+	float iw = 16, tw = text_width(label, TS_SUB), cw = fminf(w - 14, iw + tw), x0 = x + (w - cw) / 2;
+	if (ic == -2)
+		for (int k = 0; k < 3; k++)
+			draw_rect(x0 + 2 + k * 4, y + H / 2 + 4 - (k == 1 ? 8 : 5), 2.5f, k == 1 ? 8 : 5, c);
+	else
+		draw_icon((IconId)ic, x0 + 6, y + H / 2, 11, c);
+	text_draw_clip(label, x0 + iw, y + H / 2 - text_lineh(TS_SUB) / 2, cw - iw, TS_SUB, c);
+	return !fresh && tap(x, y, w, H);
+}
+
+// el reproductor (hoja de abajo): portada y nombre, la barra del tiempo, los cinco controles con su nombre y, debajo,
+// las funciones en pastillas con nombre (SoundCloud: radio, comentarios y «Me gusta»)
 static void music_sheet(void)
 {
 	if (CO.mu_wait > 0 && (--CO.mu_wait, mu_on())) // recién pedida: el reproductor sale en cuanto suena
@@ -9980,10 +10045,11 @@ static void music_sheet(void)
 	MU.anim = approach(MU.anim, MU.open ? 1 : 0, 16);
 	if (MU.anim < 0.01f)
 		return;
-	float a = ease_out_cubic(MU.anim), h = 150, y = SCR_H - h - 6 + (1 - a) * 40;
+	bool scs = !strncmp(MU.s.name, "sc:", 3); // (de SoundCloud: la lista no es una carpeta)
+	float a = ease_out_cubic(MU.anim), h = scs ? 220 : 190, y = SCR_H - h - 4 + (1 - a) * 40;
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-	draw_shadow(10, y + 3, BOT_W - 20, h, 16, col_alpha(T.shadow, a));
-	draw_surface(10, y, BOT_W - 20, h, 16, 1);
+	draw_shadow(8, y + 3, BOT_W - 16, h, 18, col_alpha(T.shadow, a));
+	draw_surface(8, y, BOT_W - 16, h, 18, 1);
 	if (!MU.open)
 		return;
 	bool fresh = MU.just || EQB.open; // (con el ecualizador abierto, la hoja no atiende)
@@ -9992,129 +10058,127 @@ static void music_sheet(void)
 		MU.open = false;
 		return;
 	}
-	{ // el ecualizador: arriba a la derecha (o L)
-		int eq = music_eq();
-		const char *el = eq ? _(EQ_NAMES[eq]) : "EQ";
-		float ew = text_width(el, TS_SUB) + 30, ex = BOT_W - 20 - ew, ey = y + 8;
-		draw_rrect(ex, ey, ew, 20, 10, touch_in(ex, ey, ew, 20) ? T.surface2 : eq ? col_alpha(MU_ACC, 0.2f) : T.bg);
-		for (int k = 0; k < 3; k++) // (tres barritas)
-			draw_rect(ex + 9 + k * 4, ey + 14 - (k == 1 ? 8 : 5), 2.5f, k == 1 ? 8 : 5, eq ? MU_ACC : T.text2);
-		text_draw(el, ex + 24, ey + 10 - text_lineh(TS_SUB) / 2, TS_SUB, eq ? MU_ACC : T.text2);
-		if (!fresh && (tap(ex, ey, ew, 20) || (g_kdown & KEY_L))) {
-			EQB.open = EQB.just = true, fresh = true;
-			g_kdown &= ~KEY_L;
-		}
+	mu_sync_cover();
+	draw_rrect(BOT_W / 2 - 16, y + 6, 32, 4, 2, col_alpha(T.text3, 0.45f)); // (el asa)
+	// arriba: la portada, lo que suena y «Detener»
+	const float CS = 44, X0 = 20, X1 = BOT_W - 20, hy = y + 18;
+	if (MU.cover.ok)
+		draw_texture_round(&MU.cover, X0, hy, CS, CS, 8, 1);
+	else {
+		draw_rrect(X0, hy, CS, CS, 8, col_alpha(MU_ACC, 0.22f));
+		draw_icon(IC_SPEAKER, X0 + CS / 2, hy + CS / 2, 18, MU_ACC);
 	}
-	float lx = 20; // SoundCloud: la radio y los comentarios, arriba a la izquierda
-	if (!strncmp(MU.s.name, "sc:", 3)) {
-		const char *rl = _("Radio");
-		float rw = text_width(rl, TS_SUB) + 30, ry = y + 8;
-		draw_rrect(lx, ry, rw, 20, 10, touch_in(lx, ry, rw, 20) ? T.surface2 : SCS.radio ? col_alpha(ST_SC, 0.22f) : T.bg);
-		draw_icon(IC_SPARK, lx + 13, ry + 10, 10, SCS.radio ? ST_SC : T.text3);
-		text_draw(rl, lx + 23, ry + 10 - text_lineh(TS_SUB) / 2, TS_SUB, SCS.radio ? ST_SC : T.text2);
-		if (!fresh && tap(lx, ry, rw, 20)) {
-			SCS.radio = !SCS.radio, scs_save();
-			toast_icon(SCS.radio ? _("Radio activada: al terminar la lista, sonarán canciones similares") : _("Radio desactivada"), IC_SPARK, SCS.radio ? ST_SC : T.text2);
-		}
-		lx += rw + 6;
-		draw_rrect(lx, ry, 26, 20, 10, touch_in(lx, ry, 26, 20) ? T.surface2 : SCS.comments ? col_alpha(MU_ACC, 0.2f) : T.bg);
-		draw_icon(IC_CHAT, lx + 13, ry + 10, 11, SCS.comments ? MU_ACC : T.text3);
-		if (!fresh && tap(lx, ry, 26, 20)) {
-			SCS.comments = !SCS.comments, scs_save();
-			toast_icon(SCS.comments ? _("Comentarios visibles arriba") : _("Comentarios ocultos"), IC_CHAT, SCS.comments ? MU_ACC : T.text2);
-		}
-		lx += 32;
-	}
-	{ // el temporizador (el mismo que en el centro de control): apagado, solo el reloj; puesto, lo que le queda
-		bool on = SLP.min != 0;
-		char m[16];
-		snprintf(m, sizeof m, _("%d min"), slp_left());
-		float tw = on ? text_width(m, TS_SUB) + 30 : 26, ry = y + 8;
-		draw_rrect(lx, ry, tw, 20, 10, touch_in(lx, ry, tw, 20) ? T.surface2 : on ? col_alpha(MU_ACC, 0.2f) : T.bg);
-		draw_icon(IC_CLOCK, lx + 13, ry + 10, 11, on ? MU_ACC : T.text3);
-		if (on)
-			text_draw(m, lx + 23, ry + 10 - text_lineh(TS_SUB) / 2, TS_SUB, MU_ACC);
-		if (!fresh && tap(lx, ry, tw, 20))
-			slp_cycle();
-		lx += tw + 6;
-	}
-	{
-		int eq = music_eq();
-		float ex = BOT_W - 20 - (text_width(eq ? _(EQ_NAMES[eq]) : "EQ", TS_SUB) + 30);
-		text_draw_center_clip(MU.s.title, (lx + ex) / 2, y + 10, ex - lx - 10, TS_BODY, T.text);
-	}
-	char sub[200], t1[16], t2[16];
+	const char *stl = _("Detener");
+	float sw = text_width(stl, TS_SUB) + 30, sx = X1 - sw;
+	draw_rrect(sx, hy + 2, sw, 22, 11, touch_in(sx, hy + 2, sw, 22) ? col_alpha(T.danger, 0.22f) : col_alpha(T.danger, 0.12f));
+	draw_icon(IC_STOP, sx + 12, hy + 13, 10, T.danger);
+	text_draw(stl, sx + 22, hy + 13 - text_lineh(TS_SUB) / 2, TS_SUB, T.danger);
+	float tx = X0 + CS + 10;
+	text_draw_clip(MU.s.title, tx, hy + 1, sx - 8 - tx, TS_TITLE, T.text);
+	char sub[200], pos[32] = "";
+	if (MU.s.n > 1)
+		snprintf(pos, sizeof pos, _("%d de %d"), MU.s.idx + 1, MU.s.n);
+	if (MU.s.artist[0] && pos[0])
+		snprintf(sub, sizeof sub, "%s · %s", MU.s.artist, pos);
+	else
+		util_strlcpy(sub, MU.s.artist[0] ? MU.s.artist : pos, sizeof sub);
+	text_draw_clip(sub, tx, hy + 25, X1 - tx, TS_SUB, T.text2);
+	// el tiempo: lo que va y lo que falta
+	float py = hy + CS + 14, f = MU.s.dur_ms ? fminf(1, (float)mu_pos() / MU.s.dur_ms) : 0;
+	draw_rrect(X0, py, X1 - X0, 4, 2, T.surface2);
+	draw_rrect(X0, py, fmaxf(4, (X1 - X0) * f), 4, 2, T.text);
+	char t1[16], t2[20] = "--:--";
 	mu_fmt(mu_pos(), t1, sizeof t1);
-	mu_fmt(MU.s.dur_ms, t2, sizeof t2);
-	snprintf(sub, sizeof sub, "%d / %d · %s / %s", MU.s.idx + 1, MU.s.n, t1, MU.s.dur_ms ? t2 : "--:--");
-	text_draw_center(sub, BOT_W / 2, y + 28, TS_SUB, T.text3);
-	// los cinco botones
-	static const IconId IC5[5] = {IC_SPARK, IC_CHEV_LEFT, IC_STOP, IC_CHEV_RIGHT, IC_REFRESH};
-	float bw = 52, gx = (BOT_W - 5 * bw) / 2, by = y + 48;
+	if (MU.s.dur_ms) {
+		char r[16];
+		mu_fmt(MU.s.dur_ms > mu_pos() ? MU.s.dur_ms - mu_pos() : 0, r, sizeof r);
+		snprintf(t2, sizeof t2, "-%s", r);
+	}
+	text_draw(t1, X0, py + 8, TS_SUB, T.text3);
+	text_draw_right(t2, X1, py + 8, TS_SUB, T.text3);
+	// los cinco controles: aleatorio, anterior, reproducir o pausa, siguiente y repetir (los de los lados, con su nombre)
+	float cy = py + 46;
+	static const float BX[5] = {48, 104, 160, 216, 272};
 	int run = -1;
 	if (!fresh && U.buttons) {
 		if (g_krepeat & KEY_LEFT) MU.sel = (MU.sel + 4) % 5;
 		if (g_krepeat & KEY_RIGHT) MU.sel = (MU.sel + 1) % 5;
 	}
 	for (int i = 0; i < 5; i++) {
-		float cx = gx + i * bw + bw / 2, cy = by + 20;
+		float bx = BX[i], r = i == 2 ? 22 : 17;
 		bool on = (i == 0 && MU.s.shuffle) || (i == 4 && MU.s.repeat != MR_OFF);
-		bool hl = touch_in(cx - 22, by, 44, 40) || (U.buttons && MU.sel == i);
-		draw_circle(cx, cy, i == 2 ? 19 : 15, i == 2 ? MU_ACC : hl ? T.surface2 : T.bg);
+		bool hl = touch_in(bx - 24, cy - 24, 48, 48);
+		u32 ic = on ? MU_ACC : T.text2;
+		if (i == 2) {
+			draw_circle(bx, cy, r, hl ? col_lerp(T.text, T.bg, 0.15f) : T.text);
+			mu_icon(bx, cy, 19, MU.s.st == MU_PLAY, T.bg);
+		} else if (i == 1 || i == 3) {
+			draw_circle(bx, cy, r, hl ? col_lerp(T.surface2, T.text, 0.1f) : T.surface2);
+			mu_skip_icon(bx, cy, 16, i == 3, T.text);
+		} else {
+			if (on || hl)
+				draw_circle(bx, cy - 4, 15, on ? col_alpha(MU_ACC, 0.18f) : T.surface2);
+			if (i == 0)
+				mu_shuffle_icon(bx, cy - 4, 18, ic);
+			else
+				mu_repeat_icon(bx, cy - 4, 18, MU.s.repeat == MR_ONE, ic);
+			const char *nm = i == 0 ? _("Aleatorio") : MU.s.repeat == MR_ONE ? _("Repetir una") : _("Repetir");
+			text_draw_center(nm, bx, cy + 13, 0.34f, ic);
+		}
 		if (U.buttons && MU.sel == i)
-			draw_ring(cx, cy, i == 2 ? 20 : 16, 1.5f, MU_ACC);
-		if (i == 2)
-			mu_icon(cx, cy, 17, MU.s.st == MU_PLAY, 0xFFFFFFFF);
-		else
-			draw_icon(IC5[i], cx, cy, 13, on ? MU_ACC : T.text2);
-		if (i == 4 && MU.s.repeat == MR_ONE)
-			text_draw_center("1", cx + 9, cy + 2, 0.34f, MU_ACC);
-		if (!fresh && tap(cx - 22, by, 44, 40))
+			draw_ring(bx, i == 0 || i == 4 ? cy - 4 : cy, r + 3, 1.5f, MU_ACC);
+		if (!fresh && tap(bx - 26, cy - 24, 52, 48))
 			run = i;
 	}
 	if (!fresh && U.buttons && (g_kdown & KEY_A))
 		run = MU.sel;
-	bool scs = !strncmp(MU.s.name, "sc:", 3); // (de SoundCloud: la lista no es una carpeta)
-	const char *mode = MU.s.repeat == MR_ONE ? _("Repetir canción") : MU.s.repeat == MR_ALL ? (scs ? _("Repetir lista") : _("Repetir carpeta")) : _("Sin repetir");
-	char line[160];
-	snprintf(line, sizeof line, "%s · %s", MU.s.shuffle ? _("Aleatorio") : _("En orden"), mode);
-	text_draw_center(line, BOT_W / 2, by + 44, TS_SUB, T.text3);
-	// SoundCloud: «Me gusta» de lo que suena (con R o tocando), entre «Detener» e «Ir a SoundCloud»
-	float ly = y + h - 34, lw = scs ? (BOT_W - 52) / 3 : (BOT_W - 44) / 2;
+	// las funciones, con su nombre: tres por fila
+	const float G = 6, pw = (X1 - X0 - 2 * G) / 3;
+	float ry = cy + 34;
+	int eq = music_eq();
+	bool go = false;
+	char tm[24];
+	if (SLP.min)
+		snprintf(tm, sizeof tm, _("%d min"), slp_left());
+	else
+		util_strlcpy(tm, _("Temporizador"), sizeof tm);
 	if (scs) {
 		ScTrack cur;
 		bool have = sc_track(MU.s.name + 3, &cur), liked = have && scl_liked(cur.id);
-		float hx = 26 + lw;
-		char b3[48];
-		snprintf(b3, sizeof b3, "%s %s", GLYPH_R, liked ? _("Te gusta") : _("Me gusta"));
-		draw_rrect(hx, ly, lw, 26, 13, touch_in(hx, ly, lw, 26) ? T.surface2 : liked ? col_alpha(MU_ACC, 0.2f) : T.bg);
-		text_draw_center_clip(b3, hx + lw / 2, ly + 13 - text_lineh(TS_SUB) / 2, lw - 8, TS_SUB, liked ? MU_ACC : T.text2);
-		if (have && !fresh && (tap(hx, ly, lw, 26) || (g_kdown & KEY_R)))
+		if (mu_pill(X0, ry, pw, IC_BOLT, _("Radio"), SCS.radio, ST_SC, fresh)) {
+			SCS.radio = !SCS.radio, scs_save();
+			toast_icon(SCS.radio ? _("Radio activada: al terminar la lista, sonarán canciones similares") : _("Radio desactivada"), IC_BOLT, SCS.radio ? ST_SC : T.text2);
+		}
+		if (mu_pill(X0 + pw + G, ry, pw, IC_CHAT, _("Comentarios"), SCS.comments, MU_ACC, fresh)) {
+			SCS.comments = !SCS.comments, scs_save();
+			toast_icon(SCS.comments ? _("Comentarios visibles arriba") : _("Comentarios ocultos"), IC_CHAT, SCS.comments ? MU_ACC : T.text2);
+		}
+		if ((mu_pill(X0 + 2 * (pw + G), ry, pw, IC_HEART, liked ? _("Te gusta") : _("Me gusta"), liked, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_R))) && have)
 			sc_toggle_like(&cur);
+		ry += MU_PILL_H + 6;
 	}
-	// parar y su carpeta
-	char b1[48], b2[48];
-	snprintf(b1, sizeof b1, "%s %s", GLYPH_X, _("Detener"));
-	snprintf(b2, sizeof b2, "%s %s", GLYPH_Y, scs ? _("Ver artista") : _("Ir a la carpeta"));
-	draw_rrect(18, ly, lw, 26, 13, touch_in(18, ly, lw, 26) ? T.surface2 : T.bg);
-	float gox = scs ? 34 + lw * 2 : 26 + lw; // («Ir a…», a la derecha)
-	draw_rrect(gox, ly, lw, 26, 13, touch_in(gox, ly, lw, 26) ? T.surface2 : T.bg);
-	text_draw_center_clip(b1, 18 + lw / 2, ly + 13 - text_lineh(TS_SUB) / 2, lw - 8, TS_SUB, T.danger);
-	text_draw_center_clip(b2, gox + lw / 2, ly + 13 - text_lineh(TS_SUB) / 2, lw - 8, TS_SUB, T.text2);
-	if (!fresh && (tap(18, ly, lw, 26) || (g_kdown & KEY_X))) {
+	if (mu_pill(X0, ry, pw, -2, eq ? _(EQ_NAMES[eq]) : _("Ecualizador"), eq != 0, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_L))) {
+		EQB.open = EQB.just = true, fresh = true;
+		g_kdown &= ~KEY_L;
+	}
+	if (mu_pill(X0 + pw + G, ry, pw, IC_CLOCK, tm, SLP.min != 0, MU_ACC, fresh))
+		slp_cycle();
+	go = mu_pill(X0 + 2 * (pw + G), ry, pw, scs ? IC_USER : IC_FOLDER, scs ? _("Ver artista") : _("Ir a la carpeta"), false, MU_ACC, fresh);
+	go = go || (!fresh && (g_kdown & KEY_Y));
+	if (!fresh && (tap(sx, hy + 2, sw, 22) || (g_kdown & KEY_X))) {
 		music_stop();
 		MU.open = false;
-	} else if (!fresh && (tap(gox, ly, lw, 26) || (g_kdown & KEY_Y)) && scs) {
+	} else if (go && scs) {
 		MU.open = false;
 		sc_show();
 		ScTrack cur; // (su perfil: el del autor de lo que suena)
 		if (sc_track(MU.s.name + 3, &cur) && cur.uid[0])
 			sc_open_art(LK_ARTIST, cur.uid, cur.artist, 0, NULL);
-	} else if (!fresh && (tap(gox, ly, lw, 26) || (g_kdown & KEY_Y)) && (strstr(MU.s.dir, CLOUD_CACHE) || mu_cloud())) {
+	} else if (go && (strstr(MU.s.dir, CLOUD_CACHE) || mu_cloud())) {
 		MU.open = false; // (de la nube: su carpeta es la de la nube, no la copia que se bajó)
 		if (!CLU.open)
 			cl_open();
-	} else if (!fresh && (tap(gox, ly, lw, 26) || (g_kdown & KEY_Y))) {
+	} else if (go) {
 		MU.open = false;
 		U.tab = TAB_FILES;
 		char dir[512], nm[256];
@@ -10147,7 +10211,7 @@ static void music_sheet(void)
 	eq_bars();
 	if (!fresh && ((g_kdown & KEY_B) || (g_touch.up && !g_touch.drag && g_touch.sy < y)))
 		MU.open = false;
-	g_kdown &= ~(KEY_A | KEY_B | KEY_X | KEY_Y);
+	g_kdown &= ~(KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
 	g_touch.up = false;
 }
 
@@ -13384,7 +13448,7 @@ static void lb_body(void)
 		}
 	if (n && cur < 0)
 		cur = 0, F.sel = rows[0];
-	const float Y0 = VIEW_Y + 36, BY = SCR_H - 46, RH = 40, CX = 12, CW = BOT_W - 24, vh = BY - 6 - Y0;
+	const float Y0 = VIEW_Y + 36, BY = SCR_H - 46 - g_mu_inset, RH = 40, CX = 12, CW = BOT_W - 24, vh = BY - 6 - Y0;
 	if (!n) {
 		if (tl_loading())
 			text_draw_center(_("Leyendo los títulos instalados…"), BOT_W / 2, Y0 + 50, TS_BODY, T.text3);
@@ -20233,8 +20297,7 @@ static void hm_strip(bool modal)
 		open_app = kd == XF_FETCH ? AP_DL : kd == XF_UPLOAD || kd == XF_DOWNLOAD ? AP_CONNECT : kd == XF_INSTALL ? -2 : AP_FILES;
 	} else { // nada en marcha: la SD y, cada 6 s, un consejo
 		static const char *const TIPS[] = {N_("Consejo: con la tapa cerrada, L y R pausan o cambian la música"), N_("Consejo: en Música, el Circle Pad de lado recorre la canción"),
-		                                   N_("Consejo: escanea el QR de Móvil y PC con el móvil para ver tu tarjeta SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación"),
-		                                   N_("Consejo: Y cambia el tamaño de los iconos del inicio")};
+		                                   N_("Consejo: escanea el QR de Móvil y PC con el móvil para ver tu tarjeta SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación")};
 		int slot = (int)(util_ms() / 6000);
 		u64 fr = 0, tot = 0;
 		bool sp = sd_space(&fr, &tot) && tot;
@@ -20955,7 +21018,7 @@ static void hi_bottom(void)
 	if (busy)
 		g_kdown = g_krepeat = 0;
 	List *l = &HI.l;
-	float vh = SCR_H - TABBAR_H - TOPY - g_list_bar, max = fmaxf(0, total + QR_PAD - vh);
+	float vh = SCR_H - TABBAR_H - TOPY - g_list_bar - g_mu_inset, max = fmaxf(0, total + QR_PAD - vh);
 	if (g_touch.held && g_touch.drag && g_touch.sy >= TOPY && g_touch.sy < TOPY + vh) {
 		l->target -= g_touch.y - g_touch.py;
 		l->off = l->target;
@@ -21135,7 +21198,7 @@ static void hm_load(void)
 		if (!strncmp(ln, "v=2", 3))
 			v2 = true;
 		if (!strncmp(ln, "small=", 6))
-			HM.small = atoi(ln + 6) != 0;
+			HM.small = HM_SIZE_SWITCH && atoi(ln + 6) != 0;
 		else if (!strncmp(ln, "sel=", 4))
 			HM.sel = clampf(atoi(ln + 4), 0, AP_N - 1);
 		else if (!strncmp(ln, "order=", 6)) { // solo si es un orden completo (cada app una vez)
@@ -21512,10 +21575,14 @@ static void hm_top(void)
 	char hint[160];
 	if (HM.edit)
 		snprintf(hint, sizeof hint, _("Arrastra los iconos o usa %s y la cruceta · %s Listo"), GLYPH_A, GLYPH_B);
-	else if (hm_pages() > 1)
+	else if (hm_pages() > 1 && HM_SIZE_SWITCH)
 		snprintf(hint, sizeof hint, _("%s Abrir · %s Cambiar de página · %s Tamaño de los iconos"), GLYPH_A, "L R", GLYPH_Y);
-	else
+	else if (HM_SIZE_SWITCH)
 		snprintf(hint, sizeof hint, _("%s Abrir · %s Tamaño de los iconos · START Salir"), GLYPH_A, GLYPH_Y);
+	else if (hm_pages() > 1)
+		snprintf(hint, sizeof hint, _("%s Abrir · %s Cambiar de página · START Salir"), GLYPH_A, "L R");
+	else
+		snprintf(hint, sizeof hint, _("%s Abrir · START Salir"), GLYPH_A);
 	text_draw_center(hint, TOP_W / 2, SCR_H - 18, 0.36f, T.text3);
 	toast_draw_top();
 }
@@ -21576,7 +21643,7 @@ static void hm_bottom(void)
 		if (!modal && tap(dx, 0, dw + 8, HM_BAR))
 			hm_edit_end();
 	}
-	for (int k = 0; k < 2 && !HM.edit; k++) {
+	for (int k = 0; k < 2 && !HM.edit && HM_SIZE_SWITCH; k++) {
 		float bx = BOT_W - 64 + k * 30, on = (k == 1) == HM.small;
 		draw_rrect(bx, 5, 26, 20, 10, on ? col_alpha(T.accent, 0.25f) : T.surface2);
 		u32 ic = on ? T.accent : T.text3;
@@ -21635,7 +21702,7 @@ static void hm_bottom(void)
 			hm_move(HM.sel, sel), HM.lift = sel;
 		if (sel != HM.sel)
 			HM.sel = sel, U.buttons = true;
-		if (g_kdown & KEY_Y && !HM.edit) {
+		if (HM_SIZE_SWITCH && (g_kdown & KEY_Y) && !HM.edit) {
 			HM.small = !HM.small;
 			hm_save();
 		}
@@ -23395,7 +23462,7 @@ static void dlv_body(void)
 	if (cur < 0)
 		cur = 0, F.sel = rows[0];
 	// los grupos: por días (HOY, AYER, ESTA SEMANA, ANTES) en «Recientes»; en los otros órdenes, uno solo
-	const float RH = 36, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46, vh = BY - 6 - Y0;
+	const float RH = 36, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46 - g_mu_inset, vh = BY - 6 - Y0;
 	long today = (long)(time(NULL) / 86400);
 	float cy = 4;
 	for (int r = 0; r < n; r++) {
@@ -25115,6 +25182,7 @@ static void draw_bottom(void)
 		return;
 	}
 	if (CLU.open) {
+		mu_inset_step(false);
 		cl_open_poll();
 		// encima de la nube: abriendo un archivo, la hoja del ZIP o el reproductor; lo de debajo no recibe nada
 		bool over = CLU.info.opening || ZS.open || MU.open || (VW.cloud && VW.kind && (CLU.om || g_dialog.open));
@@ -25143,6 +25211,7 @@ static void draw_bottom(void)
 		return;
 	}
 	if (hm_is_open()) {
+		mu_inset_step(false);
 		hm_bottom();
 		if (U.fade > 0) {
 			draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, U.fade));
@@ -25155,6 +25224,7 @@ static void draw_bottom(void)
 	Touch tc = g_touch;
 	bool viewer = U.tab == TAB_FILES && VW.kind;
 	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || sx_is_open() || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
+	mu_inset_step(!overlay && !g_dialog.open && mu_bar_shown());
 	if (overlay) {
 		g_kdown = g_krepeat = 0;
 		memset(&g_touch, 0, sizeof g_touch);
