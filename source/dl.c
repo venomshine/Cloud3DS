@@ -817,7 +817,7 @@ static CURLcode ssl_ctx_cb(CURL *c, void *conf, void *u)
 
 static void common_opts(CURL *c, char *eb)
 {
-	curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, ssl_ctx_cb);
+	(void)ssl_ctx_cb; // (los cifrados, en el orden de mbedTLS, como 3dsDL: forzar ChaCha20 primero no ayudaba)
 	curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, sockopt_cb);
 	curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
 	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
@@ -832,7 +832,8 @@ static void common_opts(CURL *c, char *eb)
 	curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 64L);
 	curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 256L * 1024);
+	curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 128L * 1024); // (como 3dsDL)
+	curl_easy_setopt(c, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
 	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L); // (cada segundo, aunque no llegue nada: se corta si se dejó)
 	curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, stop_cb);
 }
@@ -1393,7 +1394,8 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * trozo junta 256 KB y los escribe en su sitio del archivo, que se reserva entero al principio. No vale para instalar
  * mientras baja (AM necesita los datos en orden). Si algo no cuadra, se baja como siempre, con una sola conexión */
 #define PAR_N 4           /* Old 3DS */
-#define PAR_N_NEW 6       /* New 3DS: más conexiones, repartidas entre dos núcleos */
+#define PAR_N_NEW 4       /* New 3DS: igual que 3dsDL, 4 en un solo hilo (en el tercer núcleo). Con 6 en dos hilos, uno
+                             de ellos en el núcleo de la interfaz, no pasaba de unos 550 KB/s; 3dsDL llega a 1,3 MB/s */
 #define PAR_MAX 6
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
 #define PAR_BUF (256 * 1024)
@@ -1866,8 +1868,7 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 		curl_share_setopt(psh, CURLSHOPT_UNLOCKFUNC, psh_unlock);
 		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
 		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
-		if (!PAR_N3DS) // (las conexiones mismas no se pueden compartir entre hilos a la vez: solo con uno)
-			curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT); // (todas van en un solo hilo)
 	}
 	bool r = par_download_in(j, url0, r_out, code_out, eff, en, eb, psh);
 	if (psh)
@@ -1959,7 +1960,7 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	if (x)
 		x->total = total;
 	state_unlock();
-	int want = PAR_N3DS ? PAR_N_NEW : PAR_N, nw = PAR_N3DS ? 2 : 1;
+	int want = PAR_N3DS ? PAR_N_NEW : PAR_N, nw = 1; // (todas en el hilo de las descargas, como 3dsDL)
 	ParW W[2];
 	memset(W, 0, sizeof W);
 	bool ok = true;
@@ -2322,7 +2323,7 @@ void dl_init(void)
 {
 	hc_init();
 	sh_init();
-	suites_init();
+	(void)suites_init; // (ya no se cambia el orden de los cifrados)
 	LightLock_Init(&NOHC_L);
 	NOHC_OK = true;
 	LightLock_Init(&D.lock);
