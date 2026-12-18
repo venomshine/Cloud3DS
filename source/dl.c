@@ -1511,7 +1511,7 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * trozo junta 256 KB y los escribe en su sitio del archivo, que se reserva entero al principio. No vale para instalar
  * mientras baja (AM necesita los datos en orden). Si algo no cuadra, se baja como siempre, con una sola conexión */
 #define PAR_N 4           /* Old 3DS */
-#define PAR_N_NEW 4       /* New 3DS: 4 (con 5 o 6, la consola no daba conexiones para todas y lo demás, como Música, se quedaba sin red). Antes de sockwait.c, 6 en dos hilos
+#define PAR_N_NEW 6       /* New 3DS: 6, todas en un solo hilo (en el tercer núcleo). Antes de sockwait.c, 6 en dos hilos
                              no pasaban de 550 KB/s, pero era por el poll que bloqueaba soc:U, no por las conexiones */
 #define PAR_MAX 6
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
