@@ -1040,6 +1040,7 @@ typedef struct {
 	u8 *wb;            /* con una conexión, lo que llega se junta aquí y va a la SD (o a AM) en bloques de 256 KB, como 3dsDL */
 	size_t wn;
 	u64 wpos;          /* en qué punto del archivo va wb[0] */
+	struct SdW *sw;    /* con una conexión a la SD: el hilo que escribe, para que la red no espere a la tarjeta */
 } Job;
 
 /* en el registro (net.log), cada 5 s: cuánto llegó en ese rato, para ver si la velocidad va a tirones */
@@ -1165,10 +1166,124 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
  * cuando se llena, va de una vez a su sitio del archivo (fseeko y fwrite, sin el búfer de stdio) o a AM */
 #define DL_FILE_BUF (256 * 1024) /* (FileBufferSize de 3dsDL) */
 
+/* con una conexión, a la SD: la red no espera a la tarjeta. Lo que llega se junta en bloques de 256 KB (como 3dsDL) y
+ * cada bloque lleno pasa a una cola de SDW_N que escribe otro hilo; solo si la cola se llena (la SD va más lenta que la
+ * red durante más de un par de segundos) la conexión espera. Antes, cada parón de la SD (de 0,7 a casi 3 s en un CIA
+ * de 3 GB) paraba también la descarga. Al empezar, el hilo reserva el archivo entero, para que no se trocee */
+#define SDW_N 8
+typedef struct SdW {
+	Thread th;
+	LightLock lk;
+	CondVar cv;
+	u8 *buf[SDW_N];
+	size_t n[SDW_N];
+	u64 off[SDW_N];
+	int head, cnt;    /* los bloques en cola: de head, cnt seguidos (el de head, mientras se escribe, sigue contando) */
+	bool quit, err;
+	FILE *f;
+	u64 total, end;   /* el tamaño a reservar; hasta dónde se ha escrito de verdad */
+} SdW;
+
+static void sdw_thread(void *a)
+{
+	SdW *w = a;
+	if (w->total) {
+		u64 t0 = util_ms();
+		ftruncate(fileno(w->f), (off_t)w->total);
+		u64 ms = util_ms() - t0;
+		if (ms >= 200)
+			util_log("dl: reservar %llu KB en la SD tardó %llu ms (mientras ya bajaba)", (unsigned long long)(w->total >> 10), (unsigned long long)ms);
+	}
+	LightLock_Lock(&w->lk);
+	for (;;) {
+		while (!w->cnt && !w->quit)
+			CondVar_Wait(&w->cv, &w->lk);
+		if (!w->cnt)
+			break;
+		int h = w->head;
+		LightLock_Unlock(&w->lk);
+		u64 t0 = util_ms();
+		bool ok = !w->err && fseeko(w->f, (off_t)w->off[h], SEEK_SET) == 0 && fwrite(w->buf[h], 1, w->n[h], w->f) == w->n[h];
+		u64 ms = util_ms() - t0;
+		if (ms >= 500)
+			util_log("dl: escribir en la SD tardó %llu ms (la descarga sigue)", (unsigned long long)ms);
+		LightLock_Lock(&w->lk);
+		if (!ok)
+			w->err = true;
+		else if (w->off[h] + w->n[h] > w->end)
+			w->end = w->off[h] + w->n[h];
+		w->head = (h + 1) % SDW_N, w->cnt--;
+		CondVar_Broadcast(&w->cv);
+	}
+	LightLock_Unlock(&w->lk);
+}
+
+static s32 sdw_prio(void); /* (la del hilo de la SD de varias conexiones) */
+
+/* el hilo y sus bloques; NULL si no hay memoria (entonces se escribe como antes, en la misma conexión) */
+static SdW *sdw_start(FILE *f, u64 total, u64 from)
+{
+	SdW *w = calloc(1, sizeof *w);
+	if (!w)
+		return NULL;
+	for (int i = 0; i < SDW_N; i++)
+		if (!(w->buf[i] = malloc(DL_FILE_BUF))) {
+			for (int k = 0; k < i; k++)
+				free(w->buf[k]);
+			free(w);
+			return NULL;
+		}
+	LightLock_Init(&w->lk);
+	CondVar_Init(&w->cv);
+	w->f = f, w->total = total, w->end = from; // (al reanudar, lo de antes ya estaba)
+	w->th = threadCreate(sdw_thread, w, 16 * 1024, sdw_prio(), -2, false);
+	if (!w->th) {
+		for (int i = 0; i < SDW_N; i++)
+			free(w->buf[i]);
+		free(w);
+		return NULL;
+	}
+	return w;
+}
+
+/* lo que queda, a la SD; el archivo, recortado a lo escrito (si se cortó a medias, para reanudar desde ahí) */
+static bool sdw_stop(SdW *w)
+{
+	LightLock_Lock(&w->lk);
+	w->quit = true;
+	CondVar_Broadcast(&w->cv);
+	LightLock_Unlock(&w->lk);
+	threadJoin(w->th, U64_MAX);
+	threadFree(w->th);
+	bool ok = !w->err;
+	if (w->total && w->end < w->total)
+		ftruncate(fileno(w->f), (off_t)w->end);
+	for (int i = 0; i < SDW_N; i++)
+		free(w->buf[i]);
+	free(w);
+	return ok;
+}
+
 static bool job_flush(Job *j)
 {
 	if (!j->wn)
 		return true;
+	if (j->sw) { // a la cola del hilo de la SD; se sigue llenando el bloque siguiente en cuanto esté libre
+		SdW *w = j->sw;
+		size_t n = j->wn;
+		j->wn = 0;
+		LightLock_Lock(&w->lk);
+		int t = (w->head + w->cnt) % SDW_N;
+		w->n[t] = n, w->off[t] = j->wpos, w->cnt++;
+		CondVar_Broadcast(&w->cv);
+		while (w->cnt == SDW_N && !w->err) // (la cola llena: la SD va por detrás; se espera a que libere uno)
+			CondVar_Wait(&w->cv, &w->lk);
+		bool ok = !w->err;
+		j->wb = w->buf[(w->head + w->cnt) % SDW_N];
+		LightLock_Unlock(&w->lk);
+		j->wpos += n;
+		return ok;
+	}
 	size_t n = j->wn;
 	j->wn = 0;
 	if (j->smode == SM_STREAM) {
@@ -1217,6 +1332,11 @@ static size_t file_write(Job *j, const char *d, size_t k)
 			return 0;
 		setvbuf(j->f, NULL, _IONBF, 0); // (como 3dsDL: ya se escribe en bloques de 256 KB, el de stdio solo añadiría una copia)
 		j->wpos = j->base;
+		u64 tot = j->snap->total > j->base && j->snap->total <= DL_MAX_FILE ? j->snap->total : 0;
+		if (!j->wn && (j->sw = sdw_start(j->f, tot, j->base))) { // (a la SD en otro hilo; el búfer, el primero de su cola)
+			free(j->wb);
+			j->wb = j->sw->buf[0];
+		}
 	}
 	return job_store(j, d, k);
 }
@@ -1403,6 +1523,7 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * (que casi todo el fotograma espera a la pantalla y le deja la CPU libre) */
 static bool PAR_N3DS;
 static s32 PAR_PRIO = 0x30; /* la de la interfaz */
+static s32 sdw_prio(void) { return PAR_PRIO - 2; }
 
 typedef struct ParConn {
 	CURL *c;
@@ -2193,7 +2314,12 @@ static void run(DlItem *s)
 	j.hb = NULL;
 	if (!job_flush(&j) && r == CURLE_OK) // lo que quedaba en el búfer (como 3dsDL al cerrar la conexión)
 		r = CURLE_WRITE_ERROR;
-	free(j.wb);
+	if (j.sw) { // (los bloques son del hilo de la SD: se liberan con él)
+		if (!sdw_stop(j.sw) && r == CURLE_OK)
+			r = CURLE_WRITE_ERROR;
+		j.sw = NULL;
+	} else
+		free(j.wb);
 	j.wb = NULL;
 	if (j.smode == SM_STREAM || j.blocked) {
 		stream_done(s, &j, r, code, gname, url);
