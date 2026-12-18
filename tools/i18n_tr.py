@@ -221,7 +221,6 @@ TR = {
     '%d elementos · /Downloads': ('%d items · /Downloads', '%d件 · /Downloads'),
     'Intentos de PIN fallidos': ('Failed PIN attempts', 'PINの入力ミス'),
     'Bloqueado %s · %s': ('Locked %s · %s', '%s ロック · %s'),
-    'Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones.': ('Your local cloud for Nintendo 3DS. Manage the SD card from your phone or PC just by scanning a QR code: no apps, no cables and no setup. Your files never leave your local network; GitHub is only checked for updates.', '3DSのローカルクラウド。QRを読み取るだけで、スマホやPCからSDカードを操作できます。アプリもケーブルも設定も不要。ファイルはネットワークの外に出ません(GitHubはアップデート確認のみ)。'),
     'Transferencia incompleta': ('Transfer incomplete', '転送が完了しませんでした'),
     'PIN aleatorio nuevo': ('New random PIN', 'ランダムな新しいPIN'),
     'Transferencia incompleta: %s': ('Transfer incomplete: %s', '未完了: %s'),

@@ -10,7 +10,7 @@ MAJ=$(echo "$VER" | cut -d. -f1); MIN=$(echo "$VER" | cut -d. -f2); PAT=$(echo "
 NUM=$(( (MAJ << 10) | (MIN << 4) | PAT ))
 mkdir -p build
 "$BANNERTOOL" makebanner -i cia/banner.png -a cia/banner.wav -o build/banner.bnr >/dev/null
-"$BANNERTOOL" makesmdh -s "i3DS" -l "i3DS · tu nube local" -p "VENOMSHiNE" -i cia/icon.png -o build/icon.icn >/dev/null
+"$BANNERTOOL" makesmdh -s "i3DS" -l "i3DS" -p "VENOMSHiNE" -i cia/icon.png -o build/icon.icn >/dev/null
 "$MAKEROM" -f cia -o Cloud3DS.cia -elf Cloud3DS.elf -rsf cia/cloud3ds.rsf -icon build/icon.icn \
 	-banner build/banner.bnr -exefslogo -target t -ver "$NUM"
 echo "Cloud3DS.cia v$VER (-ver $NUM)"

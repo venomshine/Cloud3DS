@@ -128,8 +128,6 @@ static struct {
 static void settings_top(float a);
 static bool set_is_engine(int page);  // las páginas de Ajustes por secciones
 
-#define ABOUT_TEXT "Tu nube local para Nintendo 3DS. Gestiona la tarjeta SD desde el móvil o el PC con solo escanear un código QR: sin apps, sin cables y sin configuración. Tus archivos no salen de tu red local; solo se consulta GitHub para buscar actualizaciones."
-
 enum { TAB_FILES, TAB_ACTIVITY, TAB_DEVICES, TAB_SETTINGS, TAB_COUNT };
 enum { PAGE_MAIN, PAGE_LANG, PAGE_ABOUT, PAGE_PIN, PAGE_UPDATE, PAGE_CONN, PAGE_A11Y, PAGE_ICONS,
        PAGE_FSET, PAGE_MSET, PAGE_CSET, PAGE_SSET, PAGE_SHAPPS, PAGE_TRUST, PAGE_OTHERS, PAGE_CCSET, PAGE_NSET, PAGE_N };
@@ -19369,8 +19367,7 @@ static void set_about(bool live)
 	tab_header(_("Acerca de i3DS"), true);
 	SRow r[AB_COUNT];
 	memset(r, 0, sizeof r);
-	r[AB_APP] = (SRow){.cap = "", .kind = SG_CON, .logo = true, .t = "i3DS " APP_VERSION, .s = _("Gracias por usar i3DS"), .tcap = _("Acerca de"),
-	                   .desc = _(ABOUT_TEXT)};
+	r[AB_APP] = (SRow){.cap = "", .kind = SG_CON, .logo = true, .t = "i3DS " APP_VERSION, .s = _("Gracias por usar i3DS"), .tcap = _("Acerca de")};
 	r[AB_REPORT] = (SRow){.cap = _("Ayuda"), .kind = SG_NONE, .qr = true, .ic = IC_EDIT, .t = _("Informar de un problema"),
 	                      .s = _("Incluye tu versión y modelo de consola")};
 	r[AB_GITHUB] = (SRow){.cap = _("Enlaces"), .kind = SG_NONE, .qr = true, .ic = IC_CODE, .t = "GitHub", .s = _("Código fuente e informes de errores")};
