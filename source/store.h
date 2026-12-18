@@ -22,7 +22,7 @@ typedef struct {
 	char repo[64];        /* «venomshine/RadioNeon» */
 	char name[48];
 	char author[40];
-	char desc[700];
+	char desc[3][520];    /* en español, inglés y japonés (el que falte: el que haya) */
 	char lang[32];        /* «ES · EN · JA» */
 	bool mine;            /* sección «mias» (si no, recomendada) */
 	u32  c0, c1;          /* su degradado (0xRRGGBB) */
@@ -50,4 +50,5 @@ void st_init(void);
 void st_refresh(bool force);  /* vuelve a leer la lista (sin force: solo si la copia tiene más de 30 min) */
 void st_get(StInfo *out);
 int  st_apps(StApp *out, int max);
+const char *st_desc(const StApp *a); /* en el idioma de la consola */
 void st_exit(void);

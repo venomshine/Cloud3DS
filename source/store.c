@@ -12,6 +12,7 @@
  *                 "color": "#ff2d55", "color2": "#1c1c1e", "title_id": "000400000XXXXX00",
  *                 "icono": "https://…/icono.png", "capturas": ["https://…/1.png"] } ] }
  *
+ * «descripcion» puede ser un texto o uno por idioma: {"es": "…", "en": "…", "ja": "…"}.
  * Solo «repo» hace falta. De cada app se lee su última release (versión, fecha, notas y el
  * primer .cia). Lo leído se guarda en la SD: al abrir la tienda se enseña al momento y se
  * renueva por la red si tiene más de 30 minutos. */
@@ -19,6 +20,7 @@
 #include "cJSON.h"
 #include "dl.h"
 #include "fsx.h"
+#include "i18n.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -108,6 +110,15 @@ static const char *js(const cJSON *o, const char *k)
 {
 	const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
 	return cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
+}
+
+/* «descripcion»: un texto, o uno por idioma ({"es": "…", "en": "…", "ja": "…"}) */
+static void read_desc_field(const cJSON *o, StApp *a)
+{
+	static const char *K[3] = {"es", "en", "ja"};
+	const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "descripcion");
+	for (int l = 0; l < 3; l++)
+		util_strlcpy(a->desc[l], cJSON_IsString(v) ? v->valuestring : js(v, K[l]), sizeof a->desc[l]);
 }
 
 static u32 hexcol(const char *s, u32 def)
@@ -223,7 +234,7 @@ static void read_desc(StApp *a)
 	Mem m = {.max = MAX_JSON};
 	if (!http_get(url, &m, true)) {
 		cJSON *r = cJSON_Parse((const char *)m.p);
-		util_strlcpy(a->desc, js(r, "description"), sizeof a->desc);
+		util_strlcpy(a->desc[0], js(r, "description"), sizeof a->desc[0]);
 		cJSON_Delete(r);
 	}
 	free(m.p);
@@ -243,7 +254,7 @@ static bool parse_app(const cJSON *o, StApp *a, bool cache)
 		util_strlcpy(a->author, js(o, "autor"), sizeof a->author);
 	else
 		snprintf(a->author, sizeof a->author, "%.*s", (int)(sl - repo), repo);
-	util_strlcpy(a->desc, js(o, "descripcion"), sizeof a->desc);
+	read_desc_field(o, a);
 	util_strlcpy(a->lang, js(o, "idiomas"), sizeof a->lang);
 	const char *sec = js(o, "seccion");
 	a->mine = !strncasecmp(sec, "mia", 3) || !strcasecmp(sec, "originales") || !strcasecmp(sec, "original");
@@ -334,7 +345,10 @@ static void cache_save(int n, u64 when)
 		cJSON_AddStringToObject(o, "repo", a->repo);
 		cJSON_AddStringToObject(o, "nombre", a->name);
 		cJSON_AddStringToObject(o, "autor", a->author);
-		cJSON_AddStringToObject(o, "descripcion", a->desc);
+		cJSON *d = cJSON_AddObjectToObject(o, "descripcion");
+		cJSON_AddStringToObject(d, "es", a->desc[0]);
+		cJSON_AddStringToObject(d, "en", a->desc[1]);
+		cJSON_AddStringToObject(d, "ja", a->desc[2]);
 		cJSON_AddStringToObject(o, "idiomas", a->lang);
 		cJSON_AddStringToObject(o, "seccion", a->mine ? "mias" : "recomendadas");
 		snprintf(col, sizeof col, "#%06lx", (unsigned long)a->c0);
@@ -413,7 +427,7 @@ static void do_load(bool force)
 			StApp *a = &W[n];
 			if (!parse_app(x, a, false))
 				continue;
-			if (!a->desc[0])
+			if (!a->desc[0][0] && !a->desc[1][0] && !a->desc[2][0])
 				read_desc(a);
 			read_release(a);
 			fetch_img(js(x, "icono"), a->icon, sizeof a->icon);
@@ -483,6 +497,17 @@ int st_apps(StApp *out, int max)
 	memcpy(out, S.a, sizeof(StApp) * n);
 	LightLock_Unlock(&S.lock);
 	return n;
+}
+
+const char *st_desc(const StApp *a)
+{
+	int l = g_lang >= 0 && g_lang < 3 ? g_lang : 0;
+	if (a->desc[l][0])
+		return a->desc[l];
+	for (int k = 0; k < 3; k++) /* (la del idioma que falte: en español, si no en inglés…) */
+		if (a->desc[k][0])
+			return a->desc[k];
+	return "";
 }
 
 void st_exit(void)

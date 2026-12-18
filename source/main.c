@@ -21411,7 +21411,7 @@ static void st_hero(int i, float a, float dx)
 	const float NS = 0.92f;
 	float ty = y + h - 18 - 2 * text_lineh(TS_SUB);
 	text_draw_clip(s->name, x + 18, ty - 6 - text_lineh(NS), w - 36, NS, col_alpha(0xFFFFFFFF, a));
-	text_wrap_lines(s->desc, w - 80, TS_SUB, 2, x + 18, ty, col_alpha(0xEBFFFFFF, a), true);
+	text_wrap_lines(st_desc(s), w - 80, TS_SUB, 2, x + 18, ty, col_alpha(0xEBFFFFFF, a), true);
 }
 
 static void st_top_det(int i, float a)
@@ -21442,7 +21442,7 @@ static void st_top_det(int i, float a)
 		ns += s->shot[k][0] != 0;
 	const float sy = y + 128, sh = h - 128 - 14;
 	if (!ns) { // sin capturas: lo que es
-		text_wrap_lines(s->desc, w - 32, TS_SUB, 4, x + 16, sy - 4, col_alpha(T.text2, a), true);
+		text_wrap_lines(st_desc(s), w - 32, TS_SUB, 4, x + 16, sy - 4, col_alpha(T.text2, a), true);
 		return;
 	}
 	static bool loaded_this_frame;
@@ -21659,7 +21659,7 @@ static void st_det(int i, float a, float ox, bool live)
 	static char notes[1200];
 	st_plain(s->notes, notes, sizeof notes);
 	const char *st[2] = {_("Acerca de"), _("Novedades")};
-	const char *sb[2] = {s->desc, notes};
+	const char *sb[2] = {st_desc(s), notes};
 	for (int k = 0; k < 2; k++) {
 		if (!sb[k][0])
 			continue;
