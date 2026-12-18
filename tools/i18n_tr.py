@@ -2002,4 +2002,10 @@ TR = {
     'Tienda': ('Store', 'ストア'),
     'Todavía no hay apps originales en la tienda.': ('There are no original apps in the store yet.', 'ストアにはまだオリジナルアプリがありません。'),
     'Todavía no hay apps recomendadas en la tienda.': ('There are no recommended apps in the store yet.', 'ストアにはまだおすすめアプリがありません。'),
+    '%d conexión': ('%d connection', '接続%d'),
+    '%d conexiones': ('%d connections', '接続%d'),
+    'Se liberarán %s': ('%s will be freed', '%sが空きます'),
+    'DESINSTALANDO': ('UNINSTALLING', 'アンインストール中'),
+    'BORRANDO LOS DATOS EXTRA': ('DELETING EXTRA DATA', '追加データを削除中'),
 }
+

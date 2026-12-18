@@ -1256,7 +1256,7 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 		lock();
 		DlItem *it = find(j->snap->id);
 		if (it) {
-			it->done = done, it->total = j->snap->total, it->speed = j->speed;
+			it->done = done, it->total = j->snap->total, it->speed = j->speed, it->conns = 1;
 			D.rev++;
 		}
 		unlock();
@@ -1321,7 +1321,7 @@ static void set_state(u32 id, int st, const char *err, const DlItem *snap)
 		it->st = st;
 		util_strlcpy(it->err, err ? err : "", sizeof it->err);
 		if (snap) {
-			it->done = snap->done, it->total = snap->total, it->speed = 0, it->resumable = snap->resumable;
+			it->done = snap->done, it->total = snap->total, it->speed = 0, it->conns = 0, it->resumable = snap->resumable;
 			util_strlcpy(it->name, snap->name, sizeof it->name);
 			util_strlcpy(it->path, snap->path, sizeof it->path);
 			it->hash_ok = snap->hash_ok;
@@ -1590,7 +1590,7 @@ static void par_rate(ParCtx *p, u64 now, u64 done)
 	lock();
 	DlItem *it = find(j->snap->id);
 	if (it) {
-		it->done = done, it->total = p->total, it->speed = j->speed;
+		it->done = done, it->total = p->total, it->speed = j->speed, it->conns = (u8)p->nk;
 		D.rev++;
 	}
 	unlock();

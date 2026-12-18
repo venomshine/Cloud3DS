@@ -925,7 +925,7 @@ static bool text_special(const char *s, int n, float scale) {
     bool boost = cjk_scale(scale) != scale;
     while (p < e && *p) {
         u32 cp = utf8_next(&p);
-        if (kern_pair(prev, cp, 1) > 0 || glyph_missing(cp) || (boost && is_cjk(cp))) return true;
+        if (kern_pair(prev, cp, 1) > 0 || glyph_missing(cp) || (boost && is_cjk(cp)) || cp == 0xB7) return true;
         prev = cp;
     }
     return false;
@@ -983,6 +983,17 @@ static void text_draw_r(const char *s, float x, float y, float scale, u32 c) {
         const char *q = p;
         u32 cp = utf8_next(&q);
         float k = kern_pair(prev, cp, scale);
+        if (cp == 0xB7) { // el punto medio de la letra apenas se ve: en su sitio, un círculo que sí
+            FLUSH();
+            cx -= k;
+            float gw = glyph_w_r(cp, scale), r = 4.2f * scale;
+            draw_circle(cx + gw / 2, y + text_lineh_r(scale) / 2 + 0.5f, r < 1.3f ? 1.3f : r, c);
+            if (g_a11y.bold) draw_circle(cx + gw / 2 + 0.6f, y + text_lineh_r(scale) / 2 + 0.5f, r < 1.3f ? 1.3f : r, c);
+            cx += gw;
+            prev = cp;
+            p = q;
+            continue;
+        }
         bool miss = glyph_missing(cp);
         bool cj = is_cjk(cp);
         if (cp == '\n' || k > 0 || miss || sl > 500 || (sl && cj != segcjk)) {

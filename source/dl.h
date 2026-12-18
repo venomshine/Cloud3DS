@@ -37,6 +37,7 @@ typedef struct {
 	char device[48];
 	char err[24];      /* «offline», «tls», «http», «not_found», «no_space», «no_cia», «io»… */
 	u64  done, total, speed;
+	u8   conns;        /* las conexiones con que baja ahora (0: aún ninguna) */
 	bool resumable;
 	bool insecure;     /* el usuario pidió bajarla sin comprobar el certificado (tras un error «tls») */
 	bool installing;   /* se está instalando mientras baja (no se puede pausar) */

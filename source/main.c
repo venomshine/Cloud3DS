@@ -616,8 +616,9 @@ static void ui_steps(const char *const *names, int n, int cur, float x, float y,
 	}
 }
 
-// arriba, algo en curso (instalar, descargar): a la izquierda el icono dentro del anillo que se llena; a la derecha qué
-// es, el nombre, el tanto por ciento en grande, la barra y cuánto lleva; abajo, los pasos
+// arriba, algo en curso (instalar, descargar, desinstalar): a la izquierda el icono, grande; a la derecha qué es, el
+// nombre, el tanto por ciento en grande (con las conexiones en una cápsula al lado), la barra, cuánto lleva (y de dónde
+// viene) y, debajo, la velocidad y lo que falta; abajo, los pasos
 typedef struct {
 	const char *caps, *title, *line, *line2;
 	Texture *icon;
@@ -627,14 +628,25 @@ typedef struct {
 	bool paused; // la barra, gris
 	const char *const *steps;
 	int ns, cur;
-	bool plain; // sin el brillo de detrás: solo el anillo
+	bool plain;       // sin el brillo de detrás
+	const char *host; // de dónde viene, junto a cuánto lleva
+	int conns;        // con cuántas conexiones baja (0: no se dice)
+	const char *big;  // en lugar del tanto por ciento («2 de 3»)
+	int segs;         // la barra en tantos trozos (los hechos, los de antes de cur)
 } Hero;
+
+// un texto con puntos que se vean: cada « · » es un círculo pequeño dibujado (el carácter apenas se veía)
+static float ui_dot(float x, float y, float sc, u32 c)
+{
+	draw_circle(x + 6, y + text_lineh(sc) / 2 + 0.5f, 1.75f, c);
+	return 12;
+}
+
 static void ui_hero(const Hero *h, float a)
 {
-	const float cx = 104, cy = h->ns ? 106 : 118, R = 58, S = 74;
+	const float cx = 104, cy = h->ns ? 106 : 118, S = 92;
 	if (!h->plain)
-		draw_halo_col(cx, cy, 70, col_alpha(T.text, (T.dark ? 0.08f : 0.05f) * a));
-	draw_metal_ring(cx, cy, R, 5, h->f, h->paused ? 0.4f * a : a);
+		draw_halo_col(cx, cy, 80, col_alpha(T.text, (T.dark ? 0.08f : 0.05f) * a));
 	if (h->mark)
 		draw_mark(cx, cy, S, a);
 	else
@@ -645,26 +657,60 @@ static void ui_hero(const Hero *h, float a)
 	y += text_lineh(TS_CAPS) + 1;
 	text_draw_clip(h->title, tx, y, tw, 0.66f, col_alpha(T.text, a));
 	y += text_lineh(0.66f);
-	if (h->f >= 0) {
-		char pc[8];
-		snprintf(pc, sizeof pc, "%d", (int)(h->f * 100));
+	if (h->big || h->f >= 0) {
+		char pc[24];
+		if (h->big)
+			util_strlcpy(pc, h->big, sizeof pc);
+		else
+			snprintf(pc, sizeof pc, "%d", (int)(h->f * 100));
 		text_draw(pc, tx, y, TS_HUGE, col_alpha(T.text, a));
-		float pw = text_width(pc, TS_HUGE);
-		text_draw("%", tx + pw + 3, y + text_lineh(TS_HUGE) - text_lineh(TS_TITLE) - 6, TS_TITLE, col_alpha(T.text2, a));
+		float x = tx + text_width(pc, TS_HUGE) + 3, py = y + text_lineh(TS_HUGE) - text_lineh(TS_TITLE) - 6;
+		if (!h->big) {
+			text_draw("%", x, py, TS_TITLE, col_alpha(T.text2, a));
+			x += text_width("%", TS_TITLE) + 8;
+		}
+		if (h->conns > 0) { // las conexiones, en una cápsula oscura a la altura del %
+			char cs[32];
+			snprintf(cs, sizeof cs, h->conns == 1 ? _("%d conexión") : _("%d conexiones"), h->conns);
+			const float ch = 16;
+			float cw = text_width(cs, TS_CAPS) + 14, cyy = py + (text_lineh(TS_TITLE) - ch) / 2 - 1;
+			if (x + cw <= tx + tw) {
+				draw_rrect(x, cyy, cw, ch, ch / 2, col_alpha(T.fill, a));
+				text_draw(cs, x + 7, cyy + (ch - text_lineh(TS_CAPS)) / 2, TS_CAPS, col_alpha(T.on_fill, a));
+			}
+		}
 		y += text_lineh(TS_HUGE) - 4;
 	} else {
 		y += 8;
 		text_draw_clip(_("Preparando…"), tx, y, tw, TS_TITLE, col_alpha(T.text2, a));
 		y += text_lineh(TS_TITLE) + 6;
 	}
-	if (h->paused) {
+	if (h->segs > 0) { // por partes: los trozos hechos, llenos
+		const float g = 4, sw = (tw - g * (h->segs - 1)) / h->segs;
+		for (int i = 0; i < h->segs; i++) {
+			float sx = tx + i * (sw + g);
+			if (i < h->cur)
+				draw_metal_bar(sx, y, sw, 6, 1, a);
+			else
+				draw_rrect(sx, y, sw, 6, 3, col_alpha(T.surface2, a));
+		}
+	} else if (h->paused) {
 		draw_rrect(tx, y, tw, 6, 3, col_alpha(T.surface2, a));
 		draw_rrect(tx, y, fmaxf(6, tw * fmaxf(h->f, 0)), 6, 3, col_alpha(T.text3, a));
 	} else
 		draw_metal_bar(tx, y, tw, 6, fmaxf(h->f, 0), a);
 	y += 12;
-	if (h->line && h->line[0])
-		text_draw_clip(h->line, tx, y, tw, TS_SUB, col_alpha(T.text2, a)), y += lh + 1;
+	bool hl = h->line && h->line[0], hh = h->host && h->host[0];
+	if (hl || hh) {
+		float lw = 0;
+		if (hl)
+			text_draw_clip(h->line, tx, y, tw, TS_SUB, col_alpha(T.text2, a)), lw = text_width(h->line, TS_SUB);
+		if (hh && lw + 12 + 20 < tw) { // y de dónde viene, separado con un punto
+			float x = hl ? tx + lw + ui_dot(tx + lw, y, TS_SUB, col_alpha(T.text2, a)) : tx;
+			text_draw_clip(h->host, x, y, tx + tw - x, TS_SUB, col_alpha(T.text2, a));
+		}
+		y += lh + 1;
+	}
 	if (h->line2 && h->line2[0])
 		text_draw_clip(h->line2, tx, y, tw, TS_SUB, col_alpha(T.text3, a));
 	if (h->ns)
@@ -1217,29 +1263,68 @@ static bool install_input(void)
 }
 
 // ------------------------------------------------------------ pantalla superior
-static void draw_battery(float x, float y, int pct, bool charging)
+static void draw_battery(float x, float y, int pct, bool charging, float a)
 {
 	float w = 19, h = 10;
-	draw_rrect_outline(x, y, w, h, 2.5f, 1.2f, T.text3);
-	draw_rrect(x + w + 0.5f, y + 3, 2, h - 6, 1, T.text3);
+	draw_rrect_outline(x, y, w, h, 2.5f, 1.2f, col_alpha(T.text3, a));
+	draw_rrect(x + w + 0.5f, y + 3, 2, h - 6, 1, col_alpha(T.text3, a));
 	if (pct >= 0) {
 		u32 c = charging ? T.accent : (pct <= 15 ? T.danger : (pct <= 30 ? T.warn : T.ok));
-		draw_rrect(x + 2, y + 2, fmaxf(1.5f, (w - 4) * pct / 100.0f), h - 4, 1.2f, c);
+		draw_rrect(x + 2, y + 2, fmaxf(1.5f, (w - 4) * pct / 100.0f), h - 4, 1.2f, col_alpha(c, a));
 	}
 	if (charging)
-		draw_icon(IC_BOLT, x + w / 2, y + h / 2, 9, T.bg);
+		draw_icon(IC_BOLT, x + w / 2, y + h / 2, 9, col_alpha(T.bg, a));
 }
 
 // señal Wi-Fi: tres arcos encendidos según la intensidad (0-3); -1 = sin conexión
-static void draw_wifi(float cx, float by, int bars)
+static void draw_wifi(float cx, float by, int bars, float a)
 {
 	for (int i = 0; i < 3; i++) {
 		u32 c = bars > i ? T.text2 : T.divider;
-		draw_arc(cx, by, 3.5f + i * 3.5f, 1.6f, (float)(-M_PI * 0.75), (float)(-M_PI * 0.25), c);
+		draw_arc(cx, by, 3.5f + i * 3.5f, 1.6f, (float)(-M_PI * 0.75), (float)(-M_PI * 0.25), col_alpha(c, a));
 	}
-	draw_circle(cx, by - 0.5f, 1.4f, bars > 0 ? T.text2 : T.divider);
+	draw_circle(cx, by - 0.5f, 1.4f, col_alpha(bars > 0 ? T.text2 : T.divider, a));
 	if (bars < 0)
-		draw_line(cx - 6, by - 11, cx + 6, by + 1, 1.4f, T.danger);
+		draw_line(cx - 6, by - 11, cx + 6, by + 1, 1.4f, col_alpha(T.danger, a));
+}
+
+// la esquina derecha de la cabecera, igual en todas las pantallas: fecha · hora, Wi-Fi, la batería y su %;
+// con cloud, también la Nube. Devuelve dónde acaba por la izquierda
+static float hdr_right(bool cloud, float a)
+{
+	float rx = TOP_W - 10;
+	bool chg = false;
+	int pct = util_battery(&chg);
+	char bp[8];
+	snprintf(bp, sizeof bp, "%d%%", pct);
+	text_draw_right(bp, rx, 4, TS_HDR, col_alpha(T.text2, a));
+	rx -= text_width(bp, TS_HDR) + 4;
+	draw_battery(rx - 22, 6, pct, chg, a);
+	rx -= 22 + 8;
+	draw_wifi(rx - 7, 16, V.ip ? osGetWifiStrength() : -1, a);
+	rx -= 14 + 10;
+	// la Nube, siempre a la vista si está conectada: gris al día, azul latiendo al subir, rojo si algo falló
+	static CloudInfo hci;
+	static float hci_t = -10;
+	if (cloud) {
+		if (g_time - hci_t > 0.5f || g_time < hci_t)
+			cloud_get(&hci), hci_t = g_time;
+		if (hci.st == CLS_ON) {
+			u32 cc = hci.sync_fail ? T.danger : hci.syncing ? T.accent : T.text3;
+			float ca = hci.syncing && !G.a11y_motion ? 0.6f + 0.4f * sinf(g_time * 4) : 1;
+			draw_icon(IC_CLOUD, rx - 8, 11, 15, col_alpha(cc, ca * a));
+			rx -= 16 + 8;
+		}
+	}
+	char clk[8], day[32];
+	util_fmt_now(clk, sizeof clk);
+	text_draw_right(clk, rx, 4, TS_HDR, col_alpha(T.text2, a));
+	rx -= text_width(clk, TS_HDR) + 5;
+	draw_circle(rx - 1.5f, 11, 1.3f, col_alpha(T.text3, a));
+	rx -= 6;
+	util_fmt_today(day, sizeof day);
+	text_draw_right(day, rx, 4, TS_HDR, col_alpha(T.text3, a));
+	return rx - text_width(day, TS_HDR);
 }
 
 /* el estado de la Nube en una línea, como iCloud (subiendo, al día, falló); devuelve su color */
@@ -1271,37 +1356,7 @@ static void draw_header(void)
 	draw_mark(18, 11, 16, 1);
 	text_draw(APP_NAME, 32, 3, 0.5f, T.text);
 	// derecha: fecha · hora   [Wi-Fi] [batería] 87 %
-	float rx = TOP_W - 10;
-	bool chg = false;
-	int pct = util_battery(&chg);
-	char bp[8];
-	snprintf(bp, sizeof bp, "%d%%", pct);
-	text_draw_right(bp, rx, 4, TS_HDR, T.text2);
-	rx -= text_width(bp, TS_HDR) + 4;
-	draw_battery(rx - 22, 6, pct, chg);
-	rx -= 22 + 8;
-	draw_wifi(rx - 7, 16, V.ip ? osGetWifiStrength() : -1);
-	rx -= 14 + 10;
-	// la Nube, siempre a la vista si está conectada: gris al día, azul latiendo al subir, rojo si algo falló
-	static CloudInfo hci;
-	static float hci_t = -10;
-	if (g_time - hci_t > 0.5f || g_time < hci_t)
-		cloud_get(&hci), hci_t = g_time;
-	if (hci.st == CLS_ON) {
-		u32 cc = hci.sync_fail ? T.danger : hci.syncing ? T.accent : T.text3;
-		float ca = hci.syncing && !G.a11y_motion ? 0.6f + 0.4f * sinf(g_time * 4) : 1;
-		draw_icon(IC_CLOUD, rx - 8, 11, 15, col_alpha(cc, ca));
-		rx -= 16 + 8;
-	}
-	char clk[8], day[32];
-	util_fmt_now(clk, sizeof clk);
-	text_draw_right(clk, rx, 4, TS_HDR, T.text2);
-	rx -= text_width(clk, TS_HDR) + 5;
-	draw_circle(rx - 1.5f, 11, 1.3f, T.text3);
-	rx -= 6;
-	util_fmt_today(day, sizeof day);
-	text_draw_right(day, rx, 4, TS_HDR, T.text3);
-	rx -= text_width(day, TS_HDR) + 10;
+	float rx = hdr_right(true, 1) - 10;
 	// la campanita, con las notificaciones que no se han visto (aquí se encogen las tiras al irse)
 	{
 		float pop;
@@ -2015,16 +2070,6 @@ static void un_spinner(float cx, float cy, float r, u32 c, float a)
 	}
 }
 
-// el icono del juego en su baldosa (o uno genérico)
-static void un_icon(Texture *tex, IconId fb, float x, float y, float s, float a)
-{
-	draw_rrect(x, y, s, s, s * 0.23f, col_alpha(T.surface2, a));
-	if (tex && tex->ok)
-		draw_texture_round(tex, x, y, s, s, s * 0.23f, a);
-	else
-		draw_icon(fb, x + s / 2, y + s / 2, s * 0.45f, col_alpha(T.text2, a));
-}
-
 // la velocidad (bytes/s, suavizada) y los segundos que faltan; false si aún no se sabe
 static bool un_speed(u64 done, u64 tot, float *speed, u64 *left)
 {
@@ -2060,13 +2105,24 @@ static void un_rate(u64 done, u64 tot, char *out, size_t n)
 		snprintf(out, n, _("%s · quedan %d min"), s1, (int)((left + 59) / 60));
 }
 
+// arriba: qué pasa y, mientras dura, el tiempo que lleva («Instalando · 0:18»); a la derecha, la hora y la batería
+// en la misma esquina que en el resto de la app
+static void top_status(const char *label, const char *el, float a)
+{
+	float rx = hdr_right(false, a) - 12, x = 14;
+	text_draw_clip(label, x, 4, rx - x, TS_HDR, col_alpha(T.text2, a));
+	x += text_width(label, TS_HDR);
+	if (el && el[0] && x + 12 + text_width(el, TS_HDR) < rx) {
+		draw_circle(x + 6, 11, 1.3f, col_alpha(T.text3, a));
+		text_draw(el, x + 12, 4, TS_HDR, col_alpha(T.text3, a));
+	}
+}
+
 static void un_top_status(const char *label, float a)
 {
-	text_draw(label, 14, 8, TS_SUB, col_alpha(T.text2, a));
 	char el[24];
 	un_elapsed(el, sizeof el);
-	if (guard_on())
-		text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
+	top_status(label, guard_on() ? el : NULL, a);
 }
 
 // arriba: el resultado, con el estilo del banner: el icono con su marca en la esquina, un brillo de su color y, si salió
@@ -2197,16 +2253,13 @@ static void un_top(void)
 		else
 			l[0] = 0;
 		un_rate(done, tot, r, sizeof r);
-		const char *l2 = xs || ins_streaming() ? r : NULL; // (si no, la velocidad y lo que falta van abajo)
+		const char *l2 = r; // la velocidad y lo que falta, debajo de cuánto lleva (abajo queda solo el aviso)
 		Hero h = {caps, t, l, l2, icon ? &UN.ins_icon : NULL, IC_GAMEPAD, !ir && !xs && UN.upd, tot ? shown : -1, false, steps, ns, cur};
 		ui_hero(&h, a);
 		return;
 	}
 	// desinstalando o borrando: por partes (AM no dice cuánto lleva), cada una con su tamaño
 	un_top_status(UN.kind == UN_EXT ? _("Borrando los datos extra") : _("Desinstalando"), a);
-	const float S = 76, ix = 34, iy = 44;
-	un_icon(&UN.icon, IC_GAMEPAD, ix, iy, S, a);
-	un_spinner(ix + S / 2, iy + S + 30, 12, T.text2, a);
 	int parts[3], np = 0;
 	if (UN.kind == UN_ALL) {
 		for (int k = 0; k < 3; k++)
@@ -2224,36 +2277,33 @@ static void un_top(void)
 	for (int i = 0; i < np; i++)
 		if (parts[i] == UN.part)
 			cur = i;
-	float rx = ix + S + 24, rw = TOP_W - 18 - rx, y = iy - 4;
-	text_draw_clip(UN.name, rx, y, rw, TS_TITLE, col_alpha(T.text, a));
-	y += text_lineh(TS_TITLE) + 2;
-	char st[48];
-	snprintf(st, sizeof st, _("Paso %d de %d"), cur + 1, np);
-	text_draw(st, rx, y, TS_SUB, col_alpha(T.text3, a));
-	y += text_lineh(TS_SUB) + 10;
-	const float RH = 30;
-	draw_rrect(rx - 6, y, rw + 6, RH * np, 12, col_alpha(T.surface, a));
+	// como al instalar: el icono, cuál va de cuántas, la barra por partes, la de ahora con su tamaño, lo que se libera
+	// y los pasos
+	const char *steps[3];
+	u64 freed = 0;
 	for (int i = 0; i < np; i++) {
 		int k = parts[i];
-		float ry = y + i * RH, my = ry + RH / 2;
-		bool done = i < cur, now = i == cur;
-		if (i)
-			draw_rect(rx + 18, ry, rw - 24, 1, col_alpha(T.divider, a));
-		if (done)
-			draw_icon(IC_CHECK, rx + 6, my, 12, col_alpha(T.ok, a));
-		else if (now)
-			draw_circle(rx + 6, my, 4.5f, col_alpha(T.accent, a));
-		else
-			draw_ring(rx + 6, my, 4, 1.3f, col_alpha(T.text3, a));
-		u32 c = now ? T.text : done ? T.text2 : T.text3;
-		char sz[24] = "";
-		if (k < 3 || k == 3)
-			util_fmt_size(sz, sizeof sz, UN.size[k < 3 ? k : 0]);
-		float sw = sz[0] ? text_width(sz, TS_SUB) : 0;
-		text_draw_clip(un_part_name(k), rx + 18, my - text_lineh(TS_BODY) / 2, rw - 34 - sw, TS_BODY, col_alpha(c, a));
-		if (sz[0])
-			text_draw_right(sz, rx + rw - 8, my - text_lineh(TS_SUB) / 2, TS_SUB, col_alpha(T.text3, a));
+		steps[i] = k == 2 ? _("DLC") : un_part_name(k);
+		if (k < 4)
+			freed += UN.size[k < 3 ? k : 0];
 	}
+	char big[24], l[96], l2[64], sz[24] = "";
+	snprintf(big, sizeof big, _("%d de %d"), cur + 1, np);
+	if (parts[cur] < 4)
+		util_fmt_size(sz, sizeof sz, UN.size[parts[cur] < 3 ? parts[cur] : 0]);
+	if (sz[0] && UN.size[parts[cur] < 3 ? parts[cur] : 0])
+		snprintf(l, sizeof l, "%s · %s", un_part_name(parts[cur]), sz);
+	else
+		util_strlcpy(l, un_part_name(parts[cur]), sizeof l);
+	l2[0] = 0;
+	if (freed) {
+		char fz[24];
+		util_fmt_size(fz, sizeof fz, freed);
+		snprintf(l2, sizeof l2, _("Se liberarán %s"), fz);
+	}
+	Hero h = {UN.kind == UN_EXT ? _("BORRANDO LOS DATOS EXTRA") : _("DESINSTALANDO"), UN.name, l, l2, UN.icon.ok ? &UN.icon : NULL,
+	          IC_GAMEPAD, false, 0, false, steps, np > 1 ? np : 0, cur, false, NULL, 0, big, np};
+	ui_hero(&h, a);
 }
 
 // el botón ancho de abajo (Cancelar la descarga, Aceptar)
@@ -2376,59 +2426,22 @@ static void un_card(void)
 			un_button(GLYPH_A, _("Aceptar"), T.on_fill, T.fill, U.buttons, a);
 		return;
 	}
-	// el aviso, sin pisar lo de abajo (con «Texto más grande», menos líneas y el icono más arriba): instalando, debajo
-	// van lo hecho, la velocidad y lo que queda; descargando e instalando a la vez, el botón de cancelar
+	// el aviso, solo y centrado en lo que queda libre (con «Texto más grande», más alto); descargando e instalando a la
+	// vez, debajo, el botón de cancelar. La velocidad y lo que falta van arriba
 	bool cancel = UN.ins_mode && ins_streaming(); // descargando e instalando a la vez: se puede cancelar sin riesgo
-	bool stats = UN.ins_mode && !cancel;
-	const float sy = SCR_H - 68; // la tarjeta de las cifras
-	float bottom = (cancel ? UN_BY : stats ? sy : SCR_H) - 10, lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
-	float icy = clampf(bottom - 2 * lb - lt - 4 - 36 - 26, 30, 62);
+	float bottom = (cancel ? UN_BY : SCR_H) - 10, lb = text_lineh(TS_BODY), lt = text_lineh(TS_TITLE);
+	const char *msg = UN.ins_mode ? _("No retires la tarjeta SD ni pulses HOME.")
+	                              : _("No retires la tarjeta SD ni pulses HOME: la lista de títulos podría dañarse. i3DS continuará automáticamente al terminar.");
+	int nl = text_wrap_lines(msg, BOT_W - 40, TS_BODY, 4, 0, 0, 0, false);
+	nl = nl < 1 ? 1 : nl > 4 ? 4 : nl;
+	float bh = 52 + 12 + lt + 4 + nl * lb, icy = fmaxf(10, (bottom - bh) / 2) + 26;
 	draw_glow_disc(cx, icy, 26, col_lerp(T.warn, 0xFFFFFFFF, 0.15f), T.warn, a);
 	draw_icon(IC_POWER, cx, icy, 24, col_alpha(T.dark ? col_hex(0x1C1C1E) : 0xFFFFFFFF, a));
 	float ty = icy + 38;
 	text_draw_center(_("No apagues la consola"), cx, ty, TS_TITLE, col_alpha(T.text, a));
-	int ml = (int)((bottom - (ty + lt + 4)) / lb);
-	wrap_center(UN.ins_mode ? _("No retires la tarjeta SD ni pulses HOME.")
-	                        : _("No retires la tarjeta SD ni pulses HOME: la lista de títulos podría dañarse. i3DS continuará automáticamente al terminar."),
-	            cx, ty + lt + 4, BOT_W - 40, TS_BODY, ml < 1 ? 1 : ml > 4 ? 4 : ml, col_alpha(T.text2, a));
+	wrap_center(msg, cx, ty + lt + 4, BOT_W - 40, TS_BODY, nl, col_alpha(T.text2, a));
 	if (cancel)
 		un_button(GLYPH_B, _("Cancelar la descarga"), T.danger, col_alpha(T.danger, 0.13f), false, a);
-	if (stats) { // HECHO · VELOCIDAD · QUEDA
-		const InsReq *ir = NULL;
-		for (int i = 0; i < U.ins_n && !ir; i++)
-			if (U.ins[i].st == INS_RUNNING)
-				ir = &U.ins[i];
-		u64 done = ir ? ir->done : 0, tot = ir ? ir->size : 0;
-		if (!ir && UN.upd) {
-			UpdInfo ui;
-			upd_get(&ui);
-			done = ui.done, tot = ui.total;
-		}
-		float sp = 0;
-		u64 left = 0;
-		bool known = un_speed(done, tot, &sp, &left);
-		char v[3][32];
-		util_fmt_size(v[0], sizeof v[0], done);
-		if (known) {
-			util_fmt_speed(v[1], sizeof v[1], (u64)sp);
-			if (left < 60)
-				snprintf(v[2], sizeof v[2], _("%d s"), (int)left);
-			else
-				snprintf(v[2], sizeof v[2], _("%d min"), (int)((left + 59) / 60));
-		} else
-			util_strlcpy(v[1], "—", sizeof v[1]), util_strlcpy(v[2], "—", sizeof v[2]);
-		const char *k3[3] = {_("HECHO"), _("VELOCIDAD"), _("QUEDA")};
-		const float x = 14, w = BOT_W - 28, cw = w / 3;
-		draw_shadow(x, sy + 3, w, 54, 14, col_alpha(T.shadow, a));
-		draw_surface(x, sy, w, 54, 14, a);
-		for (int i = 0; i < 3; i++) {
-			float mx = x + i * cw + cw / 2;
-			text_draw_center_clip(k3[i], mx, sy + 9, cw - 8, TS_CAPS, col_alpha(T.text3, a));
-			text_draw_center_clip(v[i], mx, sy + 12 + text_lineh(TS_CAPS), cw - 8, 0.52f, col_alpha(T.text, a));
-			if (i)
-				draw_rect(x + i * cw, sy + 12, 1, 30, col_alpha(T.divider, a));
-		}
-	}
 }
 
 // por qué no se instaló, en palabras (como 3dsDL: cada error de AM con lo que significa y qué hacer)
@@ -2972,7 +2985,7 @@ static void dw_top(void)
 	if (DW.res) { // cómo acabó: el icono con su marca, un brillo de su color, el nombre y dónde quedó (o por qué no)
 		bool ok = d->st == DL_DONE;
 		u32 cc = ok ? T.ok : T.danger;
-		text_draw(_("Descarga"), 14, 8, TS_SUB, col_alpha(T.text2, a));
+		top_status(_("Descarga"), NULL, a);
 		const float cy = 86, S = 90, ix = cx - S / 2, iy = cy - S / 2;
 		draw_halo_col(cx, cy, 74, col_alpha(cc, (T.dark ? 0.30f : 0.22f) * a));
 		ui_tile(DW.has_icon ? &DW.icon : NULL, IC_DOWNLOAD, ix, iy, S, a);
@@ -3001,15 +3014,14 @@ static void dw_top(void)
 	// arriba, cómo va (y el tiempo); con el estilo del banner: el icono dentro de su anillo metálico, el tanto por ciento
 	// grande, la barra, cuánto lleva, de dónde viene y a qué velocidad; abajo, los pasos
 	const char *label = d->st == DL_PAUSED ? _("En pausa") : d->st == DL_QUEUED ? _("En cola") : dw_retrying(d) ? _("Sin conexión: se reintentará") : _("Descargando");
-	text_draw(label, 14, 8, TS_SUB, col_alpha(T.text2, a));
 	char el[24];
 	u64 s = (util_ms() - DW.t0) / 1000;
 	snprintf(el, sizeof el, "%llu:%02llu", (unsigned long long)(s / 60), (unsigned long long)(s % 60));
-	text_draw_right(el, TOP_W - 14, 8, TS_SUB, col_alpha(T.text3, a));
+	top_status(label, el, a);
 	static float shown;
 	float f = d->total ? clampf((float)((double)d->done / d->total), 0, 1) : 0;
 	un_ease(&shown, f);
-	char l[120], r[64], r2[140], d1[24], d2[24];
+	char l[120], r[64], d1[24], d2[24];
 	util_fmt_size(d1, sizeof d1, d->done), util_fmt_size(d2, sizeof d2, d->total);
 	if (d->total)
 		snprintf(l, sizeof l, _("%s de %s"), d1, d2);
@@ -3018,17 +3030,14 @@ static void dw_top(void)
 	r[0] = 0;
 	if (d->st == DL_RUN)
 		un_rate(d->done, d->total, r, sizeof r);
-	if (r[0])
-		snprintf(r2, sizeof r2, "%s · %s", d->host, r);
-	else
-		snprintf(r2, sizeof r2, _("de %s"), d->host);
 	// los pasos: si es un CIA para instalar, Descargando · Instalar · Listo; si no, Descargando · Listo
 	size_t nl = strlen(d->name);
 	bool cia = (d->after & DLA_INSTALL) && (DW.title[0] || (nl > 4 && !strcasecmp(d->name + nl - 4, ".cia")) || (nl > 5 && !strcasecmp(d->name + nl - 5, ".zcia")));
 	const char *st3[3] = {_("Descargando"), _("Instalar"), _("Listo")}, *st2[2] = {_("Descargando"), _("Listo")};
 	const char *caps = d->st == DL_PAUSED ? _("DESCARGA EN PAUSA") : d->st == DL_QUEUED ? _("EN COLA") : dw_retrying(d) ? _("ESPERANDO LA CONEXIÓN") : _("DESCARGANDO");
-	Hero h = {caps, dw_name(), l, r2, DW.has_icon ? &DW.icon : NULL, IC_FILE, false,
-	          d->total ? shown : (d->st == DL_RUN ? -1 : 0), d->st != DL_RUN, cia ? st3 : st2, cia ? 3 : 2, 0, true};
+	Hero h = {caps, dw_name(), l, r, DW.has_icon ? &DW.icon : NULL, IC_FILE, false,
+	          d->total ? shown : (d->st == DL_RUN ? -1 : 0), d->st != DL_RUN, cia ? st3 : st2, cia ? 3 : 2, 0, true,
+	          d->host, d->st == DL_RUN ? d->conns : 0};
 	ui_hero(&h, a);
 }
 
@@ -25022,10 +25031,10 @@ static void cc_top(float vis)
 		text_draw_right(bp, rx, 5 + oy, TS_HDR, col_alpha(T.text, a));
 		rx -= text_width(bp, TS_HDR) + 6;
 		if (a > 0.99f)
-			draw_battery(rx - 22, 7 + oy, pct, chg);
+			draw_battery(rx - 22, 7 + oy, pct, chg, 1);
 		rx -= 22 + 10;
 		if (a > 0.99f)
-			draw_wifi(rx - 7, 17 + oy, V.ip ? osGetWifiStrength() : -1);
+			draw_wifi(rx - 7, 17 + oy, V.ip ? osGetWifiStrength() : -1, 1);
 	}
 	// la hora y la fecha; con el tiempo, cada uno a un lado de una raya fina, juntos en el centro
 	WxInfo w;
