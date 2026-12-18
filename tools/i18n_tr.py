@@ -352,6 +352,7 @@ TR = {
     'Versión instalada: v%s': ('Installed version: v%s', 'インストール済み: v%s'),
     '¿Actualizar i3DS?': ('Update i3DS?', 'i3DSをアップデートしますか?'),
     'Actualizar': ('Update', 'アップデート'),
+    'Actualización disponible': ('Update available', 'アップデートがあります'),
     'Espera a que termine la actualización': ('Wait for the update to finish', 'アップデートが終わるまでお待ちください'),
     'Instalado': ('Installed', 'インストール済み'),
     'Instalar en la consola': ('Install on the console', '本体にインストール'),

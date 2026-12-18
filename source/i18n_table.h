@@ -1606,6 +1606,7 @@ static const TrEntry TR_TAB[] = {
 	{"Aún no hay apps originales", "No originals yet", "オリジナルはまだありません"},
 	{"Aún no hay apps recomendadas", "No recommended apps yet", "おすすめはまだありません"},
 	{"Cuando se añadan a la tienda, aparecerán aquí.", "When they are added to the store, they will appear here.", "ストアに追加されると、ここに表示されます。"},
+	{"Actualización disponible", "Update available", "アップデートがあります"},
 	{"Idiomas", "Languages", "言語"},
 	{"Autor", "Author", "作者"},
 	{"Recomendada por", "Recommended by", "おすすめ"},

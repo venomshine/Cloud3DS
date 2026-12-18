@@ -21144,6 +21144,7 @@ static struct {
 	List d;               // su desplazamiento
 	float dh;             // lo que mide la ficha
 	bool inst[ST_MAX];
+	bool upd[ST_MAX];     // instalada, con una versión más nueva en GitHub
 	u32 inst_rev;
 	Texture ic[ST_MAX];
 	bool ic_done[ST_MAX];
@@ -21198,6 +21199,93 @@ static void st_remap(void)
 		STO.l.sel = STO.nm ? STO.nm - 1 : 0;
 }
 
+// las versiones que instaló la tienda («repo<TAB>versión» por línea): con ellas se sabe si hay una más nueva
+#define ST_VERS APP_DIR "/tienda/instaladas.txt"
+static struct {
+	char repo[ST_MAX * 2][64], ver[ST_MAX * 2][20];
+	int n;
+	bool loaded;
+} STV;
+
+static void st_vers_load(void)
+{
+	if (STV.loaded)
+		return;
+	STV.loaded = true;
+	FILE *f = fopen(ST_VERS, "r");
+	if (!f)
+		return;
+	char ln[128];
+	while (STV.n < ST_MAX * 2 && fgets(ln, sizeof ln, f)) {
+		ln[strcspn(ln, "\r\n")] = 0;
+		char *t = strchr(ln, '\t');
+		if (!t || !t[1])
+			continue;
+		*t = 0;
+		util_strlcpy(STV.repo[STV.n], ln, sizeof STV.repo[0]);
+		util_strlcpy(STV.ver[STV.n], t + 1, sizeof STV.ver[0]);
+		STV.n++;
+	}
+	fclose(f);
+}
+
+static const char *st_vers_get(const char *repo)
+{
+	st_vers_load();
+	for (int k = 0; k < STV.n; k++)
+		if (!strcasecmp(STV.repo[k], repo))
+			return STV.ver[k];
+	return NULL;
+}
+
+static void st_vers_set(const char *repo, const char *ver)
+{
+	st_vers_load();
+	int k = 0;
+	while (k < STV.n && strcasecmp(STV.repo[k], repo))
+		k++;
+	if (k == STV.n) {
+		if (STV.n >= ST_MAX * 2)
+			return;
+		STV.n++;
+	}
+	util_strlcpy(STV.repo[k], repo, sizeof STV.repo[0]);
+	util_strlcpy(STV.ver[k], ver, sizeof STV.ver[0]);
+	fsx_mkdirs(APP_DIR "/tienda");
+	FILE *f = fopen(ST_VERS ".part", "w");
+	if (!f)
+		return;
+	for (int j = 0; j < STV.n; j++)
+		fprintf(f, "%s\t%s\n", STV.repo[j], STV.ver[j]);
+	fclose(f);
+	remove(ST_VERS);
+	rename(ST_VERS ".part", ST_VERS);
+}
+
+// «v1.2.3» con la numeración de los CIA (mayor << 10 | menor << 4 | parche); -1 si no encaja
+static int st_ver_num(const char *v)
+{
+	while (*v && !isdigit((u8)*v))
+		v++;
+	int ma = 0, mi = 0, pa = 0;
+	if (sscanf(v, "%d.%d.%d", &ma, &mi, &pa) < 2 || ma < 0 || ma > 63 || mi < 0 || mi > 63 || pa < 0 || pa > 15)
+		return -1;
+	return ma << 10 | mi << 4 | pa;
+}
+
+// ¿hay una versión más nueva que la instalada? La que instaló la tienda; si no la instaló ella, la de la consola
+// (solo si la app la rellena: muchas la dejan en 0)
+static bool st_newer(const StApp *a, u16 have)
+{
+	if (!a->ver[0] || !a->cia[0])
+		return false;
+	const char *got = st_vers_get(a->repo);
+	if (got)
+		return strcmp(got, a->ver) != 0;
+	int want = st_ver_num(a->ver);
+	return have && want > have;
+}
+
 // lo que hay instalado (se mira de nuevo con cada cambio en las descargas o en la lista)
 static void st_check_installed(void)
 {
@@ -21207,18 +21295,26 @@ static void st_check_installed(void)
 		return;
 	seen_dl = DS.rev, STO.inst_rev = STO.rev;
 	static u32 seen_done;
-	for (int k = 0; k < DS.n; k++) // una recién instalada desde aquí, sin title_id en la lista: se busca por su nombre
-		if (DS.it[k].st == DL_DONE && DS.it[k].id > seen_done)
+	u32 top = seen_done;
+	for (int k = 0; k < DS.n; k++) // una recién instalada desde aquí: se apunta su versión (y, sin title_id en la lista, se busca por su nombre)
+		if (DS.it[k].st == DL_DONE && DS.it[k].id > seen_done) {
+			if (DS.it[k].id > top)
+				top = DS.it[k].id;
 			for (int i = 0; i < STO.n; i++)
-				if (!STO.a[i].tid && STO.a[i].cia[0] && !strcmp(DS.it[k].url, STO.a[i].cia)) {
-					seen_done = DS.it[k].id;
-					st_rematch();
+				if (STO.a[i].cia[0] && !strcmp(DS.it[k].url, STO.a[i].cia)) {
+					st_vers_set(STO.a[i].repo, STO.a[i].ver);
+					if (!STO.a[i].tid)
+						st_rematch();
 				}
+		}
+	seen_done = top;
 	for (int i = 0; i < STO.n; i++) {
 		u64 tid = STO.a[i].tid;
-		AM_TitleEntry e;
+		AM_TitleEntry e = {0};
 		bool was = STO.inst[i];
-		STO.inst[i] = tid && (title_is_self(tid) || R_SUCCEEDED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e)));
+		bool self = tid && title_is_self(tid);
+		STO.inst[i] = tid && (self || R_SUCCEEDED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e)));
+		STO.upd[i] = STO.inst[i] && !self && i != STO.self && st_newer(&STO.a[i], e.version);
 		if (was != STO.inst[i] && !STO.a[i].icon[0]) // (sin icono propio: ahora, el de la consola)
 			tex_free(&STO.ic[i]), STO.ic_done[i] = false;
 	}
@@ -21236,6 +21332,7 @@ static void st_sync(void)
 		STO.n = st_apps(STO.a, ST_MAX);
 		st_free_tex();
 		memset(STO.inst, 0, sizeof STO.inst);
+		memset(STO.upd, 0, sizeof STO.upd);
 		if (same) { // la ficha abierta sigue en la suya, aunque cambie de sitio
 			STO.det = -1;
 			for (int i = 0; i < STO.n; i++)
@@ -21333,7 +21430,7 @@ static void st_act(int i)
 		dl_op(d->id, DL_CANCEL);
 		return;
 	}
-	if (STO.inst[i]) {
+	if (STO.inst[i] && !STO.upd[i]) {
 		TitleInfo t = {.tid = a->tid};
 		lb_play(&t);
 		return;
@@ -21364,15 +21461,18 @@ static bool st_btn(int i, float x, float y, float w, float h, float a, bool live
 			draw_rrect_outline(cx - h / 2 - 2, y - 2, h + 4, h + 4, h / 2 + 2, 1.5f, col_alpha(T.accent, a));
 		return live && tap(cx - h / 2 - 4, y - 4, h + 8, h + 8);
 	}
-	const char *t = STO.inst[i] ? _("Abrir") : _("Instalar");
+	bool up = STO.upd[i];
+	const char *t = up ? _("Actualizar") : STO.inst[i] ? _("Abrir") : _("Instalar");
 	float tw = text_width(t, TS_SUB) + 20;
 	if (tw > w) // (un idioma más largo: crece hacia el lado libre)
 		x -= right ? tw - w : 0, w = tw;
 	bool pr = live && touch_in(x, y, w, h);
-	draw_rrect(x, y, w, h, h / 2, col_alpha(pr ? col_lerp(T.surface2, T.text, 0.10f) : T.dark ? T.surface2 : col_hex(0xE9E9EF), a));
+	u32 bg = up ? (pr ? col_lerp(T.accent, 0xFF000000, 0.15f) : T.accent) // (actualizar: relleno, para que se vea)
+	            : pr ? col_lerp(T.surface2, T.text, 0.10f) : T.dark ? T.surface2 : col_hex(0xE9E9EF);
+	draw_rrect(x, y, w, h, h / 2, col_alpha(bg, a));
 	if (focus)
 		draw_rrect_outline(x - 2, y - 2, w + 4, h + 4, h / 2 + 2, 1.5f, col_alpha(T.accent, a));
-	text_draw_center(t, x + w / 2, y + (h - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(T.accent, a));
+	text_draw_center(t, x + w / 2, y + (h - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(up ? T.on_fill : T.accent, a));
 	return live && tap(x, y, w, h);
 }
 
@@ -21638,7 +21738,7 @@ static void st_list(float la, float ox, bool live)
 		const StApp *s = &STO.a[i];
 		float tw = bx - CX - 58;
 		text_draw_clip(s->name, CX + 52, y + 6, tw, TS_BODY, LA(T.text));
-		text_draw_clip(STO.inst[i] ? _("Instalada") : s->author, CX + 52, y + 23, tw, TS_SUB, LA(T.text3));
+		text_draw_clip(STO.upd[i] ? _("Actualización disponible") : STO.inst[i] ? _("Instalada") : s->author, CX + 52, y + 23, tw, TS_SUB, LA(STO.upd[i] ? T.accent : T.text3));
 		bool bt = st_btn(i, bx, by, BW, BHh, la, live && inview, false, true);
 		if (bt) {
 			l->sel = r;
