@@ -1,0 +1,174 @@
+{
+  "apps": [
+    {
+      "repo": "venomshine/Cloud3DS",
+      "nombre": "i3DS",
+      "autor": "VENOMSHiNE",
+      "seccion": "mias",
+      "idiomas": "ES · EN · JA",
+      "color": "#007aff",
+      "color2": "#5856d6",
+      "title_id": "000400000C13D500",
+      "descripcion": {
+        "es": "Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y listo, sin cables. Además trae Archivos, Títulos, Descargas, Música con SoundCloud, la Nube con OneDrive y esta tienda. En español, inglés y japonés.",
+        "en": "Manage your console's SD card from your phone or PC: scan a QR code and you're set, no cables. It also includes Files, Titles, Downloads, Music with SoundCloud, the Cloud with OneDrive and this store. In Spanish, English and Japanese.",
+        "ja": "スマホやPCから本体のSDカードを操作できます。QRコードを読み取るだけで、ケーブルは不要です。ファイル、タイトル、ダウンロード、SoundCloudの音楽、OneDriveのクラウド、そしてこのストアも入っています。日本語・英語・スペイン語に対応。"
+      },
+      "capturas": [
+        "https://raw.githubusercontent.com/venomshine/Cloud3DS/HEAD/docs/inicio.png",
+        "https://raw.githubusercontent.com/venomshine/Cloud3DS/HEAD/docs/conectar.png",
+        "https://raw.githubusercontent.com/venomshine/Cloud3DS/HEAD/docs/musica.png"
+      ]
+    },
+    {
+      "repo": "venomshine/RadioNeon",
+      "nombre": "RadioNeon",
+      "autor": "VENOMSHiNE",
+      "seccion": "mias",
+      "idiomas": "ES · EN · JA",
+      "color": "#ff2d55",
+      "color2": "#1c1c1e",
+      "descripcion": {
+        "es": "Convierte tu 3DS en una radio de música japonesa: J-POP, anime, city pop, eurobeat, J-rock, FM local de Japón y mucho más. Con un aspecto de HUD cyberpunk, fondo negro carbón y un solo color de acento a tu elección.",
+        "en": "Turns your 3DS into a Japanese music radio: J-POP, anime, city pop, eurobeat, J-rock, local Japanese FM and much more. With a cyberpunk HUD look, a charcoal-black background and a single accent color of your choice.",
+        "ja": "3DSを日本の音楽ラジオに。J-POP、アニソン、シティポップ、ユーロビート、J-ROCK、日本のローカルFMなどが聴けます。サイバーパンクなHUD風デザインに、チャコールブラックの背景と好きなアクセントカラーをひとつ。"
+      },
+      "capturas": [
+        "https://raw.githubusercontent.com/venomshine/RadioNeon/HEAD/docs/screenshots/02_on_air.png",
+        "https://raw.githubusercontent.com/venomshine/RadioNeon/HEAD/docs/screenshots/13_controls.png"
+      ]
+    },
+    {
+      "repo": "venomshine/Steam3DS",
+      "nombre": "Steam3DS",
+      "autor": "VENOMSHiNE",
+      "seccion": "mias",
+      "idiomas": "ES · EN · JA",
+      "color": "#1b2838",
+      "color2": "#66c0f4",
+      "descripcion": {
+        "es": "Steam en tu Nintendo 3DS. Explora la tienda, compra, regala y gestiona tu cuenta: biblioteca, amigos, perfil, notificaciones y las descargas de tu PC. Sin PC encendido y sin servidores intermedios. En español, inglés y japonés.",
+        "en": "Steam on your Nintendo 3DS. Browse the store, buy, gift and manage your account: library, friends, profile, notifications and your PC's downloads. No PC left on and no middleman servers. In Spanish, English and Japanese.",
+        "ja": "Nintendo 3DSでSteam。ストアを見て、購入やギフト、アカウント管理ができます。ライブラリ、フレンド、プロフィール、通知、PCのダウンロードまで。PCの電源も中継サーバーも不要。日本語・英語・スペイン語に対応。"
+      },
+      "capturas": [
+        "https://raw.githubusercontent.com/venomshine/Steam3DS/HEAD/docs/inicio.png",
+        "https://raw.githubusercontent.com/venomshine/Steam3DS/HEAD/docs/ficha.png",
+        "https://raw.githubusercontent.com/venomshine/Steam3DS/HEAD/docs/biblioteca.png"
+      ]
+    },
+    {
+      "repo": "venomshine/Gemi3DS",
+      "nombre": "Gemi3DS",
+      "autor": "VENOMSHiNE",
+      "seccion": "mias",
+      "idiomas": "ES · EN · JA",
+      "color": "#4285f4",
+      "color2": "#a142f4",
+      "descripcion": {
+        "es": "Gemini AI en tu Nintendo 3DS: respuestas en vivo, historial, cámara, notas de voz y vinculación por QR desde el teléfono. Homebrew no oficial en español, inglés y japonés.",
+        "en": "Gemini AI on your Nintendo 3DS: live answers, history, camera, voice notes and QR pairing from your phone. Unofficial homebrew in Spanish, English and Japanese.",
+        "ja": "Nintendo 3DSでGemini AI。リアルタイムの回答、履歴、カメラ、ボイスメモ、スマホからのQRペアリングに対応。日本語・英語・スペイン語の非公式homebrew。"
+      },
+      "capturas": [
+        "https://raw.githubusercontent.com/venomshine/Gemi3DS/HEAD/docs/home.png",
+        "https://raw.githubusercontent.com/venomshine/Gemi3DS/HEAD/docs/chat.png",
+        "https://raw.githubusercontent.com/venomshine/Gemi3DS/HEAD/docs/modelos.png"
+      ]
+    },
+    {
+      "repo": "affemitwaffe091/ani3ds",
+      "nombre": "ani3ds",
+      "autor": "affemitwaffe091",
+      "seccion": "recomendadas",
+      "color": "#af52de",
+      "color2": "#3a1d6e",
+      "descripcion": {
+        "es": "Mira anime en streaming con subtítulos desde la consola, sin PC. Tiene buscador, historial y retoma el episodio donde lo dejaste. Solo New 3DS.",
+        "en": "Stream anime with subtitles right on the console, no PC needed. It has search, history and picks up the episode where you left off. New 3DS only.",
+        "ja": "PCなしで、字幕付きのアニメを本体でストリーミング再生。検索や履歴があり、続きから再生できます。Newニンテンドー3DS専用。"
+      }
+    },
+    {
+      "repo": "erievs/FourthTube",
+      "nombre": "FourthTube",
+      "autor": "erievs",
+      "seccion": "recomendadas",
+      "color": "#ff3b30",
+      "color2": "#7a0f0a",
+      "descripcion": {
+        "es": "Cliente de YouTube basado en ThirdTube, con búsqueda, comentarios, subtítulos, directos y suscripciones locales. Necesita el volcado de firmware DSP.",
+        "en": "A YouTube client based on ThirdTube, with search, comments, captions, live streams and local subscriptions. Requires a DSP firmware dump.",
+        "ja": "ThirdTubeをもとにしたYouTubeクライアント。検索、コメント、字幕、ライブ配信、ローカルの登録チャンネルに対応。DSPファームウェアのダンプが必要です。"
+      }
+    },
+    {
+      "repo": "ohquebacan/spotibacan",
+      "nombre": "SpotiBacan",
+      "autor": "ohquebacan",
+      "seccion": "recomendadas",
+      "idiomas": "ES · EN",
+      "color": "#1db954",
+      "color2": "#0b3d1f",
+      "descripcion": {
+        "es": "Escucha tus listas y tus Me gusta de Spotify, descarga canciones para oírlas sin conexión, y tiene radio y letras. Pide Spotify Premium.",
+        "en": "Listen to your Spotify playlists and Liked Songs, download songs to play offline, plus radio and lyrics. Requires Spotify Premium.",
+        "ja": "Spotifyのプレイリストやお気に入りの曲を再生。曲をダウンロードしてオフラインでも聴けて、ラジオと歌詞にも対応。Spotify Premiumが必要です。"
+      }
+    },
+    {
+      "repo": "2b-zipper/TriCord",
+      "nombre": "TriCord",
+      "autor": "2b-zipper",
+      "seccion": "recomendadas",
+      "idiomas": "EN · JA · ES",
+      "color": "#5865f2",
+      "color2": "#23277a",
+      "descripcion": {
+        "es": "Discord en la 3DS: servidores, mensajes, emojis, reacciones y varias cuentas, con inicio de sesión por QR. Va mejor en New 3DS.",
+        "en": "Discord on the 3DS: servers, messages, emoji, reactions and multiple accounts, with QR code login. Works best on New 3DS.",
+        "ja": "3DSでDiscord。サーバー、メッセージ、絵文字、リアクション、複数アカウントに対応し、QRコードでログインできます。Newニンテンドー3DS推奨。"
+      }
+    },
+    {
+      "repo": "xPsycho999/Meteo3DS",
+      "nombre": "Meteo3DS",
+      "autor": "xPsycho999",
+      "seccion": "recomendadas",
+      "idiomas": "EN · DE",
+      "color": "#5ac8fa",
+      "color2": "#0a5bb5",
+      "descripcion": {
+        "es": "El tiempo por horas y a 7 días, con calidad del aire y polen, para hasta 6 ciudades.",
+        "en": "Hourly and 7-day weather, with air quality and pollen, for up to 6 cities.",
+        "ja": "1時間ごとと7日間の天気に、大気質と花粉情報も。最大6都市まで登録できます。"
+      }
+    },
+    {
+      "repo": "Gab2006/Papers-Please3ds",
+      "nombre": "Papers, Please 3DS",
+      "autor": "Gab2006",
+      "seccion": "recomendadas",
+      "color": "#a2845e",
+      "color2": "#3d3123",
+      "descripcion": {
+        "es": "Versión hecha por un fan desde cero, con los días de la historia y modos arcade.",
+        "en": "A fan-made version built from scratch, with the story days and arcade modes.",
+        "ja": "ファンがゼロから作ったバージョン。ストーリーの各日とアーケードモードを収録。"
+      }
+    },
+    {
+      "repo": "AleFunky/gd3ds",
+      "nombre": "Geometry Dash",
+      "autor": "AleFunky",
+      "seccion": "recomendadas",
+      "color": "#ffcc00",
+      "color2": "#34c759",
+      "descripcion": {
+        "es": "Port hecho por un fan, con los niveles principales, modo práctica, niveles propios desde la SD y 3D. Necesita el volcado de firmware DSP.",
+        "en": "A fan-made port with the main levels, practice mode, custom levels from the SD card and 3D. Requires a DSP firmware dump.",
+        "ja": "ファンによる移植版。メインレベル、練習モード、SDカードからのカスタムレベル、立体視に対応。DSPファームウェアのダンプが必要です。"
+      }
+    }
+  ]
+}
