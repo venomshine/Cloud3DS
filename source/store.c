@@ -466,7 +466,7 @@ static void do_load(bool force)
 			StApp *a = &W[n];
 			if (!parse_app(x, a, false))
 				continue;
-			if (!a->desc[0][0] && !a->desc[1][0] && !a->desc[2][0])
+			if (!a->desc[0][0] && !a->desc[1][0] && !a->desc[2][0] && strcasecmp(a->repo, "venomshine/Cloud3DS")) // (i3DS: sin la de GitHub)
 				read_desc(a);
 			read_release(a);
 			fetch_img(js(x, "icono"), a->icon, sizeof a->icon);
