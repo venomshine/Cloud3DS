@@ -2589,7 +2589,10 @@ static void dl_thread(void *arg)
 			run(&s);
 		dl_lowprio(false);
 		ins_fetch_set(false);
+		lock();
 		D.cur = 0;
+		D.pause = D.cancel = false; // (si no, una descarga cancelada cortaba todo lo demás que va por internet: Música, la tienda…)
+		unlock();
 		dl_retry_later(s.id);
 	}
 }
