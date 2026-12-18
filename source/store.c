@@ -21,6 +21,7 @@
 #include "dl.h"
 #include "fsx.h"
 #include "i18n.h"
+#include "titles.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -39,7 +40,7 @@
 #define MAX_IMG   (2 * 1024 * 1024)
 #define FRESH_S   (30 * 60)
 
-enum { CMD_NONE, CMD_LOAD, CMD_FORCE, CMD_QUIT };
+enum { CMD_NONE, CMD_LOAD, CMD_FORCE, CMD_TIDS, CMD_QUIT };
 
 static struct {
 	LightLock lock;
@@ -262,6 +263,7 @@ static bool parse_app(const cJSON *o, StApp *a, bool cache)
 	a->c1 = hexcol(js(o, "color2"), darker(a->c0));
 	const char *t = js(o, "title_id");
 	a->tid = t[0] ? strtoull(t, NULL, 16) : 0;
+	a->tid_given = a->tid != 0;
 	if (cache) {
 		util_strlcpy(a->icon, js(o, "_icono"), sizeof a->icon);
 		const cJSON *x, *sh = cJSON_GetObjectItemCaseSensitive(o, "_capturas");
@@ -283,6 +285,42 @@ static bool parse_app(const cJSON *o, StApp *a, bool cache)
 				a->shot[i][0] = 0;
 	}
 	return true;
+}
+
+/* las que no traen «title_id»: se buscan entre lo instalado por su nombre (el de la consola o el del repo) */
+static void match_tids(StApp *a, int n)
+{
+	bool need = false;
+	for (int i = 0; i < n; i++)
+		need |= !a[i].tid;
+	if (!need)
+		return;
+	TitleInfo *t = NULL;
+	int nt = titles_list(&t);
+	for (int i = 0; i < n; i++) {
+		const char *rn = strchr(a[i].repo, '/');
+		rn = rn ? rn + 1 : a[i].repo;
+		for (int k = 0; !a[i].tid && k < nt; k++)
+			if (!strcasecmp(t[k].title, a[i].name) || !strcasecmp(t[k].short_en, a[i].name) || !strcasecmp(t[k].short_en, rn) ||
+			    !strcasecmp(t[k].title, rn))
+				a[i].tid = t[k].tid;
+	}
+	free(t);
+}
+
+static void do_tids(void)
+{
+	LightLock_Lock(&S.lock);
+	int n = S.i.n;
+	memcpy(W, S.a, sizeof(StApp) * n);
+	LightLock_Unlock(&S.lock);
+	match_tids(W, n);
+	LightLock_Lock(&S.lock);
+	for (int i = 0; i < n && i < S.i.n; i++)
+		if (!strcmp(S.a[i].repo, W[i].repo))
+			S.a[i].tid = W[i].tid;
+	S.i.rev++;
+	LightLock_Unlock(&S.lock);
 }
 
 static void publish(int n, bool cached, u64 when)
@@ -330,6 +368,7 @@ static void cache_load(void)
 	if (n < ST_MAX && parse_app(x, &W[n], true))
 		n++;
 	cJSON_Delete(r);
+	match_tids(W, n);
 	publish(n, true, cJSON_IsNumber(t) ? (u64)t->valuedouble : 1);
 	set_state(STS_OK, NULL);
 }
@@ -355,7 +394,7 @@ static void cache_save(int n, u64 when)
 		cJSON_AddStringToObject(o, "color", col);
 		snprintf(col, sizeof col, "#%06lx", (unsigned long)a->c1);
 		cJSON_AddStringToObject(o, "color2", col);
-		if (a->tid)
+		if (a->tid && a->tid_given)
 			snprintf(tid, sizeof tid, "%016llX", (unsigned long long)a->tid);
 		cJSON_AddStringToObject(o, "title_id", tid);
 		cJSON_AddStringToObject(o, "_icono", a->icon);
@@ -447,6 +486,7 @@ static void do_load(bool force)
 	if (S.cmd == CMD_QUIT)
 		return;
 	cache_save(n, now);
+	match_tids(W, n);
 	publish(n, false, now ? now : 1);
 	set_state(STS_OK, NULL);
 }
@@ -462,7 +502,10 @@ static void st_thread(void *arg)
 		if (c == CMD_QUIT)
 			break;
 		S.cmd = CMD_NONE;
-		do_load(c == CMD_FORCE);
+		if (c == CMD_TIDS)
+			do_tids();
+		else
+			do_load(c == CMD_FORCE);
 	}
 }
 
@@ -480,6 +523,14 @@ void st_refresh(bool force)
 	if (!S.thr || S.cmd == CMD_QUIT || S.i.st == STS_LOADING)
 		return;
 	S.cmd = force ? CMD_FORCE : CMD_LOAD;
+	LightEvent_Signal(&S.ev);
+}
+
+void st_rematch(void)
+{
+	if (!S.thr || S.cmd != CMD_NONE || S.i.st == STS_LOADING)
+		return;
+	S.cmd = CMD_TIDS;
 	LightEvent_Signal(&S.ev);
 }
 

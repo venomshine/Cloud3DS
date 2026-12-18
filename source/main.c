@@ -21197,6 +21197,14 @@ static void st_check_installed(void)
 	if (DS.rev == seen_dl && STO.rev == STO.inst_rev)
 		return;
 	seen_dl = DS.rev, STO.inst_rev = STO.rev;
+	static u32 seen_done;
+	for (int k = 0; k < DS.n; k++) // una recién instalada desde aquí, sin title_id en la lista: se busca por su nombre
+		if (DS.it[k].st == DL_DONE && DS.it[k].id > seen_done)
+			for (int i = 0; i < STO.n; i++)
+				if (!STO.a[i].tid && STO.a[i].cia[0] && !strcmp(DS.it[k].url, STO.a[i].cia)) {
+					seen_done = DS.it[k].id;
+					st_rematch();
+				}
 	for (int i = 0; i < STO.n; i++) {
 		u64 tid = STO.a[i].tid;
 		AM_TitleEntry e;

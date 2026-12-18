@@ -27,6 +27,7 @@ typedef struct {
 	bool mine;            /* sección «mias» (si no, recomendada) */
 	u32  c0, c1;          /* su degradado (0xRRGGBB) */
 	u64  tid;             /* para saber si está instalada y abrirla (0: no se sabe) */
+	bool tid_given;       /* vino en la lista (si no, se buscó entre lo instalado por su nombre) */
 	char icon[256];       /* ruta en la SD del icono descargado (vacía: sin icono) */
 	char shot[ST_SHOTS][256];
 	/* de su última release */
@@ -48,6 +49,7 @@ typedef struct {
 
 void st_init(void);
 void st_refresh(bool force);  /* vuelve a leer la lista (sin force: solo si la copia tiene más de 30 min) */
+void st_rematch(void);        /* vuelve a buscar entre lo instalado las que no traen title_id (tras instalar una) */
 void st_get(StInfo *out);
 int  st_apps(StApp *out, int max);
 const char *st_desc(const StApp *a); /* en el idioma de la consola */
