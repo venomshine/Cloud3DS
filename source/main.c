@@ -8415,7 +8415,7 @@ static void cl_list(bool clip, bool *close)
 		} else {
 			int k = fp_upload(par);
 			char m[96];
-			snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Móvil y PC > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
+			snprintf(m, sizeof m, k == 1 ? _("Subiendo a OneDrive. Puedes seguir el progreso en Compartir > Actividad.") : _("Subiendo %d elementos a OneDrive"), k);
 			toast_icon(m, IC_UPLOAD, T.ok);
 		}
 	}
@@ -16713,7 +16713,7 @@ static void sh_consoles(void)
 	g_fa = f_stagger(SH.enter, SH.np + 1);
 	// debajo, cómo añadir otra
 	float hy = y0 + end + 10;
-	wrap_center(_("¿No aparece alguna? Abre i3DS en ella o añádela por su IP con «+» (la encontrarás en su app Móvil y PC)."), BOT_W / 2, hy, 270, TS_SUB, 3, FA(T.text3));
+	wrap_center(_("¿No aparece alguna? Abre i3DS en ella o añádela por su IP con «+» (la encontrarás en su app Compartir)."), BOT_W / 2, hy, 270, TS_SUB, 3, FA(T.text3));
 	g_fa = 1;
 	gfx_clip_off();
 	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A))
@@ -17356,7 +17356,7 @@ static void ox_top(void)
 		IconId ci[2] = {IC_WIFI, IC_3DS};
 		u32 cf[2] = {T.text2, T.text2}, cb[2] = {0, 0};
 		float cw = ox_chips(0, 0, ct, ci, cf, cb, 2, false, a);
-		OxH h = ox_head(124, 124, _("Otra 3DS"), _("Accede a su tarjeta SD"), _("En la otra consola, abre Móvil y PC y escanea su código, o selecciónala abajo."), T.text2, cw, 20, 196, 192, ox, a);
+		OxH h = ox_head(124, 124, _("Otra 3DS"), _("Accede a su tarjeta SD"), _("En la otra consola, abre Compartir y escanea su código, o selecciónala abajo."), T.text2, cw, 20, 196, 192, ox, a);
 		sh_console_tile(h.ix, h.iy, 124, a);
 		ox_chips(h.tx, h.y, ct, ci, cf, cb, 2, true, a);
 	} else if (OX.scr == OXS_PIN) { // las cuatro cajitas del PIN
@@ -17547,7 +17547,7 @@ static void ox_pick_screen(void)
 	float dx0, k0 = ox_row_in(0, &dx0), y0 = VIEW_Y - l->off;
 	float by;
 	if (!OX.na) {
-		ox_wait(_("Buscando consolas…"), _("¿No aparece? Abre Móvil y PC en ella y escanea su código."), false, true);
+		ox_wait(_("Buscando consolas…"), _("¿No aparece? Abre Compartir en ella y escanea su código."), false, true);
 		by = SCR_H - 44;
 	} else {
 		char cap[48];
@@ -17604,7 +17604,7 @@ static void ox_pick_screen(void)
 	if (f_btn(BOT_W / 2 - bw / 2 + dx, by, bw, 28, GLYPH_X, _("Escanear su QR"), 1, false))
 		qr = true;
 	if (OX.na)
-		text_draw_center_clip(_("¿No aparece? Abre Móvil y PC en ella y escanea su código."), BOT_W / 2 + dx, by + 36, BOT_W - 30, TS_SUB, FA(T.text3));
+		text_draw_center_clip(_("¿No aparece? Abre Compartir en ella y escanea su código."), BOT_W / 2 + dx, by + 36, BOT_W - 30, TS_SUB, FA(T.text3));
 	g_fa = 1;
 	gfx_clip_off();
 	if (qr)
@@ -17622,7 +17622,7 @@ static void ox_pin_screen(void)
 	}
 	float dx, k = ox_row_in(0, &dx);
 	g_fa = k;
-	text_draw_center_clip(_("Aparece en su app Móvil y PC"), BOT_W / 2 + dx, VIEW_Y + 8, BOT_W - 30, TS_SUB, FA(T.text3));
+	text_draw_center_clip(_("Aparece en su app Compartir"), BOT_W / 2 + dx, VIEW_Y + 8, BOT_W - 30, TS_SUB, FA(T.text3));
 	const float KW = 94, KH = 30, G = 6, SY = 38, x0 = (BOT_W - 3 * KW - 2 * G) / 2, y0 = VIEW_Y + 28;
 	const char *lab[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", _("Borrar"), "0", _("Entrar")};
 	int hit = -1;
@@ -18196,7 +18196,7 @@ static void ox_qr_bottom(void)
 		snprintf(e, sizeof e, _("No se pudo abrir la cámara (error %08lX). Ciérrala en otras aplicaciones y vuelve a intentarlo."), (unsigned long)err);
 		ox_wait(_("No se pudo abrir la cámara"), e, true, false);
 	} else
-		ox_wait(_("Apunta la cámara exterior"), _("al código que muestra Móvil y PC en la otra consola."), false, false);
+		ox_wait(_("Apunta la cámara exterior"), _("al código que muestra Compartir en la otra consola."), false, false);
 	g_kdown = 0;
 	g_touch.up = false;
 }
@@ -18753,7 +18753,7 @@ static void set_conn(bool live)
 	              .s = off ? _("Desactivado · La Nube sigue disponible") : _("Activado · Web y subidas disponibles"),
 	              .desc = off ? _("Sin servidor no están disponibles la web, i3ds.local, las subidas desde el PC ni la instalación remota. La Nube y las descargas funcionan con normalidad.")
 	                          : _("Con el servidor activo, el móvil o el PC acceden a la consola desde el navegador para ver, subir y descargar archivos e instalar CIA."),
-	              .st = off ? _("Desactivado consume menos batería. Se activa aquí o al abrir Móvil y PC.") : _("Si no lo usas, puedes desactivarlo para ahorrar batería.")};
+	              .st = off ? _("Desactivado consume menos batería. Se activa aquí o al abrir Compartir.") : _("Si no lo usas, puedes desactivarlo para ahorrar batería.")};
 	if (V.mdns && !(V.remote_ok & 1) && V.running)
 		util_strlcpy(s1, _("No se pudo activar en esta red"), sizeof s1);
 	else
@@ -18937,7 +18937,7 @@ static void set_share(bool live)
 	r[1] = (SRow){.cap = _("Otras consolas"), .kind = SG_NAV, .ic = IC_SHIELD, .t = _("De confianza"), .s = _("Sus solicitudes se envían sin confirmación"), .val = v1,
 	              .desc = _("Cuando una consola de confianza solicita una app, se envía sin pedir confirmación. Las demás requieren tu aprobación.")};
 	r[2] = (SRow){.kind = SG_NAV, .ic = IC_3DS, .t = _("Otras 3DS abiertas"), .s = _("Acceso sin PIN"), .val = v2,
-	              .desc = _("Las 3DS a las que ya accediste desde Móvil y PC. Mientras estén en esta lista, podrás acceder sin introducir su PIN ni escanear su QR.")};
+	              .desc = _("Las 3DS a las que ya accediste desde Compartir. Mientras estén en esta lista, podrás acceder sin introducir su PIN ni escanear su QR.")};
 	int h = srows(r, 3, live);
 	if (h == 0)
 		set_open(PAGE_SHAPPS, 0);
@@ -19023,7 +19023,7 @@ static void set_others(bool live)
 	int n = SV.nsess;
 	if (!n) {
 		g_fa = f_stagger(SV.enter, 0);
-		empty_state(IC_3DS, _("Ninguna 3DS abierta"), _("Cuando accedas a otra 3DS desde Móvil y PC, aparecerá aquí y la próxima vez podrás acceder sin PIN."));
+		empty_state(IC_3DS, _("Ninguna 3DS abierta"), _("Cuando accedas a otra 3DS desde Compartir, aparecerá aquí y la próxima vez podrás acceder sin PIN."));
 		g_fa = 1;
 		return;
 	}
@@ -20310,7 +20310,7 @@ static void hm_strip(bool modal)
 		open_app = kd == XF_FETCH ? AP_DL : kd == XF_UPLOAD || kd == XF_DOWNLOAD ? AP_CONNECT : kd == XF_INSTALL ? -2 : AP_FILES;
 	} else { // nada en marcha: la SD y, cada 6 s, un consejo
 		static const char *const TIPS[] = {N_("Consejo: con la tapa cerrada, L y R pausan o cambian la música"), N_("Consejo: en Música, el Circle Pad de lado recorre la canción"),
-		                                   N_("Consejo: escanea el QR de Móvil y PC con el móvil para ver tu tarjeta SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación")};
+		                                   N_("Consejo: escanea el QR de Compartir con el móvil para ver tu tarjeta SD"), N_("Consejo: SELECT vuelve al inicio desde cualquier aplicación")};
 		int slot = (int)(util_ms() / 6000);
 		u64 fr = 0, tot = 0;
 		bool sp = sd_space(&fr, &tot) && tot;
@@ -20698,7 +20698,7 @@ static void hi_send_open(const char *url)
 {
 	int idx[MAX_DEVICES];
 	if (!device_order(idx)) {
-		dialog_open(DLG_NODEV, _("No hay ningún móvil vinculado"), _("Vincúlalo en Móvil y PC escaneando el código QR."), _("Ir a Móvil y PC"), false);
+		dialog_open(DLG_NODEV, _("No hay ningún móvil vinculado"), _("Vincúlalo en Compartir escaneando el código QR."), _("Ir a Compartir"), false);
 		return;
 	}
 	util_strlcpy(HI.send_url, url, sizeof HI.send_url);
@@ -22027,7 +22027,7 @@ static const char *ap_name(int i)
 	switch (i) {
 	case AP_FILES: return _("Archivos");
 	case AP_TITLES: return _("Juegos");
-	case AP_CONNECT: return _("Móvil y PC");
+	case AP_CONNECT: return _("Compartir");
 	case AP_DL: return _("Descargas");
 	case AP_CLOUD: return _("Nube");
 	case AP_HIST: return _("Enlaces");
@@ -25303,7 +25303,7 @@ static int nt_app(int src)
 	switch (src) {
 	case NA_DL: return AP_DL;
 	case NA_TITLES: return AP_TITLES;
-	case NA_SHARE: return AP_CONNECT; // (otra 3DS se abre desde Móvil y PC)
+	case NA_SHARE: return AP_CONNECT; // (otra 3DS se abre desde Compartir)
 	case NA_CLOUD: return AP_CLOUD;
 	case NA_MUSIC: return AP_MUSIC;
 	default: return AP_SETTINGS;
@@ -27197,7 +27197,7 @@ static void update(void)
 	if (SH.want_ip) { // Compartir: añadir una consola por su IP
 		SH.want_ip = false;
 		char ip[32];
-		if (kb_input(_("IP de la otra consola (se muestra en su app Móvil y PC)"), "192.168.", ip, sizeof ip, false, false) && ip[0]) {
+		if (kb_input(_("IP de la otra consola (se muestra en su app Compartir)"), "192.168.", ip, sizeof ip, false, false) && ip[0]) {
 			if (share_add_ip(ip))
 				toast_icon(_("Conectando con esa IP…"), IC_DEVICES, T.accent);
 			else
