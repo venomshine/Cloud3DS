@@ -1,5 +1,5 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
+ * Cloud3DS
  * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales

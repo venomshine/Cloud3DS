@@ -1,5 +1,5 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
+ * Cloud3DS
  * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
@@ -1735,7 +1735,7 @@ static void mini_body(float a)
 		float cy = y + h / 2 - 18;
 		draw_halo_col(TOP_W / 2, cy, 64, col_alpha(T.text, 0.10f * a));
 		draw_mark(TOP_W / 2, cy, 40, a);
-		text_draw_center(_("Tu nube está lista"), TOP_W / 2, cy + 28, TS_BODY, col_alpha(T.text2, a));
+		text_draw_center(_("Todo listo para conectar"), TOP_W / 2, cy + 28, TS_BODY, col_alpha(T.text2, a));
 		text_draw_center(_("SELECT vuelve al inicio"), TOP_W / 2, cy + 48, TS_SUB, col_alpha(T.text3, a));
 		return;
 	}
@@ -1872,7 +1872,6 @@ static void splash_top(float alpha)
 	float ta = clampf((t - 0.5f) / 0.5f, 0, 1) * alpha;
 	float tw = text_width(APP_NAME, 1.1f);
 	text_draw(APP_NAME, CX - tw / 2, 150 + (mv ? (1 - ta) * 10 : 0), 1.1f, col_alpha(T.text, ta));
-	text_draw_center(_("Tu nube local"), CX, 190, 0.5f, col_alpha(T.text3, ta));
 }
 
 static void splash_bot(float alpha)
@@ -26359,7 +26358,7 @@ static void exit_text(char *msg, size_t n, bool *danger)
 			x = &V.xfers[i];
 	*danger = cnt > 0;
 	if (!cnt) {
-		util_strlcpy(msg, _("Tu nube dejará de estar disponible en el móvil y en el PC hasta que vuelvas a abrir i3DS."), n);
+		util_strlcpy(msg, _("El móvil y el PC no podrán conectarse hasta que vuelvas a abrir i3DS."), n);
 		return;
 	}
 	char name[64];
