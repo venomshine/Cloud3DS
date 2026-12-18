@@ -267,6 +267,16 @@ void event_add(EventKind k, const char *name, const char *device, u64 size)
 	G.dirty_cfg = true;
 }
 
+void event_set_path(const char *path)
+{
+	if (!G.hist_n || !path)
+		return;
+	if (!strncmp(path, "sdmc:", 5))
+		path += 5;
+	util_strlcpy(G.hist[G.hist_head].path, path, sizeof G.hist[G.hist_head].path);
+	G.dirty_cfg = true;
+}
+
 const Event *event_at(int i)
 {
 	if (i < 0 || i >= G.hist_n)
@@ -470,6 +480,7 @@ void config_load(void)
 	{
 		event_add((EventKind)jnum(e, "k", 0), jstr(e, "n"), jstr(e, "d"), (u64)jnum(e, "s", 0));
 		G.hist[G.hist_head].when = (u64)jnum(e, "t", 0);
+		util_strlcpy(G.hist[G.hist_head].path, jstr(e, "p"), sizeof G.hist[G.hist_head].path);
 	}
 	G.dirty_cfg = !keep; /* config antigua sin PIN: se guarda el de ahora */
 	cJSON_Delete(r);
@@ -544,6 +555,8 @@ void config_save(void)
 		cJSON_AddNumberToObject(o, "s", (double)e->size);
 		cJSON_AddStringToObject(o, "n", e->name);
 		cJSON_AddStringToObject(o, "d", e->device);
+		if (e->path[0])
+			cJSON_AddStringToObject(o, "p", e->path);
 		cJSON_AddItemToArray(hist, o);
 	}
 	char *txt = cJSON_PrintUnformatted(r);

@@ -2471,6 +2471,7 @@ static void run(DlItem *s)
 			xs = XS_DONE;
 			state_lock();
 			event_add(EV_FETCH, nm, s->host, got);
+			event_set_path(s->path);
 			state_unlock();
 			if (!s->fixed_name) // el historial de descargas (los enlaces de la Nube caducan: no se guardan)
 				hist_add(s->url, nm, s->host, got, false);

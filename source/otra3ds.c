@@ -1158,11 +1158,16 @@ static void xfer_thread(void *arg)
 	lock();
 	int st = O.x.st;
 	u64 total = O.x.total;
+	char where[sizeof O.x.where];
+	util_strlcpy(where, O.x.where, sizeof where);
 	unlock();
 	state_lock();
 	xfer_end(act_xid, st == OTX_DONE ? XS_DONE : st == OTX_CANCELED ? XS_CANCELED : XS_FAILED);
-	if (st == OTX_DONE)
+	if (st == OTX_DONE) {
 		event_add(push ? EV_DOWNLOAD : EV_UPLOAD, what, who, total);
+		if (!push)
+			event_set_path(where);
+	}
 	else if (st != OTX_CANCELED)
 		event_add(EV_UPLOAD_FAIL, what, who, total);
 	state_unlock();

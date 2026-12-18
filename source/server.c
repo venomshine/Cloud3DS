@@ -2696,7 +2696,7 @@ static void upload_finish(Conn *c)
 	u64 ms = x ? x->t_end - x->t_start : 0;
 	event_add(err ? EV_UPLOAD_FAIL : c->u_edit ? EV_EDIT : EV_UPLOAD, c->u_name, d ? d->name : "", c->u_total);
 	if (!err)
-		G.stat_up += c->u_total;
+		event_set_path(c->u_final), G.stat_up += c->u_total;
 	state_unlock();
 	c->xid = 0;
 	util_log("upload %s: %s %llu B en %llu ms", err ? "ERROR" : "ok", c->u_final,

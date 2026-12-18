@@ -667,7 +667,7 @@ static void do_req(int peer, int item)
 		return;
 	set_item_st(peer, item, SHR_WAIT);
 	bool cia = it.kind == SK_CIA || it.kind == SK_TITLE;
-	u32 hid = hist_add(p.id, false, SH_APP, it.name[0] ? it.name : "app", 1, 0, it.size, HS_RUN, cia ? DL_DIR : "/3ds");
+	u32 hid = hist_add(p.id, false, SH_APP, it.name[0] ? it.name : "app", 1, 0, it.size, HS_RUN, DL_DIR);
 	char q[96];
 	snprintf(q, sizeof q, "t=%s&i=%d", p.tok_out, item);
 	Mem m = {NULL, 0, 4096};
@@ -704,7 +704,7 @@ static void do_req(int peer, int item)
 		hist_set(hid, v == 2 ? HS_REFUSED : HS_FAIL, NULL);
 		return;
 	}
-	// aceptado: se baja como cualquier descarga (un .3dsx, a /3ds; un CIA, a /Downloads y a instalar)
+	// aceptado: se baja como cualquier descarga, a /Downloads (un CIA, además, a instalar)
 	char url[400];
 	struct in_addr ia = {p.ip};
 	snprintf(url, sizeof url, "http://%s:%d/api/share/file?t=%s&rid=%d", inet_ntoa(ia), p.port ? p.port : 80, p.tok_out, rid);
@@ -713,7 +713,7 @@ static void do_req(int peer, int item)
 	for (char *c = fname; *c; c++)
 		if (strchr("\\/:*?\"<>|", *c))
 			*c = '_';
-	const char *dir = cia ? DL_DIR : "/3ds";
+	const char *dir = DL_DIR;
 	fsx_mkdirs(dir);
 	u32 did = 0;
 	if (dl_add(url, dir, "", cia ? DLA_INSTALL : DLA_NONE, p.name, &did) == 0) {
@@ -2084,7 +2084,7 @@ static void rv_run(int rid)
 	lock();
 	RV.x.files = nf, RV.x.total = need;
 	unlock();
-	// cada uno, a /i3DS/Recibidos (con sus carpetas); lo de arriba, con otro nombre si ya hay uno igual
+	// cada uno, a /Downloads (con sus carpetas); lo de arriba, con otro nombre si ya hay uno igual
 	char (*tops)[2][128] = good ? calloc(nf, sizeof *tops) : NULL;
 	int ntop = 0;
 	if (good && !tops)
@@ -2160,6 +2160,13 @@ static void rv_run(int rid)
 		util_strlcpy(where, SHARE_RECV_DIR, sizeof where);
 	free(tops);
 	cJSON_Delete(j);
+	if (st == SF_DONE) { // en la actividad de Compartir, como lo recibido del móvil o del PC (con dónde quedó)
+		const char *b = strrchr(where, '/');
+		state_lock();
+		event_add(EV_UPLOAD, ntop == 1 && b ? b + 1 : RV.x.first, p.name, RV.x.total);
+		event_set_path(where);
+		state_unlock();
+	}
 	lock();
 	RV.x.st = st;
 	Req *rq = find_req(rid);

@@ -13,7 +13,7 @@
 /* Conectar → otra 3DS: entrar en la SD de otra consola de la misma Wi-Fi, como lo hace el móvil o el PC.
  * - Se entra con su PIN (o con la clave de su código QR) por su servidor web, igual que un navegador: la otra consola
  *   la ve en Dispositivos. La sesión se guarda: la próxima vez ya no pide el PIN.
- * - Se ve su SD carpeta a carpeta; lo elegido se trae a /i3DS/Recibidos (con sus carpetas) y lo de esta SD se le
+ * - Se ve su SD carpeta a carpeta; lo elegido se trae a /Downloads (con sus carpetas) y lo de esta SD se le
  *   envía a la carpeta que se esté viendo. Una cosa cada vez; mientras tanto se puede seguir mirando. */
 
 /* la conexión */
@@ -65,4 +65,4 @@ void ot_xfer(OtXfer *out);
 void ot_cancel(void);
 void ot_clear(void);
 
-#define OT_RECV_DIR "/i3DS/Recibidos"
+#define OT_RECV_DIR DL_DIR /* lo recibido, todo en /Downloads */

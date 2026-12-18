@@ -60,6 +60,7 @@ typedef struct {
 	u64 size;
 	char name[128];
 	char device[48];
+	char path[256]; /* (lo recibido) dónde quedó en la SD, para abrirlo o instalarlo desde Compartir */
 } Event;
 
 enum { NAME_AUTO, NAME_FOUND, NAME_CUSTOM };
@@ -166,6 +167,7 @@ void   xfer_end(int id, XferState st);
 Xfer  *xfer_get(int id);
 int    xfer_active(void);
 void   event_add(EventKind k, const char *name, const char *device, u64 size);
+void   event_set_path(const char *path); /* al último añadido: dónde quedó (con o sin «sdmc:») */
 const Event *event_at(int i); /* 0 = más reciente */
 void   pin_regen(void);           /* PIN y QR nuevos al azar */
 bool   pin_set(const char *pin);   /* PIN elegido (4 cifras) y QR nuevo */

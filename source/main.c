@@ -3856,6 +3856,60 @@ static void conn_badge(float cx, float cy, IconId ic)
 }
 
 // Conectar → Actividad: lo que está en marcha arriba y, debajo, lo de cada día (HOY, AYER…), cada grupo en su tarjeta
+static void sh_open_in_files(const char *path);
+static void f_install_cia(const char *full);
+// lo recibido, en la actividad de Compartir: tocarlo abre sus opciones (instalar un CIA o abrirlo en Archivos)
+static struct {
+	bool open, just;
+	float anim;
+	int sel;
+	char path[256], name[128];
+} AVS;
+
+static bool avs_cia(void)
+{
+	size_t l = strlen(AVS.path);
+	return (l > 4 && !strcasecmp(AVS.path + l - 4, ".cia")) || (l > 5 && !strcasecmp(AVS.path + l - 5, ".zcia"));
+}
+
+static void avs_open(const Event *e)
+{
+	bool dir;
+	u64 sz;
+	if (!e->path[0])
+		return;
+	if (fsx_stat(e->path, &dir, &sz) != 0) {
+		toast_icon(_("El archivo ya no está en la tarjeta SD."), IC_INFO, T.warn);
+		return;
+	}
+	util_strlcpy(AVS.path, e->path, sizeof AVS.path);
+	util_strlcpy(AVS.name, e->name, sizeof AVS.name);
+	AVS.open = AVS.just = true, AVS.sel = 0;
+	sfx_play(SFX_MOVE);
+}
+
+static void avs_draw(void)
+{
+	IconId ic[2];
+	const char *lab[2];
+	u32 col[2];
+	int n = 0, inst = -1;
+	if (avs_cia())
+		inst = n, ic[n] = IC_DOWNLOAD, lab[n] = _("Instalar"), col[n++] = T.ok;
+	int open = n;
+	ic[n] = IC_FOLDER, lab[n] = _("Abrir en Archivos"), col[n++] = T.text;
+	int r = sheet_list(&AVS.open, &AVS.just, &AVS.anim, &AVS.sel, AVS.name, ic, lab, col, n);
+	if (r < 0)
+		return;
+	AVS.open = false;
+	char p[256];
+	util_strlcpy(p, AVS.path, sizeof p);
+	if (r == inst)
+		f_install_cia(p);
+	else if (r == open)
+		sh_open_in_files(p);
+}
+
 static void conn_activity(void)
 {
 	if ((g_kdown & KEY_B) && !g_dialog.open) { // en la raíz de la aplicación: al inicio
@@ -3922,6 +3976,8 @@ static void conn_activity(void)
 				l->target = ry[l->sel] + rh[l->sel] + 4 - vh;
 		}
 	}
+	if (U.buttons && !g_dialog.open && (g_kdown & KEY_A) && l->sel >= nx && l->sel < n) // A: lo recibido, sus opciones
+		avs_open(ev(l->sel - nx)), g_kdown &= ~KEY_A;
 	l->target = clampf(l->target, 0, max);
 	l->off = approach(l->off, l->target, 18);
 	const char *gn[5] = {_("EN CURSO"), _("HOY"), _("AYER"), _("ESTA SEMANA"), _("ANTES")};
@@ -3975,6 +4031,8 @@ static void conn_activity(void)
 			continue;
 		}
 		const Event *e = ev(r - nx);
+		if (e->path[0] && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && tap(CX, y, CW, h)) // lo recibido: sus opciones
+			l->sel = r, avs_open(e);
 		char title[128], sub[140], when[48];
 		IconId ic = IC_INFO;
 		u32 col = T.accent;
@@ -14545,6 +14603,40 @@ static void ty_draw(void)
 	g_touch.up = false;
 }
 
+// instalar un CIA de la SD elegido aquí mismo (desde Archivos o desde la actividad de Compartir)
+static void f_install_cia(const char *full)
+{
+	char err[24] = "";
+	int id = strlen(full) < 256 ? ins_request(full, G.console, false, err, sizeof err) : -1;
+	if (id < 0) {
+		toast_icon(!strcmp(err, "system_title") ? _("Por seguridad, no se instalan títulos del sistema") : !strcmp(err, "already") ? _("Ya está pendiente de instalación en la consola")
+		                                                                                                  : _("La consola no reconoce este CIA"),
+		           IC_CLOSE, T.danger);
+		return;
+	}
+	// elegido aquí mismo: no hace falta la tarjeta de confirmación, salvo que no se pueda
+	InsReq r;
+	ins_peek(full, &r);
+	if (r.self && !(r.inst_ver >= 0 && r.inst_ver > r.ver)) { // i3DS: con el actualizador
+		ins_decide(id, INS_KEEP);
+		UL.n = 1;
+		util_strlcpy(UL.f[0].path, full, sizeof UL.f[0].path);
+		ins_ver_text(r.ver, UL.f[0].ver, sizeof UL.f[0].ver);
+		char msg[400];
+		snprintf(msg, sizeof msg, _("Se instalará i3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[0].ver, full);
+		U.dlg_arg = 0;
+		dialog_open(DLG_UPDFILE, _("¿Actualizar desde la SD?"), msg, _("Actualizar"), false);
+		return;
+	}
+	if (r.inst_ver >= 0 && r.inst_ver > r.ver) {
+		ins_decide(id, INS_KEEP);
+		toast_icon(_("Ya hay una versión más reciente instalada"), IC_INFO, T.warn);
+		return;
+	}
+	ins_decide(id, INS_ACCEPT);
+	toast_icon(_("Instalando…"), IC_DOWNLOAD, T.ok);
+}
+
 static void fa_run(int a)
 {
 	const FEnt *e = &F.e[FM.idx];
@@ -14608,35 +14700,7 @@ static void fa_run(int a)
 		vw_close();
 	}
 	if (a == FA_INSTALL) {
-		char err[24] = "";
-		int id = strlen(full) < 256 ? ins_request(full, G.console, false, err, sizeof err) : -1;
-		if (id < 0) {
-			toast_icon(!strcmp(err, "system_title") ? _("Por seguridad, no se instalan títulos del sistema") : !strcmp(err, "already") ? _("Ya está pendiente de instalación en la consola")
-			                                                                                                  : _("La consola no reconoce este CIA"),
-			           IC_CLOSE, T.danger);
-			return;
-		}
-		// elegido aquí mismo: no hace falta la tarjeta de confirmación, salvo que no se pueda
-		InsReq r;
-		ins_peek(full, &r);
-		if (r.self && !(r.inst_ver >= 0 && r.inst_ver > r.ver)) { // i3DS: con el actualizador
-			ins_decide(id, INS_KEEP);
-			UL.n = 1;
-			util_strlcpy(UL.f[0].path, full, sizeof UL.f[0].path);
-			ins_ver_text(r.ver, UL.f[0].ver, sizeof UL.f[0].ver);
-			char msg[400];
-			snprintf(msg, sizeof msg, _("Se instalará i3DS v%s desde %s. No apagues la consola durante el proceso."), UL.f[0].ver, full);
-			U.dlg_arg = 0;
-			dialog_open(DLG_UPDFILE, _("¿Actualizar desde la SD?"), msg, _("Actualizar"), false);
-			return;
-		}
-		if (r.inst_ver >= 0 && r.inst_ver > r.ver) {
-			ins_decide(id, INS_KEEP);
-			toast_icon(_("Ya hay una versión más reciente instalada"), IC_INFO, T.warn);
-			return;
-		}
-		ins_decide(id, INS_ACCEPT);
-		toast_icon(_("Instalando…"), IC_DOWNLOAD, T.ok);
+		f_install_cia(full);
 	} else if (a == FA_RENAME) {
 		U.want_frename = true;
 	} else if (a == FA_DELETE) {
@@ -16294,7 +16358,7 @@ static const char *sh_st_short(const ShareItem *it, u32 *col)
 	case SHR_DOWNLOADING: return _("Recibiendo");
 	case SHR_ASK: return _("Recibida");
 	case SHR_INSTALLING: return _("Instalando…");
-	case SHR_DONE: *col = T.ok; return it->kind == SK_3DSX ? _("Guardada en /3ds") : _("Instalada");
+	case SHR_DONE: *col = T.ok; return it->kind == SK_3DSX ? _("Guardada en /Downloads") : _("Instalada");
 	case SHR_KEPT: return _("Guardada en /Downloads");
 	case SHR_CANCELED: return _("Cancelada");
 	case SHR_INSTFAIL: *col = T.danger; return _("No se pudo instalar");
@@ -16337,7 +16401,7 @@ static void sh_top_app(int i, bool mine)
 		        NULL, NULL, 0, a);
 	else if (st) {
 		bool run = it->st == SHR_WAIT || it->st == SHR_PREP || it->st == SHR_DOWNLOADING;
-		sh_cols(_("Estado"), st, sc, run ? _("Al terminar") : _("Al pulsar A"), run ? (it->kind == SK_3DSX ? _("Se guarda en /3ds") : _("Podrás instalarla")) : _("Se volverá a solicitar"),
+		sh_cols(_("Estado"), st, sc, run ? _("Al terminar") : _("Al pulsar A"), run ? (it->kind == SK_3DSX ? _("Se guarda en /Downloads") : _("Podrás instalarla")) : _("Se volverá a solicitar"),
 		        T.text, NULL, NULL, 0, a);
 	} else
 		sh_cols(_("Tipo"), sh_kind_word(it), T.text, _("Al pulsar A"), _("Se solicitará"), T.text, NULL, NULL, 0, a);
@@ -16575,10 +16639,10 @@ static void sh_kind_text(const ShareItem *it, char *out, size_t n)
 	switch (it->st) {
 	case SHR_WAIT: st = _("Solicitud enviada. Pendiente de aceptación."); break;
 	case SHR_PREP: st = _("Solicitud aceptada. La otra consola está preparando el instalador."); break;
-	case SHR_DOWNLOADING: st = it->kind == SK_3DSX ? _("Recibiendo. Se guardará en /3ds.") : _("Recibiendo. Al terminar, podrás instalarla."); break;
+	case SHR_DOWNLOADING: st = it->kind == SK_3DSX ? _("Recibiendo. Se guardará en /Downloads.") : _("Recibiendo. Al terminar, podrás instalarla."); break;
 	case SHR_ASK: st = _("Recibida. Elige si instalarla."); break;
 	case SHR_INSTALLING: st = _("Instalando…"); break;
-	case SHR_DONE: st = it->kind == SK_3DSX ? _("Recibida y guardada en /3ds.") : _("Instalada correctamente."); break;
+	case SHR_DONE: st = it->kind == SK_3DSX ? _("Recibida y guardada en /Downloads.") : _("Instalada correctamente."); break;
 	case SHR_INSTFAIL: st = _("Recibida, pero no se pudo instalar. El archivo está en /Downloads."); break;
 	case SHR_KEPT: st = _("Recibida y guardada en /Downloads sin instalar."); break;
 	case SHR_CANCELED: st = _("Recepción cancelada."); break;
@@ -17185,7 +17249,7 @@ static void sh_files(void)
 // ---------------------------------------------------------------- Conectar: abrir otra 3DS
 // La tarjeta SD de otra consola con i3DS en la misma Wi-Fi, desde Conectar (el botón con el logo):
 // se elige en la lista de su Wi-Fi (o se escanea su código QR, que no pide PIN), se entra con su PIN y
-// se ve su SD como en Archivos. Lo elegido se trae a /i3DS/Recibidos; con «Enviar aquí», lo de esta SD
+// se ve su SD como en Archivos. Lo elegido se trae a /Downloads; con «Enviar aquí», lo de esta SD
 // va a la carpeta suya que se está viendo. Cada pantalla entra deslizándose y con un fundido.
 enum { OXS_PICK, OXS_PIN, OXS_JOIN, OXS_SD, OXS_PUSH, OXS_LOST };
 #define OX_LS  600 /* lo que se enseña de una carpeta */
@@ -19726,7 +19790,7 @@ static void sh_history(void)
 		l->sel = menu, sh_menu(2, menu);
 }
 
-// abrir en Archivos algo recibido: su carpeta, con él elegido (la de Recibidos, por dentro)
+// abrir en Archivos algo recibido: su carpeta, con él elegido (la de /Downloads, por dentro)
 static void sh_open_in_files(const char *path)
 {
 	char dir[256], nm[256] = "";
@@ -22271,7 +22335,7 @@ static void hm_show(void)
 	hm_load();
 	// las hojas abiertas en una aplicación se cierran: si no, al abrir otra seguirían tapando su entrada sin verse
 	HB.focus = -1;
-	XS.open = QA.open = DVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = SXP.open = TS.open = HS.open = ZS.open = DS.open = TT.open = TT.rs_open = false;
+	XS.open = QA.open = DVS.open = AVS.open = UL.open = FM.open = PM.open = TY.open = VS.open = MA.open = MC.open = SXP.open = TS.open = HS.open = ZS.open = DS.open = TT.open = TT.rs_open = false;
 	HM.open = true;
 	HM.fade = 0;
 	HM.page_pos = HM.sel / hm_per_page();
@@ -26358,7 +26422,7 @@ static void draw_bottom(void)
 	u32 kd = g_kdown, kr = g_krepeat;
 	Touch tc = g_touch;
 	bool viewer = U.tab == TAB_FILES && VW.kind;
-	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || sx_is_open() || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
+	bool overlay = QA.open || DVS.open || AVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || sx_is_open() || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
 	mu_inset_step(!overlay && !g_dialog.open && mu_bar_shown());
 	bool mn = mn_begin(!overlay && !g_dialog.open && U.app >= 0 && U.app < AP_N);
 	if (hm_is_open()) { // (minimizada: el inicio)
@@ -26429,6 +26493,8 @@ static void draw_bottom(void)
 	ds_draw();
 	if (U.tab == TAB_DEVICES)
 		dvs_draw();
+	if (U.app == AP_CONNECT && U.tab == TAB_ACTIVITY)
+		avs_draw();
 	if (U.tab == TAB_SETTINGS)
 		ul_draw();
 	music_sheet();

@@ -16,9 +16,9 @@
  * - Se ofrecen las apps homebrew instaladas: al aceptar un pedido, se arma su instalador (CIA) a partir de lo instalado
  *   (ciabuild.c) y se envía. Nada del sistema, de cartucho ni de la eShop: se vuelve a comprobar justo antes de enviar.
  * - Cada pedido lo acepta quien lo da, salvo que tenga a quien lo pide como «de confianza».
- * - Lo recibido se baja con el gestor de descargas, a /Downloads, y se instala.
+ * - Lo recibido se baja con el gestor de descargas, a /Downloads (también los .3dsx), y un CIA se instala.
  * - También se pueden enviar archivos y carpetas a una consola vinculada: la otra lo acepta (siempre se le pregunta)
- *   y se los baja, uno a uno, a /i3DS/Recibidos. Se envía un lote cada vez.
+ *   y se los baja, uno a uno, a /Downloads. Se envía un lote cada vez.
  * - Lo pasado con cada consola queda en su historial (apps y archivos, en las dos direcciones). */
 
 #define SHARE_PORT 47331
@@ -77,7 +77,7 @@ typedef struct {
 	u32  rev;         /* cambia cuando empieza otro */
 } ShareXfer;
 
-#define SHARE_RECV_DIR "/i3DS/Recibidos"
+#define SHARE_RECV_DIR DL_DIR /* lo recibido, todo en /Downloads */
 
 /* historial: lo pasado con cada consola */
 enum { SH_APP, SH_FILES };
