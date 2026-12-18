@@ -149,15 +149,15 @@ static void exefs_icon(FILE *f, u64 co, InsReq *r)
 	u8 *b = malloc(0x36C0);
 	if (!b)
 		return;
-	fseek(f, (long)co, SEEK_SET);
+	fseeko(f, (off_t)co, SEEK_SET);
 	if (fread(b, 1, 0x200, f) == 0x200 && !memcmp(b + 0x100, "NCCH", 4) && (b[0x18F] & 0x04) && rd32le(b + 0x1A0)) {
 		u64 eo = co + (u64)rd32le(b + 0x1A0) * 0x200;
-		fseek(f, (long)eo, SEEK_SET);
+		fseeko(f, (off_t)eo, SEEK_SET);
 		if (fread(b, 1, 0x200, f) == 0x200)
 			for (int i = 0; i < 10; i++) {
 				const u8 *e = b + i * 16;
 				if (!memcmp(e, "icon", 5) && rd32le(e + 12) >= 0x36C0) {
-					fseek(f, (long)(eo + 0x200 + rd32le(e + 8)), SEEK_SET);
+					fseeko(f, (off_t)(eo + 0x200 + rd32le(e + 8)), SEEK_SET);
 					if (fread(b, 1, 0x36C0, f) == 0x36C0 && !memcmp(b, "SMDH", 4))
 						smdh_fill(b, r);
 					break;
@@ -180,19 +180,19 @@ static bool cia_info(const char *path, InsReq *r)
 	bool ok = fread(h, 1, sizeof h, f) == sizeof h;
 	u32 hs = rd32le(h), cs = rd32le(h + 8), tk = rd32le(h + 0xC), tmd = rd32le(h + 0x10), meta = rd32le(h + 0x14);
 	u64 content = rd64le(h + 0x18);
-	fseek(f, 0, SEEK_END);
-	r->size = (u64)ftell(f);
+	fseeko(f, 0, SEEK_END);
+	r->size = (u64)ftello(f);
 	if (ok && hs == 0x2020 && tmd >= 0x200) {
 		u64 to = al64(hs) + al64(cs) + al64(tk);
 		u8 t[0x300];
-		fseek(f, (long)to, SEEK_SET);
+		fseeko(f, (off_t)to, SEEK_SET);
 		if (fread(t, 1, sizeof t, f) == sizeof t && !tmd_fill(t, r))
 			ok = false;
 		if (ok && meta >= 0x400 + 0x36C0) {
 			u64 mo = to + al64(tmd) + al64(content);
 			u8 *smdh = malloc(0x36C0);
 			if (smdh) {
-				fseek(f, (long)(mo + 0x400), SEEK_SET);
+				fseeko(f, (off_t)(mo + 0x400), SEEK_SET);
 				if (fread(smdh, 1, 0x36C0, f) == 0x36C0 && !memcmp(smdh, "SMDH", 4))
 					smdh_fill(smdh, r);
 				free(smdh);
