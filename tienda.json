@@ -9,6 +9,11 @@
       "color": "#007aff",
       "color2": "#5856d6",
       "title_id": "000400000C13D500",
+      "descripcion": {
+        "es": "Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y listo, sin cables. Además trae Archivos, Títulos, Descargas, Música con SoundCloud, la Nube con OneDrive y esta tienda. En español, inglés y japonés.",
+        "en": "Manage your console's SD card from your phone or PC: scan a QR code and you're set, no cables. It also includes Files, Titles, Downloads, Music with SoundCloud, the Cloud with OneDrive and this store. In Spanish, English and Japanese.",
+        "ja": "スマホやPCから本体のSDカードを操作できます。QRコードを読み取るだけで、ケーブルは不要です。ファイル、タイトル、ダウンロード、SoundCloudの音楽、OneDriveのクラウド、そしてこのストアも入っています。日本語・英語・スペイン語に対応。"
+      },
       "capturas": [
         "https://raw.githubusercontent.com/venomshine/Cloud3DS/HEAD/docs/inicio.png",
         "https://raw.githubusercontent.com/venomshine/Cloud3DS/HEAD/docs/conectar.png",

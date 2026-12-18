@@ -21497,16 +21497,6 @@ static const char *st_err_text(const char *e)
 	return _("No se pudo cargar la tienda. Inténtalo de nuevo más tarde.");
 }
 
-// las notas de su versión, sin los símbolos de Markdown
-static void st_plain(const char *s, char *out, size_t n)
-{
-	size_t o = 0;
-	for (; *s && o + 1 < n; s++)
-		if (*s != '#' && *s != '*' && *s != '`' && *s != '\r' && *s != '_')
-			out[o++] = *s;
-	out[o] = 0;
-}
-
 static void st_date(const char *d, char *out, size_t n)
 {
 	int y, m, dd;
@@ -21546,21 +21536,36 @@ static void st_hero(int i, float a, float dx)
 static void st_top_det(int i, float a)
 {
 	const StApp *s = &STO.a[i];
-	const float x = 10, y = BODY_Y + 2, w = TOP_W - 20, h = SCR_H - 8 - y, r = 18, BH = 84;
+	const float x = 10, y = BODY_Y + 2, w = TOP_W - 20, h = SCR_H - 8 - y, r = 18, BH = 56;
 	draw_shadow(x, y + 3, w, h, r, col_alpha(T.shadow, a));
 	draw_surface(x, y, w, h, r, a);
 	draw_rrect_vgrad(x, y, w, BH, r, col_alpha(col_hex(s->c0), a), col_alpha(col_hex(s->c1), a));
 	draw_rect(x, y + BH - r, w, r, col_alpha(col_hex(s->c1), a));
-	draw_rrect(x + 13, y + 41, 76, 76, 22, col_alpha(T.surface, a)); // (su borde)
-	st_icon(i, x + 16, y + 44, 70, a, false);
-	text_draw_clip(s->name, x + 100, y + BH - 12 - text_lineh(0.7f), w - 116, 0.7f, col_alpha(0xFFFFFFFF, a));
-	char by[120];
-	if (s->mine)
-		util_strlcpy(by, s->author, sizeof by);
+	// a la derecha, fijo: el QR de su CIA, para instalarla en otra consola
+	const float QW = 132, QX = x + w - 14 - QW, QY = y + 20, QH = y + h - 14 - QY, QS = 100;
+	draw_shadow(QX, QY + 1, QW, QH, 16, col_alpha(T.shadow, 0.5f * a));
+	draw_rrect(QX, QY, QW, QH, 16, col_alpha(0xFFFFFFFF, a));
+	char url[320];
+	if (s->cia[0])
+		util_strlcpy(url, s->cia, sizeof url);
 	else
-		snprintf(by, sizeof by, "%s · %s", s->author, _("Recomendada por VENOMSHiNE"));
-	text_draw_clip(by, x + 100, y + BH + 6, w - 116, TS_SUB, col_alpha(T.text2, a));
-	// la franja: tamaño, versión e idiomas
+		snprintf(url, sizeof url, "https://github.com/%s/releases/latest", s->repo);
+	const char *q1 = _("¿Para otra consola?"), *q2 = _("Escanea el QR");
+	float ch = QS + 8 + text_lineh(TS_BODY) + text_lineh(TS_SUB), cy = QY + (QH - ch) / 2;
+	draw_qr(url, QX + (QW - QS) / 2, cy, QS, a);
+	text_draw_center_clip(q1, QX + QW / 2, cy + QS + 8, QW - 12, TS_BODY, col_alpha(0xFF1C1C1E, a));
+	text_draw_center_clip(q2, QX + QW / 2, cy + QS + 8 + text_lineh(TS_BODY), QW - 12, TS_SUB, col_alpha(0xFF8E8E93, a));
+	// a la izquierda: el icono (sobre la franja de color), el nombre y quién la hizo
+	const float LX = x + 14, LW = QX - 14 - LX, S = 58;
+	draw_rrect(LX, y + 20, S + 6, S + 6, 19, col_alpha(T.surface, a)); // (su borde)
+	st_icon(i, LX + 3, y + 23, S, a, false);
+	float ny = y + 20 + S + 6 + 6;
+	text_draw_clip(s->name, LX, ny, LW, 0.66f, col_alpha(T.text, a));
+	ny += text_lineh(0.66f) + 1;
+	text_draw_clip(s->author, LX, ny, LW, TS_SUB, col_alpha(T.text2, a));
+	if (!s->mine)
+		text_draw_clip(_("Recomendada por VENOMSHiNE"), LX, ny + text_lineh(TS_SUB), LW, TS_SUB, col_alpha(T.text2, a));
+	// abajo: tamaño, versión e idiomas
 	char sz[24] = "—", ver[24] = "—";
 	if (s->size)
 		util_fmt_size(sz, sizeof sz, s->size);
@@ -21568,40 +21573,29 @@ static void st_top_det(int i, float a)
 		util_strlcpy(ver, s->ver, sizeof ver);
 	const char *cl[3] = {_("Tamaño"), _("Versión"), _("Idiomas")};
 	const char *cv[3] = {sz, ver, s->lang[0] ? s->lang : "—"};
-	const float SX = x + 16, SW = w - 32, SY = y + BH + 34, SH = 52, cw = SW / 3;
-	draw_rrect(SX, SY, SW, SH, 14, col_alpha(T.surface2, a));
+	const float SH = 44, SY = y + h - 14 - SH, fr[3] = {1, 1, 1.45f}, unit = LW / 3.45f;
+	draw_rrect(LX, SY, LW, SH, 14, col_alpha(T.surface2, a));
+	float cx0 = LX;
 	for (int k = 0; k < 3; k++) {
 		char cap[32];
+		float cw = unit * fr[k], cx = cx0 + cw / 2;
 		util_strlcpy(cap, cl[k], sizeof cap);
 		f_upper(cap);
-		float cx = SX + cw * k + cw / 2;
 		if (k)
-			draw_rect(SX + cw * k, SY + 10, 1, SH - 20, col_alpha(T.divider, a));
-		text_draw_center_clip(cap, cx, SY + 9, cw - 10, TS_CAPS, col_alpha(T.text3, a));
-		text_draw_center_clip(cv[k], cx, SY + 22, cw - 10, TS_BODY, col_alpha(T.text, a));
+			draw_rect(cx0, SY + 10, 1, SH - 20, col_alpha(T.divider, a));
+		text_draw_center_clip(cap, cx, SY + 8, cw - 8, TS_CAPS, col_alpha(T.text3, a));
+		text_draw_center_clip(cv[k], cx, SY + 20, cw - 8, TS_BODY, col_alpha(T.text, a));
+		cx0 += cw;
 	}
-	// una captura abierta: a pantalla completa, por encima
+	// una captura abierta: su mitad de arriba, en esta pantalla (la de abajo, en la otra)
 	STO.shot_t = g_a11y.reduce_motion ? (STO.shot >= 0) : approach(STO.shot_t, STO.shot >= 0 ? 1 : 0, 12);
 	if (STO.shot < 0 && STO.shot_t < 0.01f)
 		STO.shot_last = -1;
 	int k = STO.shot >= 0 ? STO.shot : STO.shot_last;
 	if (k >= 0 && STO.shot_det == i && STO.shot_t > 0.01f) {
 		float e = ease_out_cubic(STO.shot_t) * a;
-		draw_rect(0, 0, TOP_W, SCR_H, col_alpha(0xFF000000, 0.92f * e));
-		if (STO.sh[k].ok) {
-			float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fminf(TOP_W / iw, SCR_H / ih) * (0.97f + 0.03f * e);
-			float dw = iw * fit, dhh = ih * fit;
-			draw_texture(&STO.sh[k], (TOP_W - dw) / 2, (SCR_H - dhh) / 2, dw, dhh, e);
-		}
-		int ns = 0, at = 0;
-		for (int j = 0; j < ST_SHOTS; j++)
-			if (s->shot[j][0])
-				at += j < k, ns++;
-		char cnt[24];
-		snprintf(cnt, sizeof cnt, _("%d de %d"), at + 1, ns);
-		float cw2 = text_width(cnt, TS_SUB) + 16;
-		draw_rrect(TOP_W - 10 - cw2, SCR_H - 30, cw2, 20, 10, col_alpha(0xFF000000, 0.55f * e));
-		text_draw_center(cnt, TOP_W - 10 - cw2 / 2, SCR_H - 30 + (20 - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(0xFFFFFFFF, e));
+		draw_rect(0, 0, TOP_W, SCR_H, col_alpha(0xFF000000, e));
+		draw_texture_part_a(&STO.sh[k], 0, 0, TOP_W, SCR_H, 0, 0, 1, 0.5f, e);
 	}
 }
 
@@ -21625,7 +21619,7 @@ static int st_shots_load(int i)
 			STO.sh_done[k] = loaded = true, lf = g_time;
 			u8 *px = NULL;
 			int pw, ph, ow, oh;
-			if (img_load_fit(s->shot[k], 400, 240, &px, &pw, &ph, &ow, &oh) == IMG_OK)
+			if (img_load_fit(s->shot[k], 400, 480, &px, &pw, &ph, &ow, &oh) == IMG_OK)
 				tex_from_rgba(&STO.sh[k], px, pw, ph);
 			free(px);
 		}
@@ -21698,7 +21692,7 @@ static void st_self_card(int i, float x, float y, float w, float h, float a, boo
 	st_icon(i, x + 12, y + (h - S) / 2, S, a, true);
 	float tx = x + 12 + S + 12, tw = w - (tx - x) - 14;
 	char sub[64];
-	snprintf(sub, sizeof sub, "%s · v%s", _("Estás usándola"), APP_VERSION);
+	snprintf(sub, sizeof sub, "v%s", APP_VERSION);
 	float th = text_lineh(0.66f) + 2 + text_lineh(TS_SUB), ty = y + (h - th) / 2;
 	text_draw_clip(s->name, tx, ty, tw, 0.66f, col_alpha(0xFFFFFFFF, a));
 	text_draw_clip(sub, tx, ty + text_lineh(0.66f) + 2, tw, TS_SUB, col_alpha(0xE0FFFFFF, a));
@@ -21819,6 +21813,9 @@ static void st_det(int i, float a, float ox, bool live)
 	List *d = &STO.d;
 	if (STO.shot_det != i)
 		STO.shot = STO.shot_last = -1, STO.shot_t = 0, STO.shot_det = i;
+	// en la barra, a la derecha: su botón (i3DS, nada)
+	if (i != STO.self && (st_btn(i, BOT_W - 10 - 78 + ox, 4, 78, 24, a, live, U.buttons && live, true) || (live && (g_kdown & (KEY_A | KEY_Y)))))
+		st_act(i);
 	if (live && g_touch.held && g_touch.drag && g_touch.sy >= TOPY) {
 		d->target -= g_touch.y - g_touch.py;
 		d->off = d->target;
@@ -21830,57 +21827,36 @@ static void st_det(int i, float a, float ox, bool live)
 	d->target = clampf(d->target, 0, fmaxf(0, STO.dh - vh));
 	d->off = approach(d->off, d->target, 18);
 	gfx_clip(0, TOPY, BOT_W, vh);
-	float y = TOPY + 4 - d->off;
-	// la cabecera: su icono, nombre, autor y el botón
-	st_icon(i, X, y, 58, a, true);
-	text_draw_clip(s->name, X + 70, y + 2, W - 70, TS_TITLE, col_alpha(T.text, a));
-	text_draw_clip(s->author, X + 70, y + 2 + text_lineh(TS_TITLE), W - 70, TS_SUB, col_alpha(T.text3, a));
-	if (i == STO.self)
-		text_draw(_("Estás usándola"), X + 70, y + 34 + (24 - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(T.text2, a));
-	else if (st_btn(i, X + 70, y + 34, 78, 24, a, live, U.buttons && live, false) || (live && (g_kdown & (KEY_A | KEY_Y))))
-		st_act(i);
-	y += 68;
-	// sus capturas: tocar una la abre a pantalla completa arriba (otra vez, o atrás, la cierra)
+	float y = TOPY + 6 - d->off;
+	// sus capturas (las dos pantallas): tocar una la abre, la parte de arriba arriba y la de abajo abajo
 	int ns = st_shots_load(i);
 	if (ns) {
-		const float gap = 8, tw = (W - gap * (ns - 1)) / ns, th = 62;
+		const float gap = 8, tw = (W - gap * (ns - 1)) / ns, th = tw * 6 / 5;
 		for (int k = 0, c = 0; k < ST_SHOTS; k++) {
 			if (!s->shot[k][0])
 				continue;
 			float bx = X + c++ * (tw + gap);
-			bool on = STO.shot == k, press = live && touch_in(bx, y, tw, th);
-			if (STO.sh[k].ok && y + th > TOPY) {
-				float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fmaxf(tw / iw, th / ih), cy = fmaxf(y, TOPY);
-				gfx_clip(bx, cy, tw, y + th - cy);
-				draw_texture_round(&STO.sh[k], bx + (tw - iw * fit) / 2, y + (th - ih * fit) / 2, iw * fit, ih * fit, 9, a * (press ? 0.8f : 1));
-				gfx_clip(0, TOPY, BOT_W, vh);
-			} else
+			bool press = live && touch_in(bx, y, tw, th);
+			if (STO.sh[k].ok && y + th > TOPY)
+				draw_texture_round(&STO.sh[k], bx, y, tw, th, 9, a * (press ? 0.8f : 1));
+			else
 				draw_rrect(bx, y, tw, th, 9, col_alpha(T.surface2, a));
-			if (on)
-				draw_rrect_outline(bx - 2, y - 2, tw + 4, th + 4, 11, 2, col_alpha(T.accent, a));
 			if (live && y + th > TOPY && tap(bx, y, tw, th)) {
-				STO.shot = on ? -1 : k;
-				if (!on)
-					STO.shot_last = k;
+				STO.shot = STO.shot_last = k;
 				sfx_play(SFX_MOVE);
 			}
 		}
 		y += th + 10;
 	}
-	// Acerca de y Novedades
-	static char notes[1200];
-	st_plain(s->notes, notes, sizeof notes);
-	const char *st[2] = {_("Acerca de"), _("Novedades")};
-	const char *sb[2] = {st_desc(s), notes};
-	for (int k = 0; k < 2; k++) {
-		if (!sb[k][0])
-			continue;
-		int nl = text_wrap_lines(sb[k], W - 20, TS_SUB, 60, 0, 0, 0, false);
-		float hh = st_sec(st[k], X, y, W, a, false) + nl * text_lineh(TS_SUB) + 9;
+	// su descripción
+	const char *ds = st_desc(s);
+	if (ds[0]) {
+		int nl = text_wrap_lines(ds, W - 20, TS_SUB, 60, 0, 0, 0, false);
+		float hh = st_sec(_("Descripción"), X, y, W, a, false) + nl * text_lineh(TS_SUB) + 9;
 		if (y + hh >= TOPY && y <= TOPY + vh) {
 			draw_surface(X, y, W, hh, 12, a);
-			float hy = st_sec(st[k], X, y, W, a, true);
-			text_wrap_lines(sb[k], W - 20, TS_SUB, 60, X + 10, y + hy, col_alpha(T.text2, a), true);
+			float hy = st_sec(_("Descripción"), X, y, W, a, true);
+			text_wrap_lines(ds, W - 20, TS_SUB, 60, X + 10, y + hy, col_alpha(T.text2, a), true);
 		}
 		y += hh + 10;
 	}
@@ -21950,10 +21926,12 @@ static void st_bottom(void)
 	bool closed = false; // (el toque que la cierra no cuenta también para la lista)
 	if (STO.det >= 0) { // la ficha
 		tab_header(_("Tienda"), true);
-		if (!busy && STO.shot >= 0 && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
-			STO.shot = -1;
-			g_kdown &= ~KEY_B;
-			sfx_play(SFX_MOVE);
+		if (!busy && STO.shot >= 0) { // (una captura abierta: tocar, deslizar o atrás la cierra)
+			if ((g_kdown & KEY_B) || g_touch.up) {
+				STO.shot = -1, closed = true;
+				g_kdown &= ~KEY_B;
+				sfx_play(SFX_MOVE);
+			}
 		} else if (!busy && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
 			STO.det = -1, closed = true;
 			g_kdown &= ~KEY_B;
@@ -21997,8 +21975,14 @@ static void st_bottom(void)
 	}
 	int di = STO.det >= 0 ? STO.det : STO.det_last;
 	if (di >= 0 && di < STO.n && e > 0.01f) {
-		st_det(di, e, 40 * (1 - e), STO.det >= 0 && !busy && e > 0.6f);
+		st_det(di, e, 40 * (1 - e), STO.det >= 0 && !busy && !closed && STO.shot < 0 && e > 0.6f);
 		g_fa = 1;
+		int k = STO.shot >= 0 ? STO.shot : STO.shot_last;
+		if (k >= 0 && STO.shot_det == di && STO.shot_t > 0.01f) { // la mitad de abajo de la captura
+			float se = ease_out_cubic(STO.shot_t) * e;
+			draw_rect(0, 0, BOT_W, SCR_H, col_alpha(0xFF000000, se));
+			draw_texture_part_a(&STO.sh[k], 0, 0, BOT_W, SCR_H, 40.0f / 400, 0.5f, 360.0f / 400, 1, se);
+		}
 	}
 }
 

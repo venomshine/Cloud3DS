@@ -1294,6 +1294,24 @@ void draw_texture_part(Texture *t, float x, float y, float w, float h, float u0,
     C2D_Image im = {t->img.tex, &sub};
     C2D_DrawImageAt(im, x, y, Z, NULL, w / sub.width, h / sub.height);
 }
+// un trozo, con transparencia
+void draw_texture_part_a(Texture *t, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha) {
+    if (!cmd_room()) return;
+    if (!t->ok || u1 <= u0 || v1 <= v0) return;
+    const Tex3DS_SubTexture *st = t->img.subtex;
+    Tex3DS_SubTexture sub = *st;
+    sub.left = st->left + (st->right - st->left) * u0;
+    sub.right = st->left + (st->right - st->left) * u1;
+    sub.top = st->top + (st->bottom - st->top) * v0;
+    sub.bottom = st->top + (st->bottom - st->top) * v1;
+    sub.width = (u16)(st->width * (u1 - u0) + 0.5f);
+    sub.height = (u16)(st->height * (v1 - v0) + 0.5f);
+    if (!sub.width || !sub.height) return;
+    C2D_Image im = {t->img.tex, &sub};
+    C2D_ImageTint tint;
+    C2D_AlphaImageTint(&tint, alpha);
+    C2D_DrawImageAt(im, x, y, Z, alpha < 0.999f ? &tint : NULL, w / sub.width, h / sub.height);
+}
 // con las esquinas redondeadas (r ≥ la mitad: un círculo): la imagen en tiras horizontales, cada una del ancho que cabe
 static void tex_strip(Texture *t, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const C2D_ImageTint *tint) {
     if (!cmd_room() || w <= 0 || h <= 0) return;
