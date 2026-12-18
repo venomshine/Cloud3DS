@@ -4,7 +4,7 @@ name: Compilar
 
 on:
   push:
-    branches: [rediseno-accesible-ios]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
