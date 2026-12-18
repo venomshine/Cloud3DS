@@ -18,7 +18,7 @@ jobs:
       - name: Herramientas del sistema
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git curl ca-certificates unzip python3 xz-utils make cmake g++
+          apt-get install -y --no-install-recommends git curl ca-certificates unzip python3 python3-pil xz-utils make cmake g++
       - uses: actions/checkout@v4
       - name: Librerías de devkitPro
         run: |
@@ -54,6 +54,10 @@ jobs:
           cp "$(find bt/build -type f -name bannertool -perm -u+x | head -1)" /usr/local/bin/bannertool
           chmod +x /usr/local/bin/bannertool /usr/local/bin/makerom
           bannertool >/dev/null 2>&1 || true
+      - name: La tienda, dentro de la app
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/bundle_store.py || echo "::warning::la tienda va con lo que ya estaba en romfs/tienda"
       - name: Compilar
         run: make -j"$(nproc)"
       - name: Empaquetar el CIA

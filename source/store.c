@@ -14,8 +14,9 @@
  *
  * «descripcion» puede ser un texto o uno por idioma: {"es": "…", "en": "…", "ja": "…"}.
  * Solo «repo» hace falta. De cada app se lee su última release (versión, fecha, notas y el
- * primer .cia). Lo leído se guarda en la SD: al abrir la tienda se enseña al momento y se
- * renueva por la red si tiene más de 30 minutos. */
+ * primer .cia). La lista, los iconos, las capturas y las releases van dentro de la app
+ * (romfs/tienda, de tools/bundle_store.py): la tienda sale al momento, sin red. Por la red solo
+ * se renueva por detrás (versiones nuevas), y lo leído se guarda en la SD. */
 #include "store.h"
 #include "cJSON.h"
 #include "dl.h"
@@ -37,6 +38,8 @@
 #define ST_DIR    APP_DIR "/tienda"
 #define ST_CACHE  ST_DIR "/tienda.json"
 #define ST_IMGDIR ST_DIR "/img"
+#define ST_BUNDLE "romfs:/tienda/tienda.json" /* la que va dentro de la app */
+#define ST_BIMG   "romfs:/tienda/img"
 #define MAX_JSON  (512 * 1024)
 #define MAX_IMG   (2 * 1024 * 1024)
 #define FRESH_S   (30 * 60)
@@ -55,6 +58,9 @@ static struct {
 } S;
 
 static StApp W[ST_MAX]; /* la que se está armando (en el hilo) */
+static StApp B[ST_MAX]; /* la que va dentro de la app */
+static int nb;
+static u64 b_when;
 
 /* ---------- red ---------- */
 
@@ -173,6 +179,12 @@ static void fetch_img(const char *url, char *out, size_t n)
 		return;
 	char p[256];
 	img_path(url, p, sizeof p);
+	char b[64];
+	snprintf(b, sizeof b, ST_BIMG "%s.png", strrchr(p, '/')); // (la que va dentro de la app, con el mismo nombre)
+	if (exists(b)) {
+		util_strlcpy(out, b, n);
+		return;
+	}
 	if (!exists(p)) {
 		Mem m = {.max = MAX_IMG};
 		if (http_get(url, &m, false) || !m.n) {
@@ -365,11 +377,34 @@ static void set_state(int st, const char *err)
 	LightLock_Unlock(&S.lock);
 }
 
-static void cache_load(void)
+/* lo que va dentro de la app, para la que no lo traiga: sus imágenes y, sin release leída, la de dentro */
+static void apply_bundle(StApp *a, int n)
 {
-	FILE *f = fopen(ST_CACHE, "rb");
+	for (int i = 0; i < n; i++)
+		for (int k = 0; k < nb; k++) {
+			if (strcasecmp(a[i].repo, B[k].repo))
+				continue;
+			if (!a[i].icon[0])
+				util_strlcpy(a[i].icon, B[k].icon, sizeof a[i].icon);
+			if (!a[i].shot[0][0])
+				memcpy(a[i].shot, B[k].shot, sizeof a[i].shot);
+			if (!a[i].rel && B[k].rel) {
+				util_strlcpy(a[i].ver, B[k].ver, sizeof a[i].ver);
+				util_strlcpy(a[i].date, B[k].date, sizeof a[i].date);
+				util_strlcpy(a[i].notes, B[k].notes, sizeof a[i].notes);
+				util_strlcpy(a[i].cia, B[k].cia, sizeof a[i].cia);
+				a[i].size = B[k].size, a[i].rel = true;
+			}
+			break;
+		}
+}
+
+/* una lista con el formato de la copia de la SD (la de la SD o la de dentro de la app); 0 si no está */
+static int list_load(const char *path, StApp *out, u64 *when)
+{
+	FILE *f = fopen(path, "rb");
 	if (!f)
-		return;
+		return 0;
 	fseek(f, 0, SEEK_END);
 	long sz = ftell(f);
 	fseek(f, 0, SEEK_SET);
@@ -378,7 +413,7 @@ static void cache_load(void)
 	fclose(f);
 	if (!ok) {
 		free(b);
-		return;
+		return 0;
 	}
 	b[sz] = 0;
 	cJSON *r = cJSON_Parse(b);
@@ -386,11 +421,28 @@ static void cache_load(void)
 	const cJSON *t = cJSON_GetObjectItemCaseSensitive(r, "t"), *x, *apps = cJSON_GetObjectItemCaseSensitive(r, "apps");
 	int n = 0;
 	cJSON_ArrayForEach(x, apps)
-	if (n < ST_MAX && parse_app(x, &W[n], true))
+	if (n < ST_MAX && parse_app(x, &out[n], true))
 		n++;
+	*when = cJSON_IsNumber(t) ? (u64)t->valuedouble : 1;
 	cJSON_Delete(r);
+	return n;
+}
+
+/* al arrancar: la de dentro de la app y, si es más nueva, la de la SD (lo que se leyó de la red otra vez) */
+static void cache_load(void)
+{
+	nb = list_load(ST_BUNDLE, B, &b_when);
+	u64 when = 0;
+	int n = list_load(ST_CACHE, W, &when);
+	if (!n || when <= b_when) {
+		memcpy(W, B, sizeof(StApp) * nb);
+		n = nb, when = 0; // (la de dentro no cuenta como leída de la red: se renueva por detrás al abrir la tienda)
+	} else
+		apply_bundle(W, n);
+	if (!n)
+		return;
 	// (sin buscar por nombre aquí: lee todos los títulos y tarda; ya se hizo al guardarla, y se repite al abrir la tienda)
-	publish(n, true, cJSON_IsNumber(t) ? (u64)t->valuedouble : 1);
+	publish(n, true, when ? when : 1);
 	set_state(STS_OK, NULL);
 }
 
@@ -463,7 +515,8 @@ static void do_load(bool force)
 		do_tids(); // (lo instalado desde la última vez)
 		return;
 	}
-	set_state(STS_LOADING, NULL);
+	if (!S.i.n) // (con la de dentro de la app ya enseñándose, se renueva por detrás sin «Cargando»)
+		set_state(STS_LOADING, NULL);
 	for (int i = 0; i < 40 && !util_ip() && S.cmd != CMD_QUIT; i++) /* al abrir, la red puede tardar */
 		svcSleepThread(500 * 1000000ll);
 	if (!util_ip()) {
@@ -512,6 +565,7 @@ static void do_load(bool force)
 	free(m.p);
 	if (S.cmd == CMD_QUIT)
 		return;
+	apply_bundle(W, n);
 	cache_save(n, now);
 	match_tids(W, n);
 	publish(n, false, now ? now : 1);

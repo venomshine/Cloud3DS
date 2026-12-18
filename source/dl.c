@@ -1549,6 +1549,7 @@ typedef struct ParConn {
 	int tries;
 	int w;         /* el hilo que la lleva */
 	bool done, bad, live;
+	bool orphan;   /* no pudo seguir (p. ej. no conectó): lo suyo lo termina la próxima que acabe */
 	struct ParCtx *p;
 } ParConn;
 
@@ -1928,6 +1929,15 @@ static void par_work(ParW *W)
 			fin = kc->at > kc->end; // (lo suyo, entero; o cortado a propósito porque otra se quedó con el final)
 			if (fin) {
 				kc->done = true;
+				// primero, lo de una que no pudo seguir (si la hay): se queda con ello entero
+				for (int i = 0; i < p->nk && !steal; i++)
+					if (k[i].orphan) {
+						kc->at = k[i].at, kc->end = k[i].end, kc->tries = 0, kc->done = false, kc->live = true;
+						k[i].orphan = false, k[i].done = true;
+						steal = true;
+					}
+			}
+			if (fin && !steal) {
 				// ayuda a la que más le falte, sea de este hilo o del otro: se queda con la segunda mitad (alineada a 64 KB)
 				ParConn *m = NULL;
 				for (int i = 0; i < p->nk; i++)
@@ -1943,7 +1953,17 @@ static void par_work(ParW *W)
 				}
 			} else if (!kc->bad && kc->tries < 3)
 				kc->live = true; // (otra vez, desde donde se quedó)
+			else if (!kc->bad) { // no hay manera (p. ej. la consola no da para otra conexión): si otras siguen, lo suyo queda para ellas
+				for (int i = 0; i < p->nk && !kc->orphan; i++)
+					if (&k[i] != kc && k[i].live)
+						kc->orphan = true;
+				if (kc->orphan)
+					util_log("dl: trozo %d (%llu-%llu) no pudo seguir (%s); lo termina otra conexión", (int)(kc - k),
+					         (unsigned long long)kc->at, (unsigned long long)kc->end, curl_easy_strerror(cr));
+			}
 			LightLock_Unlock(&p->lk);
+			if (kc->orphan)
+				continue;
 			if (fin && !steal)
 				continue;
 			if (!fin && !kc->live) {
@@ -2369,7 +2389,8 @@ static void run(DlItem *s)
 	long code = 0;
 	char eff[1024] = "";
 	// grande, desde el principio y para guardar (no para instalar mientras baja): en varias conexiones si se puede
-	bool par = !j.base && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
+	// (si ya falló una vez, el reintento va con una conexión, como 3dsDL: hay redes y consolas que no dan para varias)
+	bool par = !j.base && !s->tries && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
 	dl_lowprio(false);
 	if (!par && j.smode == SM_PROBE) // (con una conexión, igual: a la SD, y al acabar se mira si es un CIA)
 		j.smode = SM_FILE, j.autoins = true;
