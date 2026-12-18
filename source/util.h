@@ -28,6 +28,9 @@ void util_fmt_eta(char *out, size_t n, u64 secs);
 void util_battery_init(void);
 void util_battery_exit(void);
 bool util_mcu(void);            /* hay acceso a mcu::HWC (la batería exacta y la luz de notificación) */
+/* ptm está leyendo el registro de actividad (titles_playtime): entonces no contesta a nada más, y la interfaz,
+ * si le preguntaba por la tapa o la batería, se quedaba parada esperándole */
+extern volatile bool g_ptm_busy;
 int  util_battery(bool *charging); /* porcentaje 0-100, cacheado 5 s */
 u32  util_ip(void);                /* 0 si no hay Wi-Fi */
 int  util_wifi_status(void);       /* ACU_GetStatus: 1 sin conexión, 3 conectado; -1 si no se pudo leer */

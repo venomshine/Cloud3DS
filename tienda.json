@@ -8,6 +8,7 @@
       "idiomas": "ES · EN · JA",
       "color": "#007aff",
       "color2": "#5856d6",
+      "icono": "https://raw.githubusercontent.com/venomshine/i3DS/HEAD/cia/icon.png",
       "title_id": "000400000C13D500",
       "descripcion": {
         "es": "Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y listo, sin cables. Además trae Archivos, Títulos, Descargas, Música con SoundCloud, la Nube con OneDrive y esta tienda. En español, inglés y japonés.",
@@ -28,6 +29,7 @@
       "idiomas": "ES · EN · JA",
       "color": "#ff2d55",
       "color2": "#1c1c1e",
+      "icono": "https://raw.githubusercontent.com/venomshine/RadioNeon/HEAD/meta/icon.png",
       "descripcion": {
         "es": "Convierte tu 3DS en una radio de música japonesa: J-POP, anime, city pop, eurobeat, J-rock, FM local de Japón y mucho más. Con un aspecto de HUD cyberpunk, fondo negro carbón y un solo color de acento a tu elección.",
         "en": "Turns your 3DS into a Japanese music radio: J-POP, anime, city pop, eurobeat, J-rock, local Japanese FM and much more. With a cyberpunk HUD look, a charcoal-black background and a single accent color of your choice.",
@@ -46,6 +48,7 @@
       "idiomas": "ES · EN · JA",
       "color": "#1b2838",
       "color2": "#66c0f4",
+      "icono": "https://raw.githubusercontent.com/venomshine/Steam3DS/HEAD/meta/icon.png",
       "descripcion": {
         "es": "Steam en tu Nintendo 3DS. Explora la tienda, compra, regala y gestiona tu cuenta: biblioteca, amigos, perfil, notificaciones y las descargas de tu PC. Sin PC encendido y sin servidores intermedios. En español, inglés y japonés.",
         "en": "Steam on your Nintendo 3DS. Browse the store, buy, gift and manage your account: library, friends, profile, notifications and your PC's downloads. No PC left on and no middleman servers. In Spanish, English and Japanese.",
@@ -65,6 +68,7 @@
       "idiomas": "ES · EN · JA",
       "color": "#4285f4",
       "color2": "#a142f4",
+      "icono": "https://raw.githubusercontent.com/venomshine/Gemi3DS/HEAD/icon.png",
       "descripcion": {
         "es": "Gemini AI en tu Nintendo 3DS: respuestas en vivo, historial, cámara, notas de voz y vinculación por QR desde el teléfono. Homebrew no oficial en español, inglés y japonés.",
         "en": "Gemini AI on your Nintendo 3DS: live answers, history, camera, voice notes and QR pairing from your phone. Unofficial homebrew in Spanish, English and Japanese.",
@@ -83,6 +87,7 @@
       "seccion": "recomendadas",
       "color": "#af52de",
       "color2": "#3a1d6e",
+      "icono": "https://raw.githubusercontent.com/affemitwaffe091/ani3ds/HEAD/3ds/icon.png",
       "descripcion": {
         "es": "Mira anime en streaming con subtítulos desde la consola, sin PC. Tiene buscador, historial y retoma el episodio donde lo dejaste. Solo New 3DS.",
         "en": "Stream anime with subtitles right on the console, no PC needed. It has search, history and picks up the episode where you left off. New 3DS only.",
@@ -96,6 +101,7 @@
       "seccion": "recomendadas",
       "color": "#ff3b30",
       "color2": "#7a0f0a",
+      "icono": "https://raw.githubusercontent.com/erievs/FourthTube/HEAD/resource/icon.png",
       "descripcion": {
         "es": "Cliente de YouTube basado en ThirdTube, con búsqueda, comentarios, subtítulos, directos y suscripciones locales. Necesita el volcado de firmware DSP.",
         "en": "A YouTube client based on ThirdTube, with search, comments, captions, live streams and local subscriptions. Requires a DSP firmware dump.",
@@ -124,6 +130,7 @@
       "idiomas": "EN · JA · ES",
       "color": "#5865f2",
       "color2": "#23277a",
+      "icono": "https://raw.githubusercontent.com/2b-zipper/TriCord/HEAD/resources/icon.png",
       "descripcion": {
         "es": "Discord en la 3DS: servidores, mensajes, emojis, reacciones y varias cuentas, con inicio de sesión por QR. Va mejor en New 3DS.",
         "en": "Discord on the 3DS: servers, messages, emoji, reactions and multiple accounts, with QR code login. Works best on New 3DS.",
@@ -138,6 +145,7 @@
       "idiomas": "EN · DE",
       "color": "#5ac8fa",
       "color2": "#0a5bb5",
+      "icono": "https://raw.githubusercontent.com/xPsycho999/Meteo3DS/HEAD/icon.png",
       "descripcion": {
         "es": "El tiempo por horas y a 7 días, con calidad del aire y polen, para hasta 6 ciudades.",
         "en": "Hourly and 7-day weather, with air quality and pollen, for up to 6 cities.",
@@ -164,6 +172,7 @@
       "seccion": "recomendadas",
       "color": "#ffcc00",
       "color2": "#34c759",
+      "icono": "https://raw.githubusercontent.com/AleFunky/gd3ds/HEAD/resources/icon.png",
       "descripcion": {
         "es": "Port hecho por un fan, con los niveles principales, modo práctica, niveles propios desde la SD y 3D. Necesita el volcado de firmware DSP.",
         "en": "A fan-made port with the main levels, practice mode, custom levels from the SD card and 3D. Requires a DSP firmware dump.",

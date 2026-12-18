@@ -189,6 +189,7 @@ bool titles_playtime(TitleInfo *t, int n)
 {
 	if (n <= 0 || R_FAILED(ptmPlaysInit()))
 		return false;
+	g_ptm_busy = true;
 	bool ok = false;
 	PlayCtx c = {t, malloc(n * sizeof(TidIdx)), n, 0};
 	enum { CH = 1024 };
@@ -274,6 +275,7 @@ bool titles_playtime(TitleInfo *t, int n)
 	free(ev);
 	free(c.map);
 	ptmPlaysExit();
+	g_ptm_busy = false;
 	return ok;
 }
 

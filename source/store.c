@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
 #include <sys/stat.h>
 
 #ifndef STORE_URL
@@ -40,7 +41,7 @@
 #define MAX_IMG   (2 * 1024 * 1024)
 #define FRESH_S   (30 * 60)
 
-enum { CMD_NONE, CMD_LOAD, CMD_FORCE, CMD_TIDS, CMD_QUIT };
+enum { CMD_NONE, CMD_LOAD, CMD_FORCE, CMD_TIDS, CMD_CACHE, CMD_QUIT };
 
 static struct {
 	LightLock lock;
@@ -265,6 +266,8 @@ static bool parse_app(const cJSON *o, StApp *a, bool cache)
 	a->tid = t[0] ? strtoull(t, NULL, 16) : 0;
 	a->tid_given = a->tid != 0;
 	if (cache) {
+		if (!a->tid && js(o, "_tid")[0]) // (la encontrada por su nombre la otra vez)
+			a->tid = strtoull(js(o, "_tid"), NULL, 16);
 		util_strlcpy(a->icon, js(o, "_icono"), sizeof a->icon);
 		const cJSON *x, *sh = cJSON_GetObjectItemCaseSensitive(o, "_capturas");
 		int k = 0;
@@ -287,6 +290,24 @@ static bool parse_app(const cJSON *o, StApp *a, bool cache)
 	return true;
 }
 
+/* el nombre sin espacios, signos ni mayúsculas («Radio Neon» y «radioneon» son lo mismo) */
+static void norm_name(const char *in, char *out, size_t sz)
+{
+	size_t k = 0;
+	for (; *in && k + 1 < sz; in++)
+		if (isalnum((unsigned char)*in))
+			out[k++] = (char)tolower((unsigned char)*in);
+	out[k] = 0;
+}
+
+static bool same_name(const char *a, const char *b)
+{
+	char x[64], y[64];
+	norm_name(a, x, sizeof x);
+	norm_name(b, y, sizeof y);
+	return x[0] && !strcmp(x, y);
+}
+
 /* las que no traen «title_id»: se buscan entre lo instalado por su nombre (el de la consola o el del repo) */
 static void match_tids(StApp *a, int n)
 {
@@ -301,8 +322,8 @@ static void match_tids(StApp *a, int n)
 		const char *rn = strchr(a[i].repo, '/');
 		rn = rn ? rn + 1 : a[i].repo;
 		for (int k = 0; !a[i].tid && k < nt; k++)
-			if (!strcasecmp(t[k].title, a[i].name) || !strcasecmp(t[k].short_en, a[i].name) || !strcasecmp(t[k].short_en, rn) ||
-			    !strcasecmp(t[k].title, rn))
+			if (same_name(t[k].title, a[i].name) || same_name(t[k].short_en, a[i].name) || same_name(t[k].short_en, rn) ||
+			    same_name(t[k].title, rn))
 				a[i].tid = t[k].tid;
 	}
 	free(t);
@@ -368,7 +389,7 @@ static void cache_load(void)
 	if (n < ST_MAX && parse_app(x, &W[n], true))
 		n++;
 	cJSON_Delete(r);
-	match_tids(W, n);
+	// (sin buscar por nombre aquí: lee todos los títulos y tarda; ya se hizo al guardarla, y se repite al abrir la tienda)
 	publish(n, true, cJSON_IsNumber(t) ? (u64)t->valuedouble : 1);
 	set_state(STS_OK, NULL);
 }
@@ -397,6 +418,10 @@ static void cache_save(int n, u64 when)
 		if (a->tid && a->tid_given)
 			snprintf(tid, sizeof tid, "%016llX", (unsigned long long)a->tid);
 		cJSON_AddStringToObject(o, "title_id", tid);
+		if (a->tid && !a->tid_given) {
+			snprintf(tid, sizeof tid, "%016llX", (unsigned long long)a->tid);
+			cJSON_AddStringToObject(o, "_tid", tid);
+		}
 		cJSON_AddStringToObject(o, "_icono", a->icon);
 		cJSON *sh = cJSON_AddArrayToObject(o, "_capturas");
 		for (int k = 0; k < ST_SHOTS; k++)
@@ -434,8 +459,10 @@ static void do_load(bool force)
 		cache_load();
 	}
 	u64 now = util_unix_now();
-	if (!force && S.when > 1 && now >= S.when && now - S.when < FRESH_S)
+	if (!force && S.when > 1 && now >= S.when && now - S.when < FRESH_S) {
+		do_tids(); // (lo instalado desde la última vez)
 		return;
+	}
 	set_state(STS_LOADING, NULL);
 	for (int i = 0; i < 40 && !util_ip() && S.cmd != CMD_QUIT; i++) /* al abrir, la red puede tardar */
 		svcSleepThread(500 * 1000000ll);
@@ -502,7 +529,10 @@ static void st_thread(void *arg)
 		if (c == CMD_QUIT)
 			break;
 		S.cmd = CMD_NONE;
-		if (c == CMD_TIDS)
+		if (c == CMD_CACHE) { // al arrancar la app: la tienda ya está lista cuando se abre
+			if (!S.tried)
+				S.tried = true, cache_load();
+		} else if (c == CMD_TIDS)
 			do_tids();
 		else
 			do_load(c == CMD_FORCE);
@@ -516,6 +546,10 @@ void st_init(void)
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	S.thr = threadCreate(st_thread, NULL, 40 * 1024, prio + 2, -2, false);
+	if (S.thr) {
+		S.cmd = CMD_CACHE;
+		LightEvent_Signal(&S.ev);
+	}
 }
 
 void st_refresh(bool force)

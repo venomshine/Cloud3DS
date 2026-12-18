@@ -1525,6 +1525,18 @@ static bool PAR_N3DS;
 static s32 PAR_PRIO = 0x30; /* la de la interfaz */
 static s32 sdw_prio(void) { return PAR_PRIO - 2; }
 
+/* En el núcleo de la app (Old 3DS, o si no se pudo el 2), el hilo de las descargas va por delante de la interfaz, y
+ * mientras conecta (el TLS es casi todo cálculo) la dejaba sin CPU casi un segundo: al empezar una descarga o al mirar un
+ * enlace de GitHub. Mientras conecta va por detrás; con los datos ya llegando, otra vez por delante */
+static bool D_core0;
+
+static void dl_lowprio(bool low)
+{
+	if (D_core0)
+		svcSetThreadPriority(CUR_THREAD_HANDLE, low ? PAR_PRIO + 1 : PAR_PRIO - 1);
+}
+
+
 typedef struct ParConn {
 	CURL *c;
 	u64 at, end;   /* lo que falta: [at, end] (at: lo próximo que llega) */
@@ -1563,6 +1575,7 @@ typedef struct ParCtx {
 	u64 ui_t, smp_t[8], smp_d[8];
 	int smp_n;
 	bool tls_logged;
+	bool lowp; // con la prioridad bajada mientras se conectan (ver dl_lowprio)
 	volatile bool rsv; /* ya se reservó el archivo: hasta entonces, nada de util_log desde las conexiones (escribe en la
 	                    * SD y se queda esperando detrás de la reserva, con todas las conexiones paradas) */
 	Job *j;
@@ -1751,7 +1764,18 @@ static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 	bool tls = !p->tls_logged && p->rsv;
 	if (tls)
 		p->tls_logged = true;
+	bool up = false;
+	if (p->lowp && rate) { // todas ya bajando: otra vez por delante de la interfaz
+		up = true;
+		for (int i = 0; i < p->nk; i++)
+			if (p->k[i].live && !p->k[i].got)
+				up = false;
+		if (up)
+			p->lowp = false;
+	}
 	LightLock_Unlock(&p->lk);
+	if (up)
+		dl_lowprio(false);
 	if (tls) { // (una vez por descarga: con qué cifrado va, que en la CPU de la 3DS no da igual)
 		struct curl_tlssessioninfo *ti = NULL;
 		if (curl_easy_getinfo(k->c, CURLINFO_TLS_SSL_PTR, &ti) == CURLE_OK && ti && ti->backend == CURLSSLBACKEND_MBEDTLS && ti->internals)
@@ -2013,6 +2037,54 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	return r;
 }
 
+/* el icono de un CIA, al empezar: va tras el código (o al final, en su «meta»), y con varias conexiones llegaba casi al
+ * acabar. Se piden aparte esos pocos KB (la cabecera, la de la NCCH, la del ExeFS y el SMDH) */
+typedef struct {
+	CiaPeek *pk;
+	u64 at;
+} PeekRd;
+
+static size_t peek_wr(char *d, size_t s, size_t m, void *u)
+{
+	PeekRd *r = u;
+	size_t n = s * m;
+	ins_peek_feed(r->pk, r->at, d, n);
+	r->at += n;
+	return n;
+}
+
+static void par_peek_early(CiaPeek *pk, const char *url, u64 total, CURLSH *psh, char *eb)
+{
+	u64 at;
+	u32 len;
+	for (int i = 0; i < 5 && ins_peek_want(pk, &at, &len) && !D.quit && !D.cancel; i++) {
+		if (!len || at + len > total)
+			break;
+		CURL *c = curl_easy_init();
+		if (!c)
+			break;
+		char rg[48];
+		snprintf(rg, sizeof rg, "%llu-%llu", (unsigned long long)at, (unsigned long long)(at + len - 1));
+		PeekRd r = {pk, at};
+		common_opts(c, eb);
+		if (psh)
+			curl_easy_setopt(c, CURLOPT_SHARE, psh);
+		curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+		curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+		curl_easy_setopt(c, CURLOPT_URL, url);
+		curl_easy_setopt(c, CURLOPT_RANGE, rg);
+		curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, peek_wr);
+		curl_easy_setopt(c, CURLOPT_WRITEDATA, &r);
+		CURLcode e = curl_easy_perform(c);
+		long code = 0;
+		curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+		curl_easy_cleanup(c);
+		if (e != CURLE_OK || code != 206)
+			break;
+	}
+}
+
 static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh)
 {
 	// 1. ¿acepta rangos y cuánto ocupa? (un byte, siguiendo las redirecciones: la dirección final es la que se usa)
@@ -2080,11 +2152,13 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	memset(&pc, 0, sizeof pc);
 	pc.f = fopen(sp, "wb");
 	pc.pk = j->autoins ? ins_peek_new() : NULL;
+	if (pc.pk)
+		par_peek_early(pc.pk, url, total, psh, eb);
 	LightLock_Init(&pc.lk);
 	LightLock_Init(&pc.io);
 	LightLock_Init(&pc.wlk);
 	CondVar_Init(&pc.wcv);
-	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK, pc.j = j, pc.total = total;
+	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK, pc.j = j, pc.total = total, pc.lowp = D_core0;
 	if (!pc.f) {
 		ins_peek_free(pc.pk);
 		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
@@ -2261,6 +2335,7 @@ static void run(DlItem *s)
 	part_path(s->id, s->dir, j.part, sizeof j.part);
 	char url[2048], gname[256] = "";
 	util_strlcpy(url, s->url, sizeof url);
+	dl_lowprio(true);
 	const char *e = github_resolve(s, url, sizeof url, gname, sizeof gname);
 	if (e) {
 		set_state(s->id, DL_FAIL, e, NULL);
@@ -2295,6 +2370,7 @@ static void run(DlItem *s)
 	char eff[1024] = "";
 	// grande, desde el principio y para guardar (no para instalar mientras baja): en varias conexiones si se puede
 	bool par = !j.base && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
+	dl_lowprio(false);
 	if (!par && j.smode == SM_PROBE) // (con una conexión, igual: a la SD, y al acabar se mira si es un CIA)
 		j.smode = SM_FILE, j.autoins = true;
 	const char *engine = "curl, en varias conexiones";
@@ -2456,6 +2532,9 @@ static void dl_retry_later(u32 id)
 static void dl_thread(void *arg)
 {
 	(void)arg;
+	int core = svcGetProcessorID();
+	D_core0 = core == 0;
+	util_log("dl: el hilo de las descargas va en el núcleo %d", core);
 	while (!D.quit) {
 		DlItem s;
 		bool have = false;
@@ -2486,6 +2565,7 @@ static void dl_thread(void *arg)
 			set_state(s.id, DL_FAIL, "offline", NULL);
 		else
 			run(&s);
+		dl_lowprio(false);
 		ins_fetch_set(false);
 		D.cur = 0;
 		dl_retry_later(s.id);

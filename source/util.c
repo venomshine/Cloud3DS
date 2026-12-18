@@ -185,6 +185,8 @@ bool util_mcu(void)
 	return s_mcu;
 }
 
+volatile bool g_ptm_busy;
+
 int util_battery(bool *charging)
 {
 	static u64 last;
@@ -193,7 +195,7 @@ int util_battery(bool *charging)
 	u64 now = util_ms();
 	if (!s_bat_init)
 		util_battery_init();
-	if (pct < 0 || now - last > 5000) {
+	if ((pct < 0 || now - last > 5000) && !g_ptm_busy) { // (mientras se lee el registro de juego, ptm no contesta)
 		last = now;
 		u8 v = 0, c = 0;
 		if (s_mcu && R_SUCCEEDED(MCUHWC_GetBatteryLevel(&v)) && v <= 100)

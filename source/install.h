@@ -76,4 +76,5 @@ void ins_info_reset(void);
 CiaPeek *ins_peek_new(void);
 void ins_peek_feed(CiaPeek *k, u64 at, const void *d, size_t n); /* (lo que llega, desde la posición at) */
 void ins_peek_free(CiaPeek *k);
+bool ins_peek_want(const CiaPeek *k, u64 *at, u32 *len); /* lo que falta para el icono: se puede pedir aparte */
 void ins_fetch_set(bool on); /* mientras se baja: la pantalla de instalación (ins_streaming) */

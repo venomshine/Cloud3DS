@@ -21660,8 +21660,9 @@ static int st_shots_load(int i)
 			STO.sh_done[k] = loaded = true, lf = g_time;
 			u8 *px = NULL;
 			int pw, ph, ow, oh;
-			if (img_load_fit(s->shot[k], 400, 480, &px, &pw, &ph, &ow, &oh) == IMG_OK)
-				tex_from_rgba(&STO.sh[k], px, pw, ph);
+			int ir = img_load_fit(s->shot[k], 400, 480, &px, &pw, &ph, &ow, &oh);
+			if (ir != IMG_OK || !tex_from_rgba(&STO.sh[k], px, pw, ph)) // (en el registro: por qué no sale)
+				util_log("tienda: la captura %d de %s no se pudo enseñar (%s, %d)", k + 1, s->name, s->shot[k], ir);
 			free(px);
 		}
 	}
@@ -21678,11 +21679,10 @@ static void st_top(void)
 	if (dt > 0.99f)
 		return;
 	float ha = 1 - dt;
-	// lo destacado: las de la pestaña, una tras otra cada 4 s
+	// lo destacado: la app elegida abajo, en el mismo orden que la lista
 	int R[ST_MAX], nr = 0;
-	for (int i = 0; i < STO.n; i++)
-		if (i != STO.self && STO.a[i].mine == (STO.tab == 0))
-			R[nr++] = i;
+	for (int j = 0; j < STO.nm; j++)
+		R[nr++] = STO.map[j];
 	if (!nr) {
 		if (dt > 0.01f)
 			return;
@@ -21694,13 +21694,14 @@ static void st_top(void)
 			app_idle_top(IC_STAR, _("Tienda"), STO.tab == 0 ? _("Todavía no hay apps originales en la tienda.") : _("Todavía no hay apps recomendadas en la tienda."));
 		return;
 	}
+	int want = STO.l.sel >= 0 && STO.l.sel < nr ? STO.l.sel : 0;
 	if (STO.hero_tab != STO.tab || STO.hero >= nr) {
-		STO.hero_tab = STO.tab, STO.hero = 0, STO.hero_prev = -1, STO.hero_t = 1;
+		STO.hero_tab = STO.tab, STO.hero = want, STO.hero_prev = -1, STO.hero_t = 1;
 		STO.hero_at = util_ms();
 	}
-	if (STO.det < 0 && nr > 1 && util_ms() - STO.hero_at > 4000) {
+	if (STO.det < 0 && want != STO.hero) { // la que se elige abajo
 		STO.hero_prev = STO.hero;
-		STO.hero = (STO.hero + 1) % nr;
+		STO.hero = want;
 		STO.hero_t = g_a11y.reduce_motion ? 1 : 0;
 		STO.hero_at = util_ms();
 	}
@@ -26660,8 +26661,9 @@ static void dl_notify_poll(void)
 
 static void lid_and_sleep(void)
 {
-	u8 open = 1;
-	PTMU_GetShellState(&open);
+	static u8 open = 1;
+	if (!g_ptm_busy) // (mientras se lee el registro de juego, ptm no contesta: la tapa, como estaba)
+		PTMU_GetShellState(&open);
 	// con música sigue con la tapa cerrada (también en pausa, para poder reanudarla con L o R sin abrirla)
 	bool dl_work = dl_active() > 0; // descargas en cola o bajando (también esperando a reintentar)
 	// Ajustes → Música: si no tiene que seguir sonando, al cerrar la tapa se pausa y la consola puede dormirse

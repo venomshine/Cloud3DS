@@ -685,6 +685,7 @@ bool ins_stream_info(InsReq *out, int *gen)
 struct CiaPeek {
 	u64 co;      // dónde empieza el contenido
 	u64 exo;     // dónde empieza el ExeFS
+	u64 meta;    // dónde está el SMDH de la sección «meta» del CIA, al final (0: no tiene)
 	u64 tid;
 	int stage;   // -1 cabecera del CIA, 0 cabecera NCCH, 1 cabecera ExeFS, 2 SMDH, 3 hecho (o no se puede)
 	u64 want;    // dónde empieza lo que se busca
@@ -744,6 +745,8 @@ void ins_peek_feed(CiaPeek *k, u64 at, const void *dv, size_t n)
 				return;
 			}
 			k->co = al64(rd32le(c)) + al64(rd32le(c + 8)) + al64(rd32le(c + 0xC)) + al64(rd32le(c + 0x10));
+			if (rd32le(c + 0x14) >= 0x400 + 0x36C0) // (la «meta» lleva el mismo icono, sin cifrar nunca)
+				k->meta = k->co + al64(rd64le(c + 0x18)) + 0x400;
 			k->stage = 0, k->want = k->co, k->wlen = 0x200, k->got = 0;
 		} else if (k->stage == 0) { // cabecera NCCH: el título y el ExeFS, si el contenido no va cifrado
 			u32 eo = rd32le(c + 0x1A0);
@@ -752,14 +755,14 @@ void ins_peek_feed(CiaPeek *k, u64 at, const void *dv, size_t n)
 				return;
 			}
 			peek_found_tid(k, (u64)rd32le(c + 0x118) | (u64)rd32le(c + 0x11C) << 32);
-			if (!(c[0x18F] & 0x04) || !eo) {
-				k->stage = 3;
-				return;
+			if (!(c[0x18F] & 0x04) || !eo) { // cifrado: el de la «meta», si la tiene
+				k->stage = k->meta ? 2 : 3, k->want = k->meta, k->wlen = 0x36C0, k->got = 0;
+				continue;
 			}
 			k->exo = k->co + (u64)eo * 0x200;
 			k->stage = 1, k->want = k->exo, k->wlen = 0x200, k->got = 0;
 		} else if (k->stage == 1) { // cabecera ExeFS: dónde está «icon»
-			k->stage = 3;
+			k->stage = k->meta ? 2 : 3, k->want = k->meta, k->wlen = 0x36C0, k->got = 0;
 			for (int i = 0; i < 10; i++) {
 				const u8 *f = c + i * 16;
 				if (!memcmp(f, "icon", 5) && rd32le(f + 12) >= 0x36C0) {
@@ -773,6 +776,15 @@ void ins_peek_feed(CiaPeek *k, u64 at, const void *dv, size_t n)
 			k->stage = 3;
 		}
 	}
+}
+
+/* lo siguiente que hace falta para el icono (para pedirlo aparte, al empezar); false: ya está o no se puede */
+bool ins_peek_want(const CiaPeek *k, u64 *at, u32 *len)
+{
+	if (!k || k->stage >= 3)
+		return false;
+	*at = k->want + k->got, *len = k->wlen - k->got;
+	return true;
 }
 
 void ins_fetch_set(bool on)
