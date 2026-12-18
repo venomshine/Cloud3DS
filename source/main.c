@@ -1478,6 +1478,9 @@ static struct {
 	bool open, just;
 	float anim;
 	int sel;          // botón elegido con la cruceta en la hoja
+	bool om, om_just; // el menú ⋯ de la hoja (radio, comentarios, temporizador, artista, añadir a una lista)
+	float om_anim;
+	int om_sel;
 	Texture cover;
 	Texture blur;     // la carátula en 16 × 16, suavizada: el fondo difuminado de arriba
 	u32 cover_track, cover_rev;
@@ -2916,7 +2919,10 @@ static void dw_show(const DlItem *d)
 	DW.open = true, DW.res = false;
 	DW.id = d->id, DW.d = *d;
 	DW.rev = ~dl_rev(), DW.t0 = util_ms(), DW.secs = 0;
-	DW.gen = -1, DW.has_icon = false, DW.title[0] = 0;
+	DW.has_icon = false, DW.title[0] = 0;
+	// el nombre y el icono que haya ahora son de la descarga anterior: solo cuentan los que lleguen después
+	static InsReq old;
+	ins_stream_info(&old, &DW.gen);
 }
 
 static bool dw_retrying(const DlItem *d)
@@ -10038,6 +10044,7 @@ static void mu_skip_icon(float cx, float cy, float s, bool fwd, u32 c)
 }
 
 // una pastilla del reproductor: siempre con su icono y su nombre (ic -2: las barritas del ecualizador)
+static void sc_add_to_list(const ScTrack *t); // (en Música: la hoja de «Añadir a una lista»)
 #define MU_PILL_H 24
 static bool mu_pill(float x, float y, float w, int ic, const char *label, bool on, u32 acc, bool fresh)
 {
@@ -10065,13 +10072,15 @@ static void music_sheet(void)
 	if (MU.anim < 0.01f)
 		return;
 	bool scs = !strncmp(MU.s.name, "sc:", 3); // (de SoundCloud: la lista no es una carpeta)
-	float a = ease_out_cubic(MU.anim), h = scs ? 220 : 190, y = SCR_H - h - 4 + (1 - a) * 40;
+	float a = ease_out_cubic(MU.anim), h = 190, y = SCR_H - h - 4 + (1 - a) * 40;
 	draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
 	draw_shadow(8, y + 3, BOT_W - 16, h, 18, col_alpha(T.shadow, a));
 	draw_surface(8, y, BOT_W - 16, h, 18, 1);
-	if (!MU.open)
+	if (!MU.open) {
+		MU.om = false;
 		return;
-	bool fresh = MU.just || EQB.open; // (con el ecualizador abierto, la hoja no atiende)
+	}
+	bool fresh = MU.just || EQB.open || MU.om || MU.om_anim > 0.01f; // (con el ecualizador o el menú abiertos, no atiende)
 	MU.just = false;
 	if (MU.s.st == MU_OFF) { // (con un archivo que falla, sigue abierta: pasa a la siguiente)
 		MU.open = false;
@@ -10079,7 +10088,7 @@ static void music_sheet(void)
 	}
 	mu_sync_cover();
 	draw_rrect(BOT_W / 2 - 16, y + 6, 32, 4, 2, col_alpha(T.text3, 0.45f)); // (el asa)
-	// arriba: la portada, lo que suena y «Detener»
+	// arriba: la portada, lo que suena y el menú ⋯
 	const float CS = 44, X0 = 20, X1 = BOT_W - 20, hy = y + 18;
 	if (MU.cover.ok)
 		draw_texture_round(&MU.cover, X0, hy, CS, CS, 8, 1);
@@ -10087,11 +10096,11 @@ static void music_sheet(void)
 		draw_rrect(X0, hy, CS, CS, 8, col_alpha(MU_ACC, 0.22f));
 		draw_icon(IC_SPEAKER, X0 + CS / 2, hy + CS / 2, 18, MU_ACC);
 	}
-	const char *stl = _("Detener");
-	float sw = text_width(stl, TS_SUB) + 30, sx = X1 - sw;
-	draw_rrect(sx, hy + 2, sw, 22, 11, touch_in(sx, hy + 2, sw, 22) ? col_alpha(T.danger, 0.22f) : col_alpha(T.danger, 0.12f));
-	draw_icon(IC_STOP, sx + 12, hy + 13, 10, T.danger);
-	text_draw(stl, sx + 22, hy + 13 - text_lineh(TS_SUB) / 2, TS_SUB, T.danger);
+	const float mx = X1 - 12, my = hy + 13, sx = X1 - 28;
+	draw_circle(mx, my, 12, touch_in(mx - 16, my - 16, 32, 32) ? col_lerp(T.surface2, T.text, 0.1f) : T.surface2);
+	draw_icon(IC_DOTS, mx, my, 14, T.text2);
+	if (!fresh && tap(mx - 16, my - 16, 32, 32))
+		MU.om = MU.om_just = true, MU.om_sel = 0, fresh = true;
 	float tx = X0 + CS + 10;
 	text_draw_clip(MU.s.title, tx, hy + 1, sx - 8 - tx, TS_TITLE, T.text);
 	char sub[200], pos[32] = "";
@@ -10151,42 +10160,56 @@ static void music_sheet(void)
 	}
 	if (!fresh && U.buttons && (g_kdown & KEY_A))
 		run = MU.sel;
-	// las funciones, con su nombre: tres por fila
-	const float G = 6, pw = (X1 - X0 - 2 * G) / 3;
+	// debajo, Me gusta (en SoundCloud) y el ecualizador; lo demás, en el menú ⋯
+	const float G = 6;
 	float ry = cy + 34;
 	int eq = music_eq();
-	bool go = false;
-	char tm[24];
-	if (SLP.min)
-		snprintf(tm, sizeof tm, _("%d min"), slp_left());
-	else
-		util_strlcpy(tm, _("Temporizador"), sizeof tm);
-	if (scs) {
-		ScTrack cur;
-		bool have = sc_track(MU.s.name + 3, &cur), liked = have && scl_liked(cur.id);
-		if (mu_pill(X0, ry, pw, IC_BOLT, _("Radio"), SCS.radio, ST_SC, fresh)) {
-			SCS.radio = !SCS.radio, scs_save();
-			toast_icon(SCS.radio ? _("Radio activada: al terminar la lista, sonarán canciones similares") : _("Radio desactivada"), IC_BOLT, SCS.radio ? ST_SC : T.text2);
-		}
-		if (mu_pill(X0 + pw + G, ry, pw, IC_CHAT, _("Comentarios"), SCS.comments, MU_ACC, fresh)) {
-			SCS.comments = !SCS.comments, scs_save();
-			toast_icon(SCS.comments ? _("Comentarios visibles arriba") : _("Comentarios ocultos"), IC_CHAT, SCS.comments ? MU_ACC : T.text2);
-		}
-		if ((mu_pill(X0 + 2 * (pw + G), ry, pw, IC_HEART, liked ? _("Te gusta") : _("Me gusta"), liked, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_R))) && have)
-			sc_toggle_like(&cur);
-		ry += MU_PILL_H + 6;
-	}
-	if (mu_pill(X0, ry, pw, -2, eq ? _(EQ_NAMES[eq]) : _("Ecualizador"), eq != 0, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_L))) {
+	ScTrack cur;
+	bool have = scs && sc_track(MU.s.name + 3, &cur), liked = have && scl_liked(cur.id);
+	float pw = scs ? (X1 - X0 - G) / 2 : X1 - X0, ex = scs ? X0 + pw + G : X0;
+	if (scs && (mu_pill(X0, ry, pw, IC_HEART, liked ? _("Te gusta") : _("Me gusta"), liked, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_R))) && have)
+		sc_toggle_like(&cur);
+	if (mu_pill(ex, ry, pw, -2, eq ? _(EQ_NAMES[eq]) : _("Ecualizador"), eq != 0, MU_ACC, fresh) || (!fresh && (g_kdown & KEY_L))) {
 		EQB.open = EQB.just = true, fresh = true;
 		g_kdown &= ~KEY_L;
 	}
-	if (mu_pill(X0 + pw + G, ry, pw, IC_CLOCK, tm, SLP.min != 0, MU_ACC, fresh))
+	// el menú ⋯
+	enum { O_RADIO, O_COMM, O_TIMER, O_GO, O_ADD };
+	int oact = -1;
+	{
+		IconId ic[5];
+		const char *lab[5];
+		u32 col[5];
+		int act[5], n = 0;
+		char tm[24];
+		if (SLP.min)
+			snprintf(tm, sizeof tm, _("%d min"), slp_left());
+		else
+			util_strlcpy(tm, _("Temporizador"), sizeof tm);
+		if (scs) {
+			ic[n] = IC_BOLT, lab[n] = _("Radio"), col[n] = SCS.radio ? ST_SC : T.text, act[n++] = O_RADIO;
+			ic[n] = IC_CHAT, lab[n] = _("Comentarios"), col[n] = SCS.comments ? MU_ACC : T.text, act[n++] = O_COMM;
+		}
+		ic[n] = IC_CLOCK, lab[n] = tm, col[n] = SLP.min ? MU_ACC : T.text, act[n++] = O_TIMER;
+		ic[n] = scs ? IC_USER : IC_FOLDER, lab[n] = scs ? _("Ver artista") : _("Ir a la carpeta"), col[n] = T.text, act[n++] = O_GO;
+		if (have)
+			ic[n] = IC_PLUS, lab[n] = _("Añadir a una lista…"), col[n] = T.text, act[n++] = O_ADD;
+		int r = sheet_list(&MU.om, &MU.om_just, &MU.om_anim, &MU.om_sel, MU.s.title, ic, lab, col, n);
+		if (r >= 0)
+			oact = act[r];
+	}
+	if (oact == O_RADIO) {
+		SCS.radio = !SCS.radio, scs_save();
+		toast_icon(SCS.radio ? _("Radio activada: al terminar la lista, sonarán canciones similares") : _("Radio desactivada"), IC_BOLT, SCS.radio ? ST_SC : T.text2);
+	} else if (oact == O_COMM) {
+		SCS.comments = !SCS.comments, scs_save();
+		toast_icon(SCS.comments ? _("Comentarios visibles arriba") : _("Comentarios ocultos"), IC_CHAT, SCS.comments ? MU_ACC : T.text2);
+	} else if (oact == O_TIMER)
 		slp_cycle();
-	go = mu_pill(X0 + 2 * (pw + G), ry, pw, scs ? IC_USER : IC_FOLDER, scs ? _("Ver artista") : _("Ir a la carpeta"), false, MU_ACC, fresh);
-	go = go || (!fresh && (g_kdown & KEY_Y));
-	if (!fresh && (tap(sx, hy + 2, sw, 22) || (g_kdown & KEY_X))) {
-		music_stop();
+	bool go = oact == O_GO || (!fresh && (g_kdown & KEY_Y));
+	if (oact == O_ADD) {
 		MU.open = false;
+		sc_add_to_list(&cur);
 	} else if (go && scs) {
 		MU.open = false;
 		sc_show();
@@ -10281,6 +10304,12 @@ static struct {
 	int atab;            // la sección del perfil a la vista (0 populares, 1 canciones, 2 álbumes, 3 listas)
 	int rtab;            // la búsqueda: la pestaña a la vista (0 todo, 1 canciones, 2 artistas, 3 álbumes, 4 playlists)
 } SCV;
+
+static void sc_add_to_list(const ScTrack *t)
+{
+	sc_show();
+	SCV.am_t = *t, SCV.am = SCV.am_just = true, SCV.am_sel = 0;
+}
 
 // el perfil del que se abrió un álbum o una lista: para volver a él con B sin pedirlo otra vez
 static struct {
@@ -13215,7 +13244,7 @@ static void ml_bottom(void)
 			draw_circle(BOT_W - 24, y + RH / 2, 11, col_alpha(MU_ACC, 0.3f));
 			draw_icon(IC_DOTS, BOT_W - 24, y + RH / 2, 14, MU_ACC);
 		}
-		bool open = (t && was) || activate(l, i);
+		bool open = t || activate(l, i); // con un toque se abre o suena (antes hacía falta elegirla primero)
 		if (t && was && g_touch.px > BOT_W - 44)
 			ML.om = ML.om_just = true, ML.om_sel = 0, ML.om_i = i;
 		else if (open) {
@@ -18691,7 +18720,7 @@ static void set_main(bool live)
 	                      .desc = _("El ecualizador y si la música sigue sonando con la tapa cerrada.")};
 	r[SET_CLOUD] = (SRow){.kind = SG_NAV, .ic = IC_CLOUD, .t = _("Nube"), .s = _("OneDrive, capturas y partidas"),
 	                      .desc = _("Tu cuenta de OneDrive y la copia automática de capturas y partidas.")};
-	r[SET_SHARE] = (SRow){.kind = SG_NAV, .ic = IC_SEND, .t = _("Compartir"), .s = _("Apps, confianza y otras 3DS"),
+	r[SET_SHARE] = (SRow){.kind = SG_NAV, .ic = IC_SEND, .t = _("Compartir homebrew"), .s = _("Apps, confianza y otras 3DS"),
 	                      .desc = _("Las apps que compartes, las consolas de confianza y las otras 3DS en las que entras sin PIN.")};
 	r[SET_CC] = (SRow){.kind = SG_NAV, .ic = IC_MENU, .t = _("Centro de control"), .s = _("Botones visibles"),
 	                   .desc = _("Elige qué botones aparecen en el centro de control. Los que quites dejarán su espacio libre.")};
@@ -18925,7 +18954,7 @@ static void set_cloud(bool live)
 // ---- Compartir: mis apps, las de confianza y las otras 3DS abiertas
 static void set_share(bool live)
 {
-	tab_header(_("Compartir"), true);
+	tab_header(_("Compartir homebrew"), true);
 	sv_share_refresh(true);
 	static float st_t = -100;
 	if (g_time - st_t > 1)
