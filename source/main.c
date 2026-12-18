@@ -21154,7 +21154,8 @@ static struct {
 	float hero_t;
 	u64 hero_at;
 	int hero_tab;
-} STO = {.rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1};
+	int self;             // i3DS en la lista (-1: no está): va aparte, en su tarjeta de arriba
+} STO = {.rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1, .self = -1};
 
 static void st_free_tex(void)
 {
@@ -21175,11 +21176,23 @@ static bool st_has(const char *s, const char *q)
 	return false;
 }
 
+// ¿es i3DS? (por su repositorio o, si la lista trae su title_id, por él)
+static bool st_is_self(const StApp *a)
+{
+	return !strcasecmp(a->repo, "venomshine/Cloud3DS") || (a->tid && title_is_self(a->tid));
+}
+
 static void st_remap(void)
 {
 	STO.nm = 0;
+	STO.self = -1;
 	for (int i = 0; i < STO.n; i++)
-		if (STO.a[i].mine == (STO.tab == 0) && (!STO.q[0] || st_has(STO.a[i].name, STO.q)))
+		if (st_is_self(&STO.a[i]))
+			STO.self = i;
+	if (STO.self >= 0 && STO.tab == 0 && !STO.q[0]) // (su tarjeta, la primera)
+		STO.map[STO.nm++] = STO.self;
+	for (int i = 0; i < STO.n; i++)
+		if (i != STO.self && STO.a[i].mine == (STO.tab == 0) && (!STO.q[0] || st_has(STO.a[i].name, STO.q)))
 			STO.map[STO.nm++] = i;
 	if (STO.l.sel >= STO.nm)
 		STO.l.sel = STO.nm ? STO.nm - 1 : 0;
@@ -21313,6 +21326,8 @@ static const DlItem *st_dl(int i)
 static void st_act(int i)
 {
 	const StApp *a = &STO.a[i];
+	if (i == STO.self) // (es esta misma)
+		return;
 	const DlItem *d = st_dl(i);
 	if (d) { // bajando: el círculo la detiene
 		dl_op(d->id, DL_CANCEL);
@@ -21488,7 +21503,7 @@ static void st_top(void)
 	// lo destacado: las de la pestaña, una tras otra cada 4 s
 	int R[ST_MAX], nr = 0;
 	for (int i = 0; i < STO.n; i++)
-		if (STO.a[i].mine == (STO.tab == 0))
+		if (i != STO.self && STO.a[i].mine == (STO.tab == 0))
 			R[nr++] = i;
 	if (!nr) {
 		if (dt > 0.01f)
@@ -21528,12 +21543,35 @@ static void st_top(void)
 }
 
 // ---------- abajo: la lista
+// i3DS, en su tarjeta: su degradado, su icono, el nombre y la versión que se está usando
+static void st_self_card(int i, float x, float y, float w, float h, float a, bool hi)
+{
+	const StApp *s = &STO.a[i];
+	draw_shadow(x, y + 3, w, h, 16, col_alpha(T.shadow, a));
+	draw_rrect_vgrad(x, y, w, h, 16, col_alpha(col_hex(s->c0), a), col_alpha(col_hex(s->c1), a));
+	if (hi)
+		draw_rrect(x, y, w, h, 16, col_alpha(0xFF000000, 0.14f * a));
+	const float S = 44;
+	st_icon(i, x + 12, y + (h - S) / 2, S, a, true);
+	float tx = x + 12 + S + 12, tw = w - (tx - x) - 14;
+	char sub[64];
+	snprintf(sub, sizeof sub, "%s · v%s", _("Estás usándola"), APP_VERSION);
+	float th = text_lineh(0.66f) + 2 + text_lineh(TS_SUB), ty = y + (h - th) / 2;
+	text_draw_clip(s->name, tx, ty, tw, 0.66f, col_alpha(0xFFFFFFFF, a));
+	text_draw_clip(sub, tx, ty + text_lineh(0.66f) + 2, tw, TS_SUB, col_alpha(0xE0FFFFFF, a));
+}
+
 static void st_list(float la, float ox, bool live)
 {
-	const float TOPY = VIEW_Y + 2, RH = 44, CX = 12 + ox, CW = BOT_W - 24;
+	const float TOPY = VIEW_Y + 2, RH = 44, CH = 62, CG = 10, CX = 12 + ox, CW = BOT_W - 24;
 	const int n = STO.nm;
+	const bool card = n && STO.map[0] == STO.self; // (la primera fila es la tarjeta de i3DS)
+	const int nr = n - card;                       // las filas de la lista
+	const float ly = card ? CH + CG : 0;           // dónde empieza la lista
+#define ROWY(r) (card ? ((r) == 0 ? 0 : ly + ((r) - 1) * RH) : (r) * RH)
+#define ROWH(r) (card && (r) == 0 ? CH : RH)
 	List *l = &STO.l;
-	float vh = SCR_H - TOPY - g_mu_inset, total = n ? n * RH + 12 : 0, max = fmaxf(0, total - vh);
+	float vh = SCR_H - TOPY - g_mu_inset, total = n ? ly + nr * RH + 12 : 0, max = fmaxf(0, total - vh);
 	if (live && g_touch.held && g_touch.drag && g_touch.sy >= TOPY && g_touch.sy < TOPY + vh) {
 		l->target -= g_touch.y - g_touch.py;
 		l->off = l->target;
@@ -21543,8 +21581,8 @@ static void st_list(float la, float ox, bool live)
 		if ((g_krepeat & KEY_UP) && !(l->sel == 0 && hdr_enter())) l->sel--;
 		l->sel = l->sel < 0 ? 0 : l->sel >= n ? n - 1 : l->sel;
 		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
-			if (l->sel * RH < l->target) l->target = l->sel * RH;
-			if ((l->sel + 1) * RH + 8 > l->target + vh) l->target = (l->sel + 1) * RH + 8 - vh;
+			if (ROWY(l->sel) < l->target) l->target = ROWY(l->sel);
+			if (ROWY(l->sel) + ROWH(l->sel) + 8 > l->target + vh) l->target = ROWY(l->sel) + ROWH(l->sel) + 8 - vh;
 		}
 	}
 	l->target = clampf(l->target, 0, max);
@@ -21566,20 +21604,35 @@ static void st_list(float la, float ox, bool live)
 	}
 	gfx_clip(0, TOPY, BOT_W, vh);
 	float y0 = TOPY - l->off;
-	draw_shadow(CX, y0 + 3, CW, n * RH, 14, LA(T.shadow));
-	draw_surface(CX, y0, CW, n * RH, 14, la);
+	if (nr) {
+		draw_shadow(CX, y0 + ly + 3, CW, nr * RH, 14, LA(T.shadow));
+		draw_surface(CX, y0 + ly, CW, nr * RH, 14, la);
+	}
 	bool inview = g_touch.sy >= TOPY && g_touch.sy < TOPY + vh;
 	for (int r = 0; r < n; r++) {
 		int i = STO.map[r];
-		float y = y0 + r * RH;
-		if (y + RH < TOPY || y > TOPY + vh)
+		float y = y0 + ROWY(r), rh = ROWH(r);
+		if (y + rh < TOPY || y > TOPY + vh)
 			continue;
+		bool focus = U.buttons && r == l->sel && !g_dialog.open && live;
+		if (card && r == 0) { // i3DS: sin botón; tocarla abre su ficha
+			bool press = live && inview && touch_in(CX, y, CW, rh);
+			st_self_card(i, CX, y, CW, rh, la, press);
+			if (focus)
+				draw_rrect_outline(CX - 2, y - 2, CW + 4, rh + 4, 18, 1.5f, LA(T.accent));
+			if ((live && inview && tap(CX, y, CW, rh)) || (focus && live && (g_kdown & KEY_A))) {
+				l->sel = r;
+				STO.det = STO.det_last = i;
+				STO.d.off = STO.d.target = 0;
+			}
+			continue;
+		}
 		const float BW = 58, BHh = 22, bx = CX + CW - 10 - BW, by = y + (RH - BHh) / 2;
-		bool onb = touch_in(bx - 4, y, BW + 8, RH), focus = U.buttons && r == l->sel && !g_dialog.open && live;
+		bool onb = touch_in(bx - 4, y, BW + 8, RH);
 		bool press = live && inview && touch_in(CX, y, CW, RH) && !onb;
 		if (press || focus)
 			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, (T.dark ? 0.10f : 0.055f) * la));
-		if (r)
+		if (r > (int)card)
 			draw_rect(CX + 52, y, CW - 52, 1, col_alpha(T.divider, 0.7f * la));
 		st_icon(i, CX + 9, y + (RH - 34) / 2, 34, la, false);
 		const StApp *s = &STO.a[i];
@@ -21602,6 +21655,8 @@ static void st_list(float la, float ox, bool live)
 	}
 	gfx_clip_off();
 #undef LA
+#undef ROWY
+#undef ROWH
 }
 
 // ---------- abajo: la ficha
@@ -21635,7 +21690,9 @@ static void st_det(int i, float a, float ox, bool live)
 	st_icon(i, X, y, 58, a, true);
 	text_draw_clip(s->name, X + 70, y + 2, W - 70, TS_TITLE, col_alpha(T.text, a));
 	text_draw_clip(s->author, X + 70, y + 2 + text_lineh(TS_TITLE), W - 70, TS_SUB, col_alpha(T.text3, a));
-	if (st_btn(i, X + 70, y + 34, 78, 24, a, live, U.buttons && live, false) || (live && (g_kdown & (KEY_A | KEY_Y))))
+	if (i == STO.self)
+		text_draw(_("Estás usándola"), X + 70, y + 34 + (24 - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(T.text2, a));
+	else if (st_btn(i, X + 70, y + 34, 78, 24, a, live, U.buttons && live, false) || (live && (g_kdown & (KEY_A | KEY_Y))))
 		st_act(i);
 	y += 68;
 	// la franja: tamaño, versión e idiomas

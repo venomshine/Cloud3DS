@@ -1600,6 +1600,7 @@ static const TrEntry TR_TAB[] = {
 	{"Cargando la tienda…", "Loading the store…", "ストアを読み込み中…"},
 	{"Todavía no hay apps originales en la tienda.", "There are no original apps in the store yet.", "ストアにはまだオリジナルアプリがありません。"},
 	{"Todavía no hay apps recomendadas en la tienda.", "There are no recommended apps in the store yet.", "ストアにはまだおすすめアプリがありません。"},
+	{"Estás usándola", "You're using it", "使用中"},
 	{"Ninguna app de esta pestaña tiene ese nombre.", "No app in this tab has that name.", "このタブにその名前のアプリはありません。"},
 	{"No se pudo cargar la tienda", "Couldn't load the store", "ストアを読み込めませんでした"},
 	{"Aún no hay apps originales", "No originals yet", "オリジナルはまだありません"},

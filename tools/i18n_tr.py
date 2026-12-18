@@ -315,6 +315,7 @@ TR = {
     'Escanéalo con tu móvil': ('Scan it with your phone', 'スマホでスキャン'),
     'Software libre · licencia GPL-3.0': ('Free software · GPL-3.0 license', 'フリーソフト · GPL-3.0'),
     'Acceso bloqueado por intentos fallidos': ('Access locked after failed attempts', '入力ミスが多いためロックしました'),
+    'Estás usándola': ("You're using it", '使用中'),
     'Todo listo para conectar': ('Ready to connect', '接続の準備ができました'),
     'Copiado': ('Copied', 'コピー'),
     'Movido': ('Moved', '移動'),
