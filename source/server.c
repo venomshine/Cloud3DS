@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -336,7 +336,7 @@ static void resp_head(Conn *c, int code, const char *ctype, u64 clen, const char
 	c->out_off = 0;
 	buf_printf(&c->out,
 	           "HTTP/1.1 %d %s\r\n"
-	           "Server: Cloud3DS\r\n"
+	           "Server: i3DS\r\n"
 	           "Content-Type: %s\r\n"
 	           "Content-Length: %llu\r\n"
 	           "Connection: %s\r\n"
@@ -701,7 +701,7 @@ static void h_hello(Conn *c)
 	Buf b = {0};
 	bool revoked = c->dev < 0 && revoked_token(c->token); /* toma el cerrojo: antes del bloque */
 	state_lock();
-	buf_printf(&b, "{\"app\":\"Cloud3DS\",\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
+	buf_printf(&b, "{\"app\":\"i3DS\",\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
 	buf_json_str(&b, G.console);
 	buf_printf(&b, ",\"authed\":%s,\"revoked\":%s", c->dev >= 0 ? "true" : "false", revoked ? "true" : "false");
 	/* las dos formas de entrar: para pasar la sesión de una a otra (h_handoff) */
@@ -2451,7 +2451,7 @@ static void h_devname(Conn *c)
 	resp_ok(c);
 }
 
-/* destacar con un color (1-6, 0 lo quita): solo es un dato de Cloud3DS, no toca la SD */
+/* destacar con un color (1-6, 0 lo quita): solo es un dato de i3DS, no toca la SD */
 static void h_mark(Conn *c)
 {
 	char p[1024], cs[4] = "";

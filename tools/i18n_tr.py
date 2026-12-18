@@ -969,7 +969,7 @@ TR = {
     'Este archivo CIA no corresponde a i3DS.': ('This CIA file is not i3DS.', 'そのCIAはi3DSではありません。'),
     'El archivo corresponde a una versión anterior a la instalada. La consola no permite instalar versiones anteriores.': ('This file is an older version than the installed one. The console does not allow installing older versions.', 'そのファイルはインストール済みより古いバージョンです。本体はダウングレードできません。'),
     'El archivo ya no se encuentra en la tarjeta SD.': ('The file is no longer on the SD card.', 'ファイルがSDカードにもうありません。'),
-    'Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí.': ("This version doesn't include the checksum file (Cloud3DS.sha256), so it can't be installed from here.", 'このバージョンには確認用ファイル(Cloud3DS.sha256)がないため、ここからはインストールできません。'),
+    'Esta versión no incluye el archivo de verificación (i3DS.sha256), por lo que no se puede instalar desde aquí.': ("This version doesn't include the checksum file (i3DS.sha256), so it can't be installed from here.", 'このバージョンには確認用ファイル(i3DS.sha256)がないため、ここからはインストールできません。'),
     'i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).': ('i3DS checks GitHub for new versions and, before installing them, verifies the integrity of the downloaded file (SHA-256).', 'i3DSはGitHubで新しいバージョンを確認します。インストール前に、ダウンロードしたファイルが本物か(SHA-256)を確認します。'),
     'Es i3DS %s. Se instalará como actualización y la aplicación se reiniciará.': ('This is i3DS %s. It will be installed as an update and the app will restart.', 'これはi3DS %sです。アップデートとしてインストールし、その後再起動します。'),
     'Versión %s · No instalado': ('Version %s · not installed', 'バージョン%s · 未インストール'),

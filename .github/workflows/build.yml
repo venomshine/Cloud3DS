@@ -62,7 +62,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import struct, sys
-          d = open('Cloud3DS.cia', 'rb').read()
+          d = open('i3DS.cia', 'rb').read()
           hs, _, _, cs, tk, tmd, _, cont = struct.unpack('<IHHIIIIQ', d[:32])
           al = lambda x: (x + 63) // 64 * 64
           o = al(hs) + al(cs) + al(tk) + al(tmd)
@@ -72,7 +72,7 @@ jobs:
           if magic != b'NCCH' or pid != 0x000400000C13D500:
               sys.exit('el CIA no tiene el NCCH o el title ID esperado')
           PY
-          if /opt/devkitpro/devkitARM/bin/arm-none-eabi-nm Cloud3DS.elf | grep -q ZSTD_decompressStream; then
+          if /opt/devkitpro/devkitARM/bin/arm-none-eabi-nm i3DS.elf | grep -q ZSTD_decompressStream; then
             echo "los .zcia se pueden instalar"
           else
             echo "::warning::esta compilación no instala .zcia"
@@ -81,6 +81,9 @@ jobs:
         with:
           name: i3DS-${{ github.sha }}
           path: |
+            i3DS.cia
+            i3DS.3dsx
+            i3DS.sha256
             Cloud3DS.cia
             Cloud3DS.3dsx
             Cloud3DS.sha256

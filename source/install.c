@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -367,7 +367,7 @@ void ins_decide(int id, int what)
 		InsReq *r = &I.q[i];
 		if (r->st != INS_PENDING || (id >= 0 && r->id != id))
 			continue;
-		/* ni Cloud3DS (se actualiza desde Ajustes) ni bajar de versión: se quedan guardados */
+		/* ni i3DS (se actualiza desde Ajustes) ni bajar de versión: se quedan guardados */
 		if ((what == INS_ACCEPT || what == INS_ACCEPT_DEL) && !r->self && !(r->inst_ver >= 0 && r->inst_ver > r->ver))
 			r->st = INS_QUEUED, r->del_after = what == INS_ACCEPT_DEL && r->uploaded;
 		else
@@ -516,7 +516,7 @@ static void install_seed(u64 tid)
 			return;
 		long code = 0;
 		curl_easy_setopt(c, CURLOPT_URL, url);
-		curl_easy_setopt(c, CURLOPT_USERAGENT, "Cloud3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
+		curl_easy_setopt(c, CURLOPT_USERAGENT, "i3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
 		curl_easy_setopt(c, CURLOPT_CAINFO, "romfs:/certs/cacert.pem");
 		curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
 		curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
@@ -641,7 +641,7 @@ static const char *install_one(const InsReq *r, int xid)
 /* ---------- instalar mientras se descarga ----------
  * Como FBI: los bytes van a AM según llegan, sin guardar el .cia en la SD. Antes de empezar se
  * leen la cabecera y el TMD (los primeros KB) para hacer las mismas comprobaciones que al
- * instalar desde la SD: solo títulos que van a la SD, y Cloud3DS no se instala así. */
+ * instalar desde la SD: solo títulos que van a la SD, y i3DS no se instala así. */
 struct InsStream {
 	Handle h;
 	u64 tid, off;
@@ -812,7 +812,7 @@ InsStream *ins_stream_begin(const u8 *h, size_t n, char *err, size_t en)
 		util_strlcpy(err, "system_title", en);
 		return NULL;
 	}
-	if (tid == SELF_TID) { // Cloud3DS se actualiza desde Ajustes, no así
+	if (tid == SELF_TID) { // i3DS se actualiza desde Ajustes, no así
 		util_strlcpy(err, "self", en);
 		return NULL;
 	}

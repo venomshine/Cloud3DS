@@ -1,13 +1,13 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
 /* Actualizaciones desde las releases de GitHub. Todo va en un hilo propio:
  * buscar consulta releases/latest; actualizar descarga el .cia (o el .3dsx si
- * se abrió desde el Homebrew Launcher), lo comprueba con el Cloud3DS.sha256
+ * se abrió desde el Homebrew Launcher), lo comprueba con el i3DS.sha256 (o el Cloud3DS.sha256 de antes)
  * de la release y lo instala. Solo se ofrece una versión MAYOR que la actual. */
 #include "update.h"
 #include "cJSON.h"
@@ -25,7 +25,7 @@
 #include <strings.h>
 
 #ifndef UPDATE_URL
-#define UPDATE_URL "https://api.github.com/repos/venomshine/Cloud3DS/releases/latest"
+#define UPDATE_URL "https://api.github.com/repos/venomshine/i3DS/releases/latest"
 #endif
 #define CA_BUNDLE "romfs:/certs/cacert.pem"
 #define MAX_JSON  (512 * 1024)
@@ -166,7 +166,7 @@ static const char *http_get(const char *url, Mem *m, bool json)
 	char eb[CURL_ERROR_SIZE] = "";
 	curl_easy_setopt(c, CURLOPT_URL, url);
 	curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
-	curl_easy_setopt(c, CURLOPT_USERAGENT, "Cloud3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
+	curl_easy_setopt(c, CURLOPT_USERAGENT, "i3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
 	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
 	curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
 	curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
@@ -227,8 +227,10 @@ static void do_check(void)
 		set_state(UPD_ERROR, "bad_json");
 		return;
 	}
-	const char *want = envIsHomebrew() ? "Cloud3DS.3dsx" : "Cloud3DS.cia";
-	char file[512] = "", sha[512] = "";
+	// los archivos se llaman i3DS.*; los de antes (Cloud3DS.*) valen si la versión aún no trae los nuevos
+	bool hb = envIsHomebrew();
+	const char *want = hb ? "i3DS.3dsx" : "i3DS.cia", *want_old = hb ? "Cloud3DS.3dsx" : "Cloud3DS.cia";
+	char file[512] = "", sha[512] = "", file_old[512] = "", sha_old[512] = "";
 	const cJSON *a, *assets = cJSON_GetObjectItemCaseSensitive(r, "assets");
 	cJSON_ArrayForEach(a, assets)
 	{
@@ -237,8 +239,17 @@ static void do_check(void)
 			continue;
 		if (!strcmp(n->valuestring, want))
 			util_strlcpy(file, u->valuestring, sizeof file);
-		if (!strcmp(n->valuestring, "Cloud3DS.sha256"))
+		if (!strcmp(n->valuestring, "i3DS.sha256"))
 			util_strlcpy(sha, u->valuestring, sizeof sha);
+		if (!strcmp(n->valuestring, want_old))
+			util_strlcpy(file_old, u->valuestring, sizeof file_old);
+		if (!strcmp(n->valuestring, "Cloud3DS.sha256"))
+			util_strlcpy(sha_old, u->valuestring, sizeof sha_old);
+	}
+	if (!file[0] || !sha[0]) { // una versión de antes del nombre nuevo
+		util_strlcpy(file, file_old, sizeof file);
+		util_strlcpy(sha, sha_old, sizeof sha);
+		want = want_old;
 	}
 	const cJSON *body = cJSON_GetObjectItemCaseSensitive(r, "body");
 	LightLock_Lock(&U.lock);
@@ -278,7 +289,7 @@ static bool sha_matches(const u8 *data, size_t n, const char *list, const char *
 	return false;
 }
 
-// antes de instalar, como 3dsDL: que el archivo sea de verdad Cloud3DS y que quepa en la SD
+// antes de instalar, como 3dsDL: que el archivo sea de verdad i3DS y que quepa en la SD
 static u32 rd32le(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static u64 rd64be(const u8 *p)
 {
@@ -423,7 +434,7 @@ static void do_install(void)
 }
 
 /* ---------- desde un archivo de la SD ----------
- * El mismo CIA (o .3dsx) de Cloud3DS que se publica: pasado al PC a la SD, o subido desde la
+ * El mismo CIA (o .3dsx) de i3DS que se publica: pasado al PC a la SD, o subido desde la
  * web. Del CIA manda su ID de título, no el nombre del archivo, y se instala a trozos desde la SD. */
 static const char *install_cia_file(const char *path)
 {
@@ -619,7 +630,7 @@ void upd_init(const char *self_path)
 {
 	LightLock_Init(&U.lock);
 	LightEvent_Init(&U.ev, RESET_ONESHOT);
-	util_strlcpy(U.self, self_path && !strncmp(self_path, "sdmc:/", 6) ? self_path : "sdmc:/3ds/Cloud3DS.3dsx", sizeof U.self);
+	util_strlcpy(U.self, self_path && !strncmp(self_path, "sdmc:/", 6) ? self_path : "sdmc:/3ds/i3DS.3dsx", sizeof U.self);
 	curl_global_init(CURL_GLOBAL_DEFAULT);
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);

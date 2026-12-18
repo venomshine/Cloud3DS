@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -10,8 +10,8 @@
 #include <3ds.h>
 
 /* El brillo de las pantallas y apagar la de arriba, para el centro de control. Lo que se cambia aquí es solo mientras
- * Cloud3DS está abierta: al ir al menú HOME o al salir, vuelve el brillo que tenía la consola (y la pantalla de arriba
- * se enciende); al volver, se pone otra vez el de Cloud3DS. */
+ * i3DS está abierta: al ir al menú HOME o al salir, vuelve el brillo que tenía la consola (y la pantalla de arriba
+ * se enciende); al volver, se pone otra vez el de i3DS. */
 
 void lcd_init(void);
 void lcd_exit(void);

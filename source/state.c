@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -317,7 +317,7 @@ static bool jbool(cJSON *o, const char *k, bool def)
 	return cJSON_IsBool(v) ? cJSON_IsTrue(v) : def;
 }
 
-/* la carpeta de datos se llamaba Cloud3DS: la primera vez, lo que tenga pasa a i3DS. Primero de una vez (cambiarle
+/* la carpeta de datos se llamaba i3DS: la primera vez, lo que tenga pasa a i3DS. Primero de una vez (cambiarle
  * el nombre); si no se puede, cosa a cosa. Nunca se pisa lo que ya haya en la nueva (si existen las dos, eso se
  * queda en la vieja, intacto) ni se mueve un .3dsx (puede ser la propia app, abierta desde ahí). Lo que no se pudo
  * mover se queda donde estaba, sin perderse, y se vuelve a intentar la próxima vez */

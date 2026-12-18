@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -29,7 +29,7 @@ typedef struct {
 	u64  tid;
 	u16  ver;           /* versión del CIA */
 	int  inst_ver;      /* versión instalada, -1 si no está */
-	bool self;          /* es Cloud3DS: se actualiza desde Ajustes */
+	bool self;          /* es i3DS: se actualiza desde Ajustes */
 	bool uploaded;      /* recién subido para instalarlo: rechazar cancela la copia (se borra) */
 	bool deleted;       /* se rechazó y se borró de la SD (o se borró tras instalarlo) */
 	bool del_after;     /* borrar el .cia al terminar de instalarlo bien */

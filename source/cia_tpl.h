@@ -1,4 +1,4 @@
-/* Generado por tools/gen_cia_tpl.py a partir de Cloud3DS.cia: no editar a mano. */
+/* Generado por tools/gen_cia_tpl.py a partir de i3DS.cia: no editar a mano. */
 #pragma once
 
 static const u8 CIA_CERTS[0xA00] = {

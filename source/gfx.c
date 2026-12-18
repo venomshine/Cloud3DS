@@ -1,11 +1,11 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - motor gráfico
+// i3DS - motor gráfico
 #include "gfx.h"
 #include "i18n.h"
 #include <math.h>
@@ -41,7 +41,7 @@ static u64   s_last_ms;
 static C2D_SpriteSheet s_sprites;   // logo, resplandor y halo (romfs:/gfx/sprites.t3x)
 static void sprites_load(void);
 
-// colores propios de Cloud3DS (azul marino, tarjetas, azul cielo y violeta)
+// colores propios de i3DS (azul marino, tarjetas, azul cielo y violeta)
 A11y g_a11y;
 
 /* paleta inspirada en los colores del sistema de iOS (variantes accesibles): el texto secundario y los colores de
@@ -597,7 +597,7 @@ static void sparkle_impl(float cx, float cy, float r, float rot, float alpha, bo
 }
 void draw_sparkle(float cx, float cy, float r, float rot, float alpha) { sparkle_impl(cx, cy, r, rot, alpha, true, 0); }
 
-// logo de Cloud3DS: imágenes suavizadas generadas en el PC (tools/gen_art.py), no figuras.
+// logo de i3DS: imágenes suavizadas generadas en el PC (tools/gen_art.py), no figuras.
 // Están centradas en la caja real de la nube, así que (cx, cy) es su centro visual.
 enum { SPR_LOGO256, SPR_LOGO128, SPR_LOGO64, SPR_LOGO32, SPR_GLOW, SPR_HALO,
        SPR_MARK128, SPR_MARK64, SPR_MARK32, SPR_MK_BG, // (las piezas del logo de i3DS siguen a SPR_MK_BG en el orden de MarkPart)
@@ -896,7 +896,7 @@ static float glyph_w_r(u32 cp, float scale) {
     return w * scale;
 }
 
-// ajuste entre un número y la letra siguiente («Cloud3DS» en vez de «Cloud3 DS»):
+// ajuste entre un número y la letra siguiente («i3DS» en vez de «Cloud3 DS»):
 // algunas fuentes dan a los dígitos un ancho fijo con mucho aire a la derecha
 static float glyph_left(u32 cp) {
     charWidthInfo_s *wi = C2D_FontGetCharWidthInfo(NULL, C2D_FontGlyphIndexFromCodePoint(NULL, cp));

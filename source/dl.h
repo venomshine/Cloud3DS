@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -66,7 +66,7 @@ bool dl_url_ok(const char *url);
  * DLF_NOCONN: no conectó (se puede probar con libcurl); con DLF_OK, *code es el estado HTTP */
 enum { DLF_OK, DLF_NOCONN, DLF_FAIL };
 #define DL_METHOD_PATCH 0x100 /* PATCH (el servicio HTTP del sistema no lo tiene: siempre con libcurl) */
-/* para el hilo que llama: User-Agent propio (NULL, el de Cloud3DS) y la dirección final de su último dl_fetch */
+/* para el hilo que llama: User-Agent propio (NULL, el de i3DS) y la dirección final de su último dl_fetch */
 void dl_set_thread_ua(const char *ua);
 /* para el hilo que llama: sin comprobar el certificado (contenido público, como las descargas) */
 void dl_set_thread_noverify(bool on);

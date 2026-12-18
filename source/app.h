@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -22,6 +22,6 @@
 #define LINK_GITHUB  "https://github.com/venomshine"
 #define LINK_DISCORD "https://discord.com/invite/yVKp8JwV4e"
 #define LINK_KOFI    "https://ko-fi.com/venomshine"
-#define LINK_ISSUES  "https://github.com/venomshine/Cloud3DS/issues/new" /* informar de un problema */
+#define LINK_ISSUES  "https://github.com/venomshine/i3DS/issues/new" /* informar de un problema */
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))

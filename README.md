@@ -24,8 +24,8 @@ Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y list
 3. i3DS aparece en el menú HOME.
 
 **Instalar a mano**
-- **`.cia`**: descarga `Cloud3DS.cia` de la [última versión](https://github.com/venomshine/Cloud3DS/releases/latest), cópialo a la SD e instálalo con FBI.
-- **`.3dsx`**: copia `Cloud3DS.3dsx` a `sd:/3ds/` y ábrelo desde el Homebrew Launcher.
+- **`.cia`**: descarga `i3DS.cia` de la [última versión](https://github.com/venomshine/i3DS/releases/latest), cópialo a la SD e instálalo con FBI.
+- **`.3dsx`**: copia `i3DS.3dsx` a `sd:/3ds/` y ábrelo desde el Homebrew Launcher.
 
 Necesitas una consola con homebrew (por ejemplo, con [3ds.hacks.guide](https://3ds.hacks.guide/)) y conexión Wi-Fi. Funciona en 3DS, 2DS, New 3DS y New 2DS.
 
@@ -84,7 +84,7 @@ En lo que estoy trabajando para las siguientes versiones:
   - reorganizar los iconos a tu gusto;
   - agruparlos en carpetas.
 
-¿Echas algo en falta? Cuéntamelo en un [issue](https://github.com/venomshine/Cloud3DS/issues) o en [Discord](https://discord.com/invite/yVKp8JwV4e).
+¿Echas algo en falta? Cuéntamelo en un [issue](https://github.com/venomshine/i3DS/issues) o en [Discord](https://discord.com/invite/yVKp8JwV4e).
 
 ## Controles
 
@@ -105,7 +105,7 @@ Todo se puede hacer también con la pantalla táctil.
 
 ## Errores y sugerencias
 
-¿Algo falla o se ve raro? Abre un [issue](https://github.com/venomshine/Cloud3DS/issues) o escríbeme en [Discord](https://discord.com/invite/yVKp8JwV4e). Si algo falla en la red, el archivo `sd:/3ds/i3DS/net.log` ayuda mucho a encontrar el problema. Si quieres apoyar el proyecto, invítame a un café:
+¿Algo falla o se ve raro? Abre un [issue](https://github.com/venomshine/i3DS/issues) o escríbeme en [Discord](https://discord.com/invite/yVKp8JwV4e). Si algo falla en la red, el archivo `sd:/3ds/i3DS/net.log` ayuda mucho a encontrar el problema. Si quieres apoyar el proyecto, invítame a un café:
 
 <a href='https://ko-fi.com/W3A028X2KV' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi3.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 
@@ -117,8 +117,8 @@ Todo se puede hacer también con la pantalla táctil.
    dkp-pacman -S 3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd   # 3ds-zstd es opcional: sin él, los .zcia no se instalan
    make
    ```
-   Se genera `Cloud3DS.3dsx`.
-3. Para el `.cia`, pon [`bannertool`](https://github.com/carstene1ns/3ds-bannertool) y [`makerom`](https://github.com/3DSGuy/Project_CTR) en el PATH y ejecuta `make cia`. También genera `Cloud3DS.sha256`, que se sube a la release junto al `.cia` y el `.3dsx`: la app lo usa para comprobar las actualizaciones.
+   Se genera `i3DS.3dsx`.
+3. Para el `.cia`, pon [`bannertool`](https://github.com/carstene1ns/3ds-bannertool) y [`makerom`](https://github.com/3DSGuy/Project_CTR) en el PATH y ejecuta `make cia`. También genera `i3DS.sha256`, que se sube a la release junto al `.cia` y el `.3dsx`: la app lo usa para comprobar las actualizaciones.
 
 ```
 source/   código de la app
@@ -163,7 +163,7 @@ Para añadir o corregir traducciones, edita `tools/i18n_tr.py` y ejecuta `python
 
 Manage your console's SD card from your phone or PC: scan a QR code and you're in. No apps, no cables, nothing to set up — an easy alternative to FTPD. The interface is available in Spanish, English and Japanese.
 
-**Install:** open **FBI** → *Remote Install* → *Scan QR Code* and scan the QR above, or download `Cloud3DS.cia` / `Cloud3DS.3dsx` from the [latest release](https://github.com/venomshine/Cloud3DS/releases/latest).
+**Install:** open **FBI** → *Remote Install* → *Scan QR Code* and scan the QR above, or download `i3DS.cia` / `i3DS.3dsx` from the [latest release](https://github.com/venomshine/i3DS/releases/latest).
 
 **Use:** open i3DS with the console on Wi-Fi. Scan the QR code with your phone's camera, or type the address and PIN shown on the console in your PC's browser (same network). Browse, upload (drag and drop files or whole folders), download, copy and move, view photos and videos, rename and delete. If something already exists, choose to replace (or merge folders), rename, keep both, skip or cancel all. Highlight folders with a color, and system folders are shown in their own group. Devices show their real name when the network provides it, can be renamed and unpaired from the console. On the console, every feature is an app on the home menu: Files, Titles (installed games and apps, their size, updates, DLC, extra data, save backups and uninstalling), Connect (QR, address, PIN, activity and devices), Downloads (from a link or a QR code; CIA files install while they download), Cloud (OneDrive, managed like Files and kept up to date live; music, PDFs, manga and photos open straight from the cloud without saving to the SD card), Music (SoundCloud streaming with likes, your own playlists, followed artists with new-upload alerts, artist profiles, Discover, real waveforms, timed comments, radio, an equalizer and Circle Pad seeking, plus the SD card's music with album art), Reader (PDF, CBZ, EPUB, DOCX and TXT with covers and progress), Share (homebrew apps between consoles) and Settings. SELECT always returns to the home menu. Installing, uninstalling and deleting data show a waiting screen that blocks the buttons and HOME until they finish. The server can be turned off in Settings → Connection. The PIN stays the same until you change it (pick your own in Settings). Read-only mode and system-folder protection are on hand, and uploads and copies never leave half-written files behind.
 
@@ -171,9 +171,9 @@ Manage your console's SD card from your phone or PC: scan a QR code and you're i
 
 **Updates:** i3DS checks GitHub for new versions when it opens. Go to **Settings → Updates** to download, verify (SHA-256) and install the new one without FBI.
 
-**Build:** devkitPro with `3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd` (zstd is optional: without it .zcia files are recognised but not installed), then `make` (or `make cia` with bannertool and makerom, which also creates `Cloud3DS.sha256` for the release).
+**Build:** devkitPro with `3ds-dev 3ds-curl 3ds-mbedtls 3ds-zstd` (zstd is optional: without it .zcia files are recognised but not installed), then `make` (or `make cia` with bannertool and makerom, which also creates `i3DS.sha256` for the release).
 
-Bugs and ideas: [issues](https://github.com/venomshine/Cloud3DS/issues) or [Discord](https://discord.com/invite/yVKp8JwV4e).
+Bugs and ideas: [issues](https://github.com/venomshine/i3DS/issues) or [Discord](https://discord.com/invite/yVKp8JwV4e).
 
 ---
 
@@ -187,7 +187,7 @@ i3DS es software libre bajo la **[GNU GPL v3](LICENSE)** con términos adicional
 
 - Puedes usar, estudiar y modificar el código, pero lo que hagas con él también debe ser de código abierto bajo la GPL-3.0.
 - **Debes dar crédito visible** en tu README y en la pantalla de créditos o «Acerca de» de tu app:
-  > Basado en Cloud3DS de VENOMSHiNE — https://github.com/venomshine/Cloud3DS
+  > Basado en i3DS (antes Cloud3DS) de VENOMSHiNE — https://github.com/venomshine/i3DS
 - No puedes presentarlo como tuyo, y las versiones modificadas deben indicar que lo son.
 
 *License: GNU GPL v3 with additional attribution terms — see [NOTICE.md](NOTICE.md).*

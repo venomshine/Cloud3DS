@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Genera source/cia_tpl.h a partir de un CIA hecho con makerom (el propio Cloud3DS.cia):
+# Genera source/cia_tpl.h a partir de un CIA hecho con makerom (el propio i3DS.cia):
 # la cadena de certificados (pública), y un ticket y un TMD que sirven de plantilla para los CIA que
 # Compartir arma a partir de una app homebrew instalada (se cambian su ID, versión, tamaños y hashes).
 import struct, sys
-src = sys.argv[1] if len(sys.argv) > 1 else 'Cloud3DS.cia'
+src = sys.argv[1] if len(sys.argv) > 1 else 'i3DS.cia'
 d = open(src, 'rb').read()
 hs, typ, ver, cs, ts, ms, metas, cons = struct.unpack('<IHHIIIIQ', d[:0x20])
 al = lambda x: (x + 63) & ~63

@@ -10,7 +10,7 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
-TARGET		:=	Cloud3DS
+TARGET		:=	i3DS
 BUILD		:=	build
 SOURCES		:=	source lib lib/webp/src/dec lib/webp/src/dsp lib/webp/src/utils
 DATA		:=	data

@@ -1,11 +1,11 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - bucle principal e interfaz de la consola
+// i3DS - bucle principal e interfaz de la consola
 #include "app.h"
 #include "fsx.h"
 #include "browser.h"
@@ -118,7 +118,7 @@ enum { IS_GRAPHITE, IS_COLOR, IS_BW, IS_MONO, IS_COUNT };
 #define AP_WEB AP_HIST // el navegador: su pantalla de «próximamente» se conserva para una versión futura
 
 
-// actualizar desde un archivo: los CIA de Cloud3DS que hay en la SD, para elegir uno
+// actualizar desde un archivo: los CIA de i3DS que hay en la SD, para elegir uno
 static struct {
 	bool open, just;
 	float anim;
@@ -876,7 +876,7 @@ static int f_opts(float x, float y, float w, float RH, int n, const IconId *ic, 
 	return hit;
 }
 
-// se puede instalar: ni Cloud3DS (va por Actualizaciones) ni bajar de versión (AM no deja)
+// se puede instalar: ni i3DS (va por Actualizaciones) ni bajar de versión (AM no deja)
 static bool ins_can(const InsReq *r)
 {
 	return !(r->inst_ver >= 0 && r->inst_ver > r->ver);
@@ -1236,7 +1236,7 @@ static bool install_input(void)
 	for (int i = 0; i < U.ins_n; i++)
 		if (U.ins[i].st == INS_PENDING)
 			up |= U.ins[i].uploaded, got |= U.ins[i].fetched;
-	// Cloud3DS no se instala por la cola: va al actualizador (y luego se ofrece reiniciar)
+	// i3DS no se instala por la cola: va al actualizador (y luego se ofrece reiniciar)
 	bool self_upd = false;
 	for (int i = 0; i < U.ins_n; i++)
 		if (U.ins[i].st == INS_PENDING && U.ins[i].self && what == INS_ACCEPT && ins_can(&U.ins[i]) && !upd_busy()) {
@@ -1489,7 +1489,7 @@ static struct {
 } MU = {.cover_track = 0xFFFFFFFF};
 
 static int g_sheets_now; // hojas de opciones a la vista en esta vuelta (la barra de la música no se pone encima)
-#define ST_SC (T.accent2) // el acento de Música: el azul violeta del resto de Cloud3DS, el único color
+#define ST_SC (T.accent2) // el acento de Música: el azul violeta del resto de i3DS, el único color
 #define MU_ACC ST_SC
 
 // «Me gusta»: el corazón que se acaba de marcar late una vez y suelta unas chispas
@@ -1977,7 +1977,7 @@ static struct {
 	char extra[200];   // (UN_EXT: dónde quedó la copia)
 	int ins_icon_id;   // instalando: de qué petición es el icono cargado
 	bool ins_mode;     // la pantalla es de una instalación (se recuerda mientras se desvanece)
-	bool upd;          // y es la de Cloud3DS
+	bool upd;          // y es la de i3DS
 	Texture ins_icon;
 } UN = {.ins_icon_id = -1};
 enum { UN_ALL, UN_UPD, UN_DLC, UN_EXT };
@@ -2008,7 +2008,7 @@ static void un_thread(void *arg)
 }
 
 // la pantalla de espera: desinstalando o borrando (UN.busy), o instalando un CIA (de un archivo, del móvil, mientras se
-// descarga o la actualización de Cloud3DS)
+// descarga o la actualización de i3DS)
 static bool guard_on(void)
 {
 	return UN.busy || ins_busy() || ins_streaming() || upd_installing();
@@ -2036,11 +2036,11 @@ static struct {
 	char title[64]; // el juego
 	char line[160]; // «Instalado · versión 1.2.0», el motivo del fallo…
 	u64 secs;       // lo que tardó
-	bool self;      // la actualización de Cloud3DS: se reinicia sola
+	bool self;      // la actualización de i3DS: se reinicia sola
 	bool hold;      // …salvo si hay transferencias en marcha
 	float left;     // segundos hasta reiniciar
 	u64 tid;        // lo que se instaló, para Abrir (como en 3dsDL)
-	bool can_open;  // es un juego o una demo y Cloud3DS está instalada como CIA (abierta como .3dsx no puede saltar)
+	bool can_open;  // es un juego o una demo y i3DS está instalada como CIA (abierta como .3dsx no puede saltar)
 	u64 size;       // lo que ocupaba el CIA
 	bool cia_del;   // y se borró al terminar
 } UR;
@@ -2223,7 +2223,7 @@ static void un_top(void)
 		const char *steps[3];
 		int ns, cur;
 		const char *label, *caps;
-		if (!ir && !xs && UN.upd) { // la actualización de Cloud3DS: primero se descarga y luego se instala
+		if (!ir && !xs && UN.upd) { // la actualización de i3DS: primero se descarga y luego se instala
 			UpdInfo ui;
 			upd_get(&ui);
 			done = ui.done, tot = ui.total;
@@ -2327,7 +2327,7 @@ static void un_button(const char *glyph, const char *label, u32 fg, u32 bg, bool
 	text_draw_center_clip(t, BOT_W / 2, UN_BY + (UN_BH - text_lineh(TS_BODY)) / 2, UN_BW - 16, TS_BODY, col_alpha(fg, a));
 }
 
-// Abrir lo recién instalado sale de Cloud3DS: solo si no queda nada a medias (descargas, copias, instalaciones)
+// Abrir lo recién instalado sale de i3DS: solo si no queda nada a medias (descargas, copias, instalaciones)
 static bool un_open_ok(void)
 {
 	return UR.can_open && !xfer_active() && !dl_active() && !ins_busy() && !upd_busy();
@@ -2401,7 +2401,7 @@ static void un_card(void)
 			draw_glow_disc(cx, 66, 30 * k, col_hex(0xFF6961), T.fill_danger, a);
 			draw_icon(IC_CLOSE, cx, 66, 30 * k, col_alpha(0xFFFFFFFF, a));
 		}
-		if (UR.self) { // Cloud3DS se reinicia sola con la versión nueva (o se cierra, abierta como .3dsx)
+		if (UR.self) { // i3DS se reinicia sola con la versión nueva (o se cierra, abierta como .3dsx)
 			text_draw_center(_("i3DS actualizada"), cx, 114, TS_TITLE, col_alpha(T.text, a));
 			char m[160];
 			if (UR.hold)
@@ -2470,7 +2470,7 @@ static const char *ins_fail_text(const char *e)
 // al terminar una instalación: su resultado (el de la última que acabó)
 static void un_result_install(void)
 {
-	if (UN.upd) // la de Cloud3DS sigue con su propio aviso (reiniciar)
+	if (UN.upd) // la de i3DS sigue con su propio aviso (reiniciar)
 		return;
 	const InsReq *best = NULL;
 	for (int i = 0; i < U.ins_n; i++)
@@ -2520,7 +2520,7 @@ static void un_result_install(void)
 	nt_post(NA_TITLES, -1, UR.ok ? _("Instalado") : _("No se instaló"), UR.title);
 }
 
-// Cloud3DS se ha actualizado: el mismo resultado, que cuenta unos segundos y la vuelve a abrir con la versión nueva
+// i3DS se ha actualizado: el mismo resultado, que cuenta unos segundos y la vuelve a abrir con la versión nueva
 static void un_result_self(void)
 {
 	memset(&UR, 0, sizeof UR);
@@ -2539,7 +2539,7 @@ static void un_result_self(void)
 static void un_restart(void)
 {
 	if (!envIsHomebrew())
-		aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
+		aptSetChainloaderToSelf(); // vuelve a abrir i3DS, ya con la versión nueva
 	U.quit = true;                 // abierta como .3dsx, el Homebrew Launcher carga la nueva al volver a abrirla
 }
 
@@ -2562,7 +2562,7 @@ static bool un_result_input(void)
 	}
 	if (un_open_ok() && ((g_kdown & KEY_A) || (g_touch.up && !g_touch.drag && touch_in(UN_BX + UN_OKW + 8, UN_BY, UN_BW - UN_OKW - 8, UN_BH)))) {
 		util_log("abrir %016llX tras instalarlo", (unsigned long long)UR.tid);
-		aptSetChainloader(UR.tid, MEDIATYPE_SD); // al cerrar Cloud3DS, el sistema salta al juego
+		aptSetChainloader(UR.tid, MEDIATYPE_SD); // al cerrar i3DS, el sistema salta al juego
 		U.quit = true;
 		UR.on = false;
 	} else if ((g_kdown & (KEY_A | KEY_B)) || (g_touch.up && !g_touch.drag)) {
@@ -7362,7 +7362,7 @@ static void ms_install(void)
 		f_full(i, full, sizeof full);
 		int id = strlen(full) < 256 ? ins_request(full, G.console, false, err, sizeof err) : -1;
 		if (id >= 0) {
-			ins_decide(id, INS_ACCEPT); // Cloud3DS y bajar de versión se quedan guardados, como siempre
+			ins_decide(id, INS_ACCEPT); // i3DS y bajar de versión se quedan guardados, como siempre
 			n++;
 		}
 	}
@@ -9394,7 +9394,7 @@ static void tt_draw(void)
 	if (!t && (TT.open || TT.rs_open))
 		TT.open = TT.rs_open = false;
 	bool rdy = tt_sync(t); // cuántas copias tiene y sus datos extra (la pantalla de arriba usa lo mismo)
-	// «Restaurar una copia» solo si las hay; liberar espacio, por partes; Cloud3DS no se desinstala a sí mismo
+	// «Restaurar una copia» solo si las hay; liberar espacio, por partes; i3DS no se desinstala a sí mismo
 	IconId ic[7];
 	const char *lab[7];
 	u32 col[7];
@@ -14545,7 +14545,7 @@ static void fa_run(int a)
 		HS.sel = 0;
 		return;
 	}
-	if (a == FA_CLOUD) { // a la carpeta de la nube que se está viendo; si no, a Cloud3DS
+	if (a == FA_CLOUD) { // a la carpeta de la nube que se está viendo; si no, a i3DS
 		const FEnt *e = f_selected();
 		if (!e)
 			return;
@@ -14582,7 +14582,7 @@ static void fa_run(int a)
 		// elegido aquí mismo: no hace falta la tarjeta de confirmación, salvo que no se pueda
 		InsReq r;
 		ins_peek(full, &r);
-		if (r.self && !(r.inst_ver >= 0 && r.inst_ver > r.ver)) { // Cloud3DS: con el actualizador
+		if (r.self && !(r.inst_ver >= 0 && r.inst_ver > r.ver)) { // i3DS: con el actualizador
 			ins_decide(id, INS_KEEP);
 			UL.n = 1;
 			util_strlcpy(UL.f[0].path, full, sizeof UL.f[0].path);
@@ -19367,7 +19367,7 @@ static void set_update(bool live)
 	else if (st == UPD_DONE)
 		d = hb ? _("Cierra i3DS y vuelve a abrirlo para usar la nueva versión.") : _("Reinicia i3DS para usar la nueva versión.");
 	else if (st == UPD_AVAILABLE && !U.upd.has_file)
-		d = _("Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí.");
+		d = _("Esta versión no incluye el archivo de verificación (i3DS.sha256), por lo que no se puede instalar desde aquí.");
 	else if (notes || st == UPD_DOWNLOADING || st == UPD_INSTALLING)
 		d = "";
 	char v[96];
@@ -20232,7 +20232,7 @@ static void sx_draw(void)
 }
 
 /* ------------------------------------------------------------ inicio por aplicaciones
- * La pantalla de inicio: cada función de Cloud3DS es una aplicación con su icono. Arriba, la elegida en grande con
+ * La pantalla de inicio: cada función de i3DS es una aplicación con su icono. Arriba, la elegida en grande con
  * lo más útil de ella (espacio libre, la cuenta de la nube, el QR para conectar…); abajo, la cuadrícula (dos tamaños,
  * como en el menú de la consola). Al abrir una, se muestra la pantalla de siempre de esa función; el botón central de
  * la barra (o SELECT) vuelve aquí. Lo que se abre encima (la nube, el navegador, el escáner, la música) vuelve solo. */
@@ -21224,7 +21224,7 @@ static bool st_has(const char *s, const char *q)
 // ¿es i3DS? (por su repositorio o, si la lista trae su title_id, por él)
 static bool st_is_self(const StApp *a)
 {
-	return !strcasecmp(a->repo, "venomshine/Cloud3DS") || (a->tid && title_is_self(a->tid));
+	return !strcasecmp(a->repo, "venomshine/i3DS") || !strcasecmp(a->repo, "venomshine/Cloud3DS") || (a->tid && title_is_self(a->tid));
 }
 
 static void st_remap(void)
@@ -22338,7 +22338,7 @@ static void hm_tile(int i, float x, float y, float s, bool sel, bool label, floa
 	if (i == AP_CONNECT || i == AP_DL)
 		for (int k = 0; k < MAX_XFERS; k++)
 			badge += V.xfers[k].st == XS_RUNNING && (i == AP_CONNECT) == (V.xfers[k].kind != XF_FETCH);
-	if (i == AP_SETTINGS && U.upd.st == UPD_AVAILABLE && U.upd.has_file) // hay una versión nueva de Cloud3DS
+	if (i == AP_SETTINGS && U.upd.st == UPD_AVAILABLE && U.upd.has_file) // hay una versión nueva de i3DS
 		badge = 1;
 	if (badge > 0) {
 		char b[8];
@@ -24525,7 +24525,7 @@ static void dl_view_close(void)
 
 // ------------------------------------------------------------ Centro de control (como en iOS)
 // Se baja deslizando desde la esquina de arriba a la derecha de la pantalla táctil (o con L y R a la vez, sin tocar la
-// pantalla). Solo dentro de Cloud3DS: la 3DS no deja poner nada encima del sistema. El volumen va con su deslizador
+// pantalla). Solo dentro de i3DS: la 3DS no deja poner nada encima del sistema. El volumen va con su deslizador
 // físico y la temperatura o el uso del procesador no se pueden leer, así que no están.
 
 static struct {
@@ -26498,7 +26498,7 @@ static void handle_dialog(int ctx, bool ok)
 	} else if (ctx == DLG_NODEV) {
 		hm_launch(AP_CONNECT);
 	} else if (ctx == DLG_UPDRESTART) {
-		aptSetChainloaderToSelf(); // vuelve a abrir Cloud3DS, ya con la versión nueva
+		aptSetChainloaderToSelf(); // vuelve a abrir i3DS, ya con la versión nueva
 		U.quit = true;
 	} else if (ctx == DLG_UPDFILE) {
 		if (U.dlg_arg >= 0 && U.dlg_arg < UL.n)

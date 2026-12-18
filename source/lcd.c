@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -11,7 +11,7 @@
 #include <string.h>
 
 static struct {
-	int level;       /* el de Cloud3DS (0: no se ha tocado) */
+	int level;       /* el de i3DS (0: no se ha tocado) */
 	int sys_level;   /* el de la consola (1-5), si se pudo leer de su configuración */
 	u32 sys_raw[2];  /* el brillo exacto de cada pantalla (New 3DS), para devolverlo tal cual */
 	bool have_raw, top_off, away;

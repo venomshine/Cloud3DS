@@ -1,11 +1,11 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - íconos vectoriales dibujados con primitivas
+// i3DS - íconos vectoriales dibujados con primitivas
 #include "icons.h"
 #include "gfx.h"
 #include <math.h>

@@ -1,8 +1,8 @@
-# Cloud3DS — aviso de copyright y términos adicionales
+# i3DS (antes Cloud3DS) — aviso de copyright y términos adicionales
 
-Copyright (C) 2026 VENOMSHiNE — https://github.com/venomshine/Cloud3DS
+Copyright (C) 2026 VENOMSHiNE — https://github.com/venomshine/i3DS
 
-Cloud3DS es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la
+i3DS es software libre: puedes redistribuirlo y/o modificarlo bajo los términos de la
 **GNU General Public License versión 3** (archivo [LICENSE](LICENSE)), publicada por la Free Software Foundation.
 
 Se distribuye con la esperanza de que sea útil, pero **SIN NINGUNA GARANTÍA**; ni siquiera la garantía implícita
@@ -10,12 +10,12 @@ de COMERCIABILIDAD o IDONEIDAD PARA UN PROPÓSITO PARTICULAR. Consulta la GNU Ge
 
 ## Términos adicionales (sección 7 de la GPL-3.0)
 
-Conforme a la sección 7 de la GNU GPL v3, se añaden estos términos a todo el código de Cloud3DS:
+Conforme a la sección 7 de la GNU GPL v3, se añaden estos términos a todo el código de i3DS:
 
-1. **Atribución obligatoria (sección 7b).** Toda obra que incluya o se base en código de Cloud3DS, total o parcialmente,
+1. **Atribución obligatoria (sección 7b).** Toda obra que incluya o se base en código de i3DS (o Cloud3DS), total o parcialmente,
    debe mostrar de forma visible el aviso:
 
-   > Basado en Cloud3DS de VENOMSHiNE — https://github.com/venomshine/Cloud3DS
+   > Basado en i3DS (antes Cloud3DS) de VENOMSHiNE — https://github.com/venomshine/i3DS
 
    - en el README o la documentación principal del proyecto, y
    - en la propia aplicación, en una pantalla de créditos o «Acerca de» si la tiene.
@@ -23,9 +23,9 @@ Conforme a la sección 7 de la GNU GPL v3, se añaden estos términos a todo el 
    Este aviso no puede eliminarse ni ocultarse.
 
 2. **Origen y versiones modificadas (sección 7c).** No se puede presentar el código como obra propia ni ocultar su origen.
-   Las versiones modificadas deben indicar claramente que lo son y no pueden presentarse como la versión original de Cloud3DS.
+   Las versiones modificadas deben indicar claramente que lo son y no pueden presentarse como la versión original de i3DS.
 
-3. **Nombres (sección 7e).** Esta licencia no concede derecho a usar los nombres «Cloud3DS» ni «VENOMSHiNE» para
+3. **Nombres (sección 7e).** Esta licencia no concede derecho a usar los nombres «i3DS», «Cloud3DS» ni «VENOMSHiNE» para
    promocionar obras derivadas ni para dar a entender que el autor las respalda, más allá del aviso de atribución anterior.
 
 ## Código de terceros
@@ -56,9 +56,9 @@ Las siguientes partes conservan sus propias licencias:
 
 ## English summary
 
-Cloud3DS is free software licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)), with these additional terms under section 7:
-(b) any work that uses or is based on Cloud3DS code must visibly show *"Based on Cloud3DS by VENOMSHiNE — https://github.com/venomshine/Cloud3DS"*
+i3DS is free software licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)), with these additional terms under section 7:
+(b) any work that uses or is based on i3DS (or Cloud3DS) code must visibly show *"Based on i3DS (formerly Cloud3DS) by VENOMSHiNE — https://github.com/venomshine/i3DS"*
 in its README/documentation and in the app's credits or About screen, if it has one;
 (c) the origin must not be misrepresented, and modified versions must be clearly marked as such;
-(e) no rights are granted to use the names "Cloud3DS" or "VENOMSHiNE" to promote derivative works.
+(e) no rights are granted to use the names "i3DS", "Cloud3DS" or "VENOMSHiNE" to promote derivative works.
 Third-party code in `lib/` keeps its own license.

@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -38,7 +38,7 @@ int  titles_list(TitleInfo **out);
 bool titles_playtime(TitleInfo *t, int n); /* false: no se pudo leer el registro */
 bool title_smdh(u64 tid, u8 *smdh);               /* el SMDH entero (0x36C0 bytes) de un título instalado en la SD */
 bool title_icon(u64 tid, u16 *px48);             /* 48×48 RGB565 */
-bool title_is_self(u64 tid);                     /* Cloud3DS */
+bool title_is_self(u64 tid);                     /* i3DS */
 /* el juego, su actualización y sus DLC; 0 bien. step (puede ser NULL) se llama antes de borrar cada
  * parte: 0 el juego, 1 la actualización, 2 un DLC. Tarda (1 GB, minutos): llamarla desde un hilo */
 int  title_uninstall(u64 tid, void (*step)(int part));

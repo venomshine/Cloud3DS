@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -549,7 +549,7 @@ static bool item_alive(const char *id)
 
 /* la carpeta i3DS de OneDrive (antes Cloud3DS): la que se conoce por su id (aunque se le haya cambiado el nombre); si ya no
  * está, la que se llame así; si tampoco, se crea (con create) */
-/* la carpeta se llamaba Cloud3DS: se le pone el nombre nuevo sin mover nada. Si ya hay otra i3DS (o falla), se sigue
+/* la carpeta se llamaba i3DS: se le pone el nombre nuevo sin mover nada. Si ya hay otra i3DS (o falla), se sigue
  * usando la vieja tal cual: nunca se mezclan ni se borran */
 static void migrate_name(const char *id)
 {

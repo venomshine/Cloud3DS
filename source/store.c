@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -31,7 +31,7 @@
 #include <sys/stat.h>
 
 #ifndef STORE_URL
-#define STORE_URL "https://raw.githubusercontent.com/venomshine/Cloud3DS/main/tienda.json"
+#define STORE_URL "https://raw.githubusercontent.com/venomshine/i3DS/main/tienda.json"
 #endif
 #define ST_DIR    APP_DIR "/tienda"
 #define ST_CACHE  ST_DIR "/tienda.json"
@@ -466,7 +466,7 @@ static void do_load(bool force)
 			StApp *a = &W[n];
 			if (!parse_app(x, a, false))
 				continue;
-			if (!a->desc[0][0] && !a->desc[1][0] && !a->desc[2][0] && strcasecmp(a->repo, "venomshine/Cloud3DS")) // (i3DS: sin la de GitHub)
+			if (!a->desc[0][0] && !a->desc[1][0] && !a->desc[2][0] && strcasecmp(a->repo, "venomshine/i3DS") && strcasecmp(a->repo, "venomshine/Cloud3DS")) // (i3DS: sin la de GitHub)
 				read_desc(a);
 			read_release(a);
 			fetch_img(js(x, "icono"), a->icon, sizeof a->icon);

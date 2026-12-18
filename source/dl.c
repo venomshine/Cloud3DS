@@ -1,6 +1,6 @@
 /*
- * Cloud3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -32,7 +32,7 @@
 #else
 #define CA_BUNDLE "romfs:/certs/cacert.pem"
 #endif
-#define UA "Cloud3DS/" APP_VERSION " (Nintendo 3DS)"
+#define UA "i3DS/" APP_VERSION " (Nintendo 3DS)"
 /* el navegador se presenta como un navegador (y elige móvil o escritorio) y quiere saber a dónde
  * acabó la petición tras las redirecciones: por hilo, para no mezclarse con las descargas */
 static __thread const char *t_ua;
@@ -1146,7 +1146,7 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
 			j->blocked = true;
 			return 0;
 		}
-		// no es un CIA o ahora no se puede (otra instalación, Cloud3DS…): se guarda y se ofrece al terminar
+		// no es un CIA o ahora no se puede (otra instalación, i3DS…): se guarda y se ofrece al terminar
 		j->smode = SM_FILE;
 		if (j->snap->total > DL_MAX_FILE) { // (y no cabe en un archivo de la SD)
 			j->too_big = true;

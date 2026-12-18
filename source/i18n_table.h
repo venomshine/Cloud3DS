@@ -1465,7 +1465,7 @@ static const TrEntry TR_TAB[] = {
 	{"i3DS busca versiones nuevas en GitHub y, antes de instalarlas, verifica la integridad del archivo descargado (SHA-256).", "i3DS checks GitHub for new versions and, before installing them, verifies the integrity of the downloaded file (SHA-256).", "i3DSはGitHubで新しいバージョンを確認します。インストール前に、ダウンロードしたファイルが本物か(SHA-256)を確認します。"},
 	{"Cierra i3DS y vuelve a abrirlo para usar la nueva versión.", "Close i3DS and open it again to use the new version.", "新しいバージョンを使うには、i3DSを閉じてもう一度開いてください。"},
 	{"Reinicia i3DS para usar la nueva versión.", "Restart i3DS to use the new version.", "新しいバージョンを使うには、i3DSを再起動してください。"},
-	{"Esta versión no incluye el archivo de verificación (Cloud3DS.sha256), por lo que no se puede instalar desde aquí.", "This version doesn't include the checksum file (Cloud3DS.sha256), so it can't be installed from here.", "このバージョンには確認用ファイル(Cloud3DS.sha256)がないため、ここからはインストールできません。"},
+	{"Esta versión no incluye el archivo de verificación (i3DS.sha256), por lo que no se puede instalar desde aquí.", "This version doesn't include the checksum file (i3DS.sha256), so it can't be installed from here.", "このバージョンには確認用ファイル(i3DS.sha256)がないため、ここからはインストールできません。"},
 	{"Instalada: v%s · Última: v%s", "Installed: v%s · Latest: v%s", "インストール済み: v%s · 最新: v%s"},
 	{"Instalada: v%s", "Installed: v%s", "インストール済み: v%s"},
 	{"No hay ningún i3DS .3dsx en la SD", "There's no i3DS .3dsx on the SD card", "SDカードにi3DSの.3dsxがありません"},
