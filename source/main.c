@@ -3872,17 +3872,39 @@ static bool avs_cia(void)
 	return (l > 4 && !strcasecmp(AVS.path + l - 4, ".cia")) || (l > 5 && !strcasecmp(AVS.path + l - 5, ".zcia"));
 }
 
+static bool f_is_cia(const char *p)
+{
+	size_t l = strlen(p);
+	return (l > 4 && !strcasecmp(p + l - 4, ".cia")) || (l > 5 && !strcasecmp(p + l - 5, ".zcia"));
+}
+
+/* dónde está lo recibido: su ruta o, si es de antes de guardarla, un CIA con su nombre en /Downloads */
+static bool ev_file(const Event *e, char *out, size_t n)
+{
+	if (e->path[0]) {
+		util_strlcpy(out, e->path, n);
+		return true;
+	}
+	if ((e->kind != EV_UPLOAD && e->kind != EV_FETCH) || !f_is_cia(e->name))
+		return false;
+	bool dir;
+	u64 sz;
+	snprintf(out, n, DL_DIR "/%s", e->name);
+	return fsx_stat(out, &dir, &sz) == 0 && !dir;
+}
+
 static void avs_open(const Event *e)
 {
 	bool dir;
 	u64 sz;
-	if (!e->path[0])
+	char p[256];
+	if (!ev_file(e, p, sizeof p))
 		return;
-	if (fsx_stat(e->path, &dir, &sz) != 0) {
+	if (fsx_stat(p, &dir, &sz) != 0) {
 		toast_icon(_("El archivo ya no está en la tarjeta SD."), IC_INFO, T.warn);
 		return;
 	}
-	util_strlcpy(AVS.path, e->path, sizeof AVS.path);
+	util_strlcpy(AVS.path, p, sizeof AVS.path);
 	util_strlcpy(AVS.name, e->name, sizeof AVS.name);
 	AVS.open = AVS.just = true, AVS.sel = 0;
 	sfx_play(SFX_MOVE);
@@ -4031,7 +4053,8 @@ static void conn_activity(void)
 			continue;
 		}
 		const Event *e = ev(r - nx);
-		if (e->path[0] && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && tap(CX, y, CW, h)) // lo recibido: sus opciones
+		char efp[256];
+		if (ev_file(e, efp, sizeof efp) && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && tap(CX, y, CW, h)) // lo recibido: sus opciones
 			l->sel = r, avs_open(e);
 		char title[128], sub[140], when[48];
 		IconId ic = IC_INFO;
@@ -19910,7 +19933,8 @@ static void sh_options(void)
 	IconId hic = IC_FILE;
 	u32 hcol = 0;
 	bool console = false;
-	enum { O_APPS, O_TRUST, O_UNPAIR, O_PAIR, O_REQ, O_HIDE, O_OPEN, O_DEL, O_CLEAR, O_CANCEL };
+	enum { O_APPS, O_TRUST, O_UNPAIR, O_PAIR, O_REQ, O_HIDE, O_INST, O_OPEN, O_DEL, O_CLEAR, O_CANCEL };
+	char hp[160] = ""; // (lo recibido: el archivo, para instalarlo si es un CIA)
 	int pi = SH.om_kind == 0 && SH.om_i >= 0 && SH.om_i < SH.np ? SH.order[SH.om_i] : -1;
 	const SharePeer *op = sh_peer(pi);
 	const ShareItem *it = SH.om_kind == 1 && SH.om_i >= 0 && SH.om_i < SH.ni ? &SH.items[SH.om_i] : NULL;
@@ -19946,6 +19970,17 @@ static void sh_options(void)
 		u64 fsz;
 		if (h->st == HS_RUN && h->kind == SH_FILES)
 			ic[n] = IC_CLOSE, lab[n] = h->out ? _("Cancelar el envío") : _("Cancelar la recepción"), col[n] = T.danger, act[n++] = O_CANCEL;
+		if (!h->out && h->st == HS_OK && h->path[0]) {
+			util_strlcpy(hp, h->path, sizeof hp);
+			if (!f_is_cia(hp) && f_is_cia(h->name)) // (una app pedida, o la carpeta de lo recibido: el CIA, dentro)
+				snprintf(hp, sizeof hp, "%s/%s", h->path, h->name);
+			else if (!f_is_cia(hp) && h->kind == SH_APP)
+				snprintf(hp, sizeof hp, "%s/%s.cia", h->path, h->name);
+			if (!f_is_cia(hp) || fsx_stat(hp, &dir, &fsz) != 0 || dir)
+				hp[0] = 0;
+			else
+				ic[n] = IC_DOWNLOAD, lab[n] = _("Instalar"), col[n] = T.ok, act[n++] = O_INST;
+		}
 		if (!h->out && h->st == HS_OK && h->path[0] && fsx_stat(h->path, &dir, &fsz) == 0)
 			ic[n] = IC_FOLDER, lab[n] = _("Abrir en Archivos"), col[n] = T.text, act[n++] = O_OPEN;
 		ic[n] = IC_TRASH, lab[n] = _("Borrar del historial"), col[n] = T.text, act[n++] = O_DEL;
@@ -19967,6 +20002,7 @@ static void sh_options(void)
 		toast_icon(_("Solicitud enviada. La otra consola debe aceptarla."), IC_SEND, T.accent);
 		break;
 	case O_HIDE: share_hide(it->path, !it->hidden); break;
+	case O_INST: f_install_cia(hp); break;
 	case O_OPEN: {
 		char p[160];
 		util_strlcpy(p, h->path, sizeof p);

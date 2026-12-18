@@ -274,6 +274,7 @@ void event_set_path(const char *path)
 	if (!strncmp(path, "sdmc:", 5))
 		path += 5;
 	util_strlcpy(G.hist[G.hist_head].path, path, sizeof G.hist[G.hist_head].path);
+	G.rev++; // (que la pantalla lo vea aunque ya copiara el aviso sin su ruta)
 	G.dirty_cfg = true;
 }
 
