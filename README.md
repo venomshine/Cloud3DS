@@ -64,7 +64,7 @@ Cada función es una aplicación del inicio. Arriba se ve la elegida con lo más
 
 - **Conectar en un segundo:** QR en la consola para el móvil y dirección + PIN para el PC. El PIN es siempre el mismo para que te lo aprendas; puedes elegir el tuyo o pedir uno al azar en Ajustes. Tras varios intentos fallidos se bloquea un rato.
 - **Dispositivos con su nombre real** («Mi-iPhone», «DESKTOP-ABC123»), o el modelo si la red no lo da. Puedes renombrarlos, ver quién está conectado y **desvincular** a cualquiera.
-- **Explorador de la SD:** accesos rápidos a **Capturas**, **Fotos**, **CIAs**, **Homebrew** y **Títulos**; lista o cuadrícula con miniaturas; búsqueda y orden por nombre, fecha o tamaño.
+- **Explorador de la SD:** accesos rápidos a **Capturas**, **Fotos**, **CIAs**, **Homebrew** y **Apps**; lista o cuadrícula con miniaturas; búsqueda y orden por nombre, fecha o tamaño.
 - **Carpetas destacadas** con uno de seis colores; las **carpetas del sistema** van aparte, en su propio grupo plegable.
 - **Subir arrastrando** archivos sueltos o carpetas enteras, con cola, progreso, velocidad y tiempo restante.
 - **Copiar y mover** dentro de la SD, también varios a la vez, eligiendo el destino en un selector de carpetas.
@@ -94,7 +94,7 @@ En lo que estoy trabajando para las siguientes versiones:
 | **A** | Abrir o elegir |
 | **B** | Atrás; en la pantalla principal de una aplicación, vuelve al inicio |
 | **X** | En el inicio: reordenar los iconos · en Archivos: crear una carpeta o un documento, o pegar lo copiado |
-| **Y** | En el inicio: tamaño de los iconos · en Archivos: opciones de lo elegido |
+| **Y** | En Archivos: opciones de lo elegido |
 | **L / R** | Cambiar de sección · con la tapa cerrada y música: pausa o sigue (dos veces: anterior o siguiente) |
 | **L + R** | Abrir el centro de control |
 | **Circle Pad** | En Música: moverse por la canción que suena |
