@@ -43,7 +43,7 @@ El móvil o el PC tienen que estar en **la misma red** que la consola. En alguna
 Cada función es una aplicación del inicio. Arriba se ve la elegida con lo más útil de ella, y los iconos se pueden reordenar: mantén pulsado uno (o pulsa X) y arrástralo.
 
 - **Archivos:** la SD con accesos rápidos, búsqueda, selección múltiple, papelera, ZIP, MD5/SHA-256, visor de fotos y editor de texto. Instala CIA y `.zcia`.
-- **Juegos:** tus juegos y apps instalados en una biblioteca, con el tiempo de juego y lo que ocupa cada uno. Permite abrirlos, copiar la partida, desinstalar solo la actualización o los DLC, borrar los datos extra (siempre con copia previa) o desinstalar.
+- **Apps:** tus juegos y apps instalados en una biblioteca, con el tiempo de juego y lo que ocupa cada uno. Permite abrirlos, copiar la partida, desinstalar solo la actualización o los DLC, borrar los datos extra (siempre con copia previa) o desinstalar.
 - **Compartir:** el QR, la dirección y el PIN para el móvil o el PC, la actividad en directo y los dispositivos vinculados. Desde aquí también se envían archivos y apps homebrew a otra 3DS en la misma Wi-Fi; la otra acepta cada envío o marca a la tuya como «de confianza». Solo homebrew: nunca juegos de cartucho, de la eShop ni del sistema.
 - **Descargas:** desde un enlace, escaneando un código QR o con el enlace copiado. Todo queda en `/Downloads`. Los CIA se instalan al terminar, con el icono y el nombre de la app desde el principio. En New 3DS van por seis conexiones a la vez; en la 3DS normal, por cuatro.
 - **Enlaces:** los que guardas para luego y los de tus descargas. Vuelve a descargarlos, compártelos con su código QR o envíalos al móvil.
@@ -128,7 +128,7 @@ source/   código de la app
   names.c         nombre real de los dispositivos (mDNS, NetBIOS y el router)
   install.c       instalar CIA de la SD o al descargarlos
   zcia.c          instalar .zcia (CIA comprimidos con zstd)
-  titles.c        Juegos: tamaños, tiempo de juego, copias de la partida, desinstalar por partes
+  titles.c        Apps: tamaños, tiempo de juego, copias de la partida, desinstalar por partes
   dl.c            descargas de Internet (curl, varias conexiones a la vez)
   hist.c          Enlaces: guardados y descargados
   store.c         la Tienda (la lista vive en tienda.json)
@@ -169,7 +169,7 @@ Manage your console's SD card from your phone or PC: scan a QR code and you're i
 
 **On the console**, every feature is an app on the home menu, and the icons can be rearranged:
 - **Files:** the SD card with search, multi-select, trash, ZIP, checksums, a photo viewer and a text editor.
-- **Games:** your installed games and apps with play time and size; launch, back up saves, remove updates or DLC, and uninstall.
+- **Apps:** your installed games and apps with play time and size; launch, back up saves, remove updates or DLC, and uninstall.
 - **Share:** QR, address and PIN for your phone or PC, activity and devices; also send files and homebrew apps to another 3DS.
 - **Downloads:** from a link or a QR code into `/Downloads`; CIA files install when done. Six connections at once on New 3DS, four on the original 3DS.
 - **Links:** links saved for later and those of your downloads.
