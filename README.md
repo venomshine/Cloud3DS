@@ -8,6 +8,10 @@ Maneja la tarjeta SD de tu consola desde el móvil o el PC: escanea un QR y list
 
 <a href='https://ko-fi.com/W3A028X2KV' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi3.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 
+<p align="center">
+<img src="docs/inicio.png" width="260" alt="Inicio"> <img src="docs/centro.png" width="260" alt="Centro de control"> <img src="docs/apps.png" width="260" alt="Apps">
+</p>
+
 ## Descargar e instalar
 
 <img src="docs/qr-cia.png" width="170" align="right" alt="QR de descarga del .cia">

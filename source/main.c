@@ -3878,19 +3878,61 @@ static bool f_is_cia(const char *p)
 	return (l > 4 && !strcasecmp(p + l - 4, ".cia")) || (l > 5 && !strcasecmp(p + l - 5, ".zcia"));
 }
 
-/* dónde está lo recibido: su ruta o, si es de antes de guardarla, un CIA con su nombre en /Downloads */
+// lo recibido que se puede tocar: con su ruta o, si es de antes de guardarla, un CIA (se busca al tocarlo)
+static bool ev_tappable(const Event *e)
+{
+	return e->path[0] || ((e->kind == EV_UPLOAD || e->kind == EV_FETCH) && f_is_cia(e->name));
+}
+
+typedef struct {
+	const char *name;
+	char dirs[48][160];
+	int nd;
+	bool found;
+	char *out;
+	size_t n;
+	const char *at;
+} EvFind;
+
+static bool ev_find_cb(const FsxEntry *x, void *u)
+{
+	EvFind *f = u;
+	if (!x->dir && !strcasecmp(x->name, f->name)) {
+		snprintf(f->out, f->n, "%s/%s", strcmp(f->at, "/") ? f->at : "", x->name);
+		f->found = true;
+		return false;
+	}
+	if (x->dir && f->nd < 48 && x->name[0] != '.' && strncasecmp(x->name, "Nintendo", 8) && strcasecmp(x->name, "luma"))
+		snprintf(f->dirs[f->nd++], sizeof f->dirs[0], "%s/%s", strcmp(f->at, "/") ? f->at : "", x->name);
+	return true;
+}
+
+/* dónde está lo recibido: su ruta o, si es de antes de guardarla, el CIA con su nombre (en /Downloads, en la raíz
+ * o en las carpetas de la raíz y las de dentro, que la web lo deja donde se eligió) */
 static bool ev_file(const Event *e, char *out, size_t n)
 {
 	if (e->path[0]) {
 		util_strlcpy(out, e->path, n);
 		return true;
 	}
-	if ((e->kind != EV_UPLOAD && e->kind != EV_FETCH) || !f_is_cia(e->name))
+	if (!ev_tappable(e))
 		return false;
 	bool dir;
 	u64 sz;
 	snprintf(out, n, DL_DIR "/%s", e->name);
-	return fsx_stat(out, &dir, &sz) == 0 && !dir;
+	if (fsx_stat(out, &dir, &sz) == 0 && !dir)
+		return true;
+	static EvFind f;
+	memset(&f, 0, sizeof f);
+	f.name = e->name, f.out = out, f.n = n;
+	util_strlcpy(f.dirs[f.nd++], "/", sizeof f.dirs[0]);
+	for (int i = 0; i < f.nd && i < 48 && !f.found; i++) {
+		char at[160];
+		util_strlcpy(at, f.dirs[i], sizeof at);
+		f.at = at;
+		fsx_list(at, false, ev_find_cb, &f);
+	}
+	return f.found;
 }
 
 static void avs_open(const Event *e)
@@ -3898,9 +3940,9 @@ static void avs_open(const Event *e)
 	bool dir;
 	u64 sz;
 	char p[256];
-	if (!ev_file(e, p, sizeof p))
+	if (!ev_tappable(e))
 		return;
-	if (fsx_stat(p, &dir, &sz) != 0) {
+	if (!ev_file(e, p, sizeof p) || fsx_stat(p, &dir, &sz) != 0) {
 		toast_icon(_("El archivo ya no está en la tarjeta SD."), IC_INFO, T.warn);
 		return;
 	}
@@ -4053,8 +4095,7 @@ static void conn_activity(void)
 			continue;
 		}
 		const Event *e = ev(r - nx);
-		char efp[256];
-		if (ev_file(e, efp, sizeof efp) && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && tap(CX, y, CW, h)) // lo recibido: sus opciones
+		if (ev_tappable(e) && g_touch.sy >= VIEW_Y && g_touch.sy < VIEW_Y + VIEW_H && !g_dialog.open && tap(CX, y, CW, h)) // lo recibido: sus opciones
 			l->sel = r, avs_open(e);
 		char title[128], sub[140], when[48];
 		IconId ic = IC_INFO;

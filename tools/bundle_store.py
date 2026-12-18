@@ -28,13 +28,17 @@ def get(url):
     return subprocess.run(['curl', '-fsSL', '--retry', '3'] + h + [url], check=True, capture_output=True).stdout
 
 
+LOCAL = 'https://raw.githubusercontent.com/venomshine/i3DS/HEAD/'
+
+
 def img(url, maxw, maxh):
     if not url.startswith('https://'):
         return ''
     name = fnv(url) + '.png'
     KEEP.add(name)
     try:
-        im = Image.open(io.BytesIO(get(url))).convert('RGBA')
+        own = url.startswith(LOCAL) and os.path.join(ROOT, url[len(LOCAL):])  # (las de i3DS: las de este repo, aunque aún no estén en main)
+        im = Image.open(own if own and os.path.exists(own) else io.BytesIO(get(url))).convert('RGBA')
         im.thumbnail((maxw, maxh), Image.LANCZOS)
         im.save(os.path.join(IMG, name), optimize=True)
     except Exception as e:  # (sin red: se queda la que ya había)
