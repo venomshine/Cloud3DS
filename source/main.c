@@ -27476,6 +27476,11 @@ int main(int argc, char **argv)
 		update();
 
 		blur_mem();
+		// toda la app a 30 fps, y a 20 mientras baja algo (como 3dsDL: el tiempo que no se dibuja es para la descarga)
+		static float fps_now;
+		float fps = dl_running() ? 20.0f : 30.0f;
+		if (fps != fps_now)
+			C3D_FrameRate(fps_now = fps);
 		WHERE("empezar a dibujar");
 		gfx_frame_begin();
 		float ntv = nt_step(), ccv = cc_step(); // (con el centro de control o las notificaciones, las dos pantallas se dibujan en una textura y se difuminan)

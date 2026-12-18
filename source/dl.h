@@ -58,6 +58,7 @@ int  dl_op(u32 id, int op);
 void dl_cancel_current(void); /* cancela la descarga en curso (la que se está instalando, por ejemplo) */
 u32  dl_rev(void);                  /* cambia con cada novedad */
 int  dl_active(void);               /* en cola o bajando */
+int  dl_running(void);              /* bajando ahora */
 bool dl_url_ok(const char *url);
 
 /* GET con el servicio HTTP del sistema (comprobando el certificado), para el actualizador.

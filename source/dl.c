@@ -258,6 +258,16 @@ int dl_active(void)
 	return k;
 }
 
+int dl_running(void)
+{
+	int k = 0;
+	lock();
+	for (int i = 0; i < D.n; i++)
+		k += D.it[i].st == DL_RUN;
+	unlock();
+	return k;
+}
+
 void dl_cancel_current(void)
 {
 	lock();
@@ -1027,6 +1037,9 @@ typedef struct {
 	bool blocked;      /* un título del sistema: ni se instala ni se guarda */
 	u64 t0;            /* cuándo empezó (para la velocidad media del registro) */
 	int conns;         /* conexiones a la vez (1, o más si se partió) */
+	u8 *wb;            /* con una conexión, lo que llega se junta aquí y va a la SD (o a AM) en bloques de 256 KB, como 3dsDL */
+	size_t wn;
+	u64 wpos;          /* en qué punto del archivo va wb[0] */
 } Job;
 
 /* en el registro (net.log), cada 5 s: cuánto llegó en ese rato, para ver si la velocidad va a tirones */
@@ -1100,18 +1113,15 @@ static size_t head_cb(char *d, size_t s, size_t m, void *u)
 }
 
 static size_t file_write(Job *j, const char *d, size_t k);
+static size_t job_store(Job *j, const char *d, size_t k);
 static void dl_mark(u32 id, bool installing);
 
 static size_t body_cb(char *d, size_t s, size_t m, void *u)
 {
 	Job *j = u;
 	size_t k = s * m;
-	if (j->smode == SM_STREAM) {
-		if (!ins_stream_write(j->is, d, k, j->serr, sizeof j->serr))
-			return 0;
-		j->sdone += k;
-		return k;
-	}
+	if (j->smode == SM_STREAM)
+		return job_store(j, d, k);
 	if (j->smode == SM_PROBE) {
 		u8 *nb = realloc(j->hb, j->hn + k);
 		if (!nb)
@@ -1151,6 +1161,49 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
 	return file_write(j, d, k);
 }
 
+/* el motor de 3dsDL (download_engine.cpp: store y flush), igual: lo que llega se junta en un búfer propio de 256 KB y,
+ * cuando se llena, va de una vez a su sitio del archivo (fseeko y fwrite, sin el búfer de stdio) o a AM */
+#define DL_FILE_BUF (256 * 1024) /* (FileBufferSize de 3dsDL) */
+
+static bool job_flush(Job *j)
+{
+	if (!j->wn)
+		return true;
+	size_t n = j->wn;
+	j->wn = 0;
+	if (j->smode == SM_STREAM) {
+		if (!ins_stream_write(j->is, j->wb, n, j->serr, sizeof j->serr))
+			return false;
+		j->sdone += n;
+		return true;
+	}
+	if (!j->f)
+		return false;
+	u64 t0 = util_ms();
+	size_t w = fseeko(j->f, (off_t)j->wpos, SEEK_SET) == 0 ? fwrite(j->wb, 1, n, j->f) : 0;
+	if (util_ms() - t0 >= 500) // (en el registro: escribir en la SD tardó)
+		util_log("dl: escribir en la SD tardó %llu ms", (unsigned long long)(util_ms() - t0));
+	if (w != n)
+		return false;
+	j->wpos += n;
+	return true;
+}
+
+static size_t job_store(Job *j, const char *d, size_t k)
+{
+	if (!j->wb && !(j->wb = malloc(DL_FILE_BUF)))
+		return 0;
+	size_t left = k;
+	while (left) {
+		size_t c = DL_FILE_BUF - j->wn < left ? DL_FILE_BUF - j->wn : left;
+		memcpy(j->wb + j->wn, d, c);
+		j->wn += c, d += c, left -= c;
+		if (j->wn == DL_FILE_BUF && !job_flush(j))
+			return 0;
+	}
+	return k;
+}
+
 static size_t file_write(Job *j, const char *d, size_t k)
 {
 	if (!j->f) { // primeros datos: 206 sigue donde se quedó; 200 empieza de cero
@@ -1159,16 +1212,13 @@ static size_t file_write(Job *j, const char *d, size_t k)
 		j->ranged = j->status == 206 && j->base > 0;
 		if (!j->ranged)
 			j->base = 0;
-		j->f = fopen(sp, j->ranged ? "ab" : "wb");
+		j->f = fopen(sp, j->ranged ? "r+b" : "w+b");
 		if (!j->f)
 			return 0;
-		setvbuf(j->f, NULL, _IOFBF, 256 * 1024); // a la SD en bloques grandes
+		setvbuf(j->f, NULL, _IONBF, 0); // (como 3dsDL: ya se escribe en bloques de 256 KB, el de stdio solo añadiría una copia)
+		j->wpos = j->base;
 	}
-	u64 t0 = util_ms();
-	size_t w = fwrite(d, 1, k, j->f);
-	if (util_ms() - t0 >= 500) // (en el registro: escribir en la SD tardó)
-		util_log("dl: escribir en la SD tardó %llu ms", (unsigned long long)(util_ms() - t0));
-	return w == k ? k : 0;
+	return job_store(j, d, k);
 }
 
 static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un)
@@ -1215,60 +1265,6 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 		state_unlock();
 	}
 	return D.quit || D.pause || D.cancel;
-}
-
-/* la descarga con httpc: cabeceras como head_cb y el cuerpo por body_cb y prog_cb */
-static int hc_body(Job *j, const char *url0, bool verify, long *code_out, char *eff, size_t en)
-{
-	char url[2048];
-	util_strlcpy(url, url0, sizeof url);
-	httpcContext ctx;
-	u32 code = 0;
-	int e = hc_open(&ctx, url, sizeof url, verify, j->base, NULL, &code);
-	if (e != HC_OK)
-		return e;
-	*code_out = code;
-	j->status = code;
-	util_strlcpy(eff, url, en);
-	char v[512];
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Content-Disposition", v, sizeof v)) && v[0])
-		cd_filename(v, j->cd_name, sizeof j->cd_name);
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Accept-Ranges", v, sizeof v)) && ci_find(v, "bytes"))
-		j->accept_ranges = true;
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Content-Range", v, sizeof v)) && v[0])
-		j->accept_ranges = true;
-	if (code >= 400) {
-		httpcCloseContext(&ctx);
-		return HC_HTTP;
-	}
-	u8 *buf = malloc(HC_BUF);
-	if (!buf) {
-		httpcCloseContext(&ctx);
-		return HC_NET;
-	}
-	u32 dl = 0, tot = 0, before;
-	Result r;
-	int out = HC_OK;
-	do {
-		before = dl;
-		r = httpcReceiveDataTimeout(&ctx, buf, HC_BUF, 30ull * 1000000000ull);
-		httpcGetDownloadSizeState(&ctx, &dl, &tot);
-		if (dl > before && body_cb((char *)buf, 1, dl - before, j) != dl - before) {
-			out = HC_WRITE;
-			break;
-		}
-		if (prog_cb(j, tot, dl, 0, 0)) {
-			out = HC_ABORT;
-			break;
-		}
-	} while (r == (Result)HTTPC_RESULTCODE_DOWNLOADPENDING);
-	if (out == HC_OK && R_FAILED(r)) {
-		util_log("dl: httpc recibir 0x%08lX tras %lu bytes", (unsigned long)r, (unsigned long)dl);
-		out = HC_NET;
-	}
-	free(buf);
-	httpcCloseContext(&ctx);
-	return out;
 }
 
 static void dl_mark(u32 id, bool installing)
@@ -2073,6 +2069,70 @@ static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *cod
 	return true;
 }
 
+/* con una conexión, el motor de descarga de 3dsDL tal cual (download_engine.cpp: configure y el bucle de download):
+ * libcurl con curl_multi, que cada 100 ms como mucho mira lo que llegó, si se canceló y cuánto va, con sus mismas
+ * opciones; lo que llega va a la SD en bloques de 256 KB (job_store). Solo cambia la interfaz */
+static CURLcode dl_single(Job *j, const char *url, long *code_out, char *eff, size_t en, char *eb)
+{
+	CURL *c = curl_easy_init();
+	if (!c)
+		return CURLE_FAILED_INIT;
+	common_opts(c, eb);
+	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);  // (connectTimeoutSeconds de 3dsDL)
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);  // se rinde si en 60 s no llega ni un byte por segundo
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);  // (stallTimeoutSeconds)
+	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);       // (3dsDL no usa la función de progreso: lo mira en el bucle)
+	curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1); // socket de 48 KB, como 3dsDL (SocketBufferSize)
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);   // (las descargas, como en FBI: sin comprobar el certificado)
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+	curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, head_cb);
+	curl_easy_setopt(c, CURLOPT_HEADERDATA, j);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, body_cb);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, j);
+	if (j->base)
+		curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)j->base);
+	CURLcode r = CURLE_FAILED_INIT;
+	CURLM *m = curl_multi_init();
+	if (m && curl_multi_add_handle(m, c) == CURLM_OK) {
+		r = CURLE_OK;
+		for (bool done = false; !done;) {
+			int running = 0;
+			curl_multi_perform(m, &running);
+			CURLMsg *msg;
+			int left;
+			while ((msg = curl_multi_info_read(m, &left)))
+				if (msg->msg == CURLMSG_DONE)
+					r = msg->data.result, done = true;
+			if (done)
+				break;
+			curl_off_t dt = -1, dn = 0;
+			curl_easy_getinfo(c, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &dt);
+			curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &dn);
+			if (prog_cb(j, dt > 0 ? dt : 0, dn, 0, 0)) {
+				r = CURLE_ABORTED_BY_CALLBACK;
+				break;
+			}
+			if (!running)
+				break;
+			curl_multi_poll(m, NULL, 0, 100, NULL); // (PollMilliseconds)
+		}
+		curl_multi_remove_handle(m, c);
+	}
+	if (m)
+		curl_multi_cleanup(m);
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, code_out);
+	char *ce = NULL;
+	curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &ce);
+	if (ce)
+		util_strlcpy(eff, ce, en);
+	curl_easy_cleanup(c);
+	return r;
+}
+
 static void run(DlItem *s)
 {
 	Job j = {0};
@@ -2116,50 +2176,11 @@ static void run(DlItem *s)
 	bool par = !j.base && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
 	if (!par && j.smode == SM_PROBE) // (con una conexión, igual: a la SD, y al acabar se mira si es un CIA)
 		j.smode = SM_FILE, j.autoins = true;
-	// las descargas, como en FBI: sin comprobar el certificado (muchas consolas no aceptan los de algunos servidores y
-	// la descarga no empezaba). Las peticiones con la sesión de OneDrive (dl_request) sí lo comprueban
-	int hr = par ? HC_OK : hc_ready ? hc_body(&j, url, false, &code, eff, sizeof eff) : HC_NOCONN;
-	const char *engine = par ? "curl, en varias conexiones" : "httpc";
-	if (par)
-		; // (ya está: r y code los dejó par_download)
-	else if (hr == HC_OK)
-		r = CURLE_OK;
-	else if (hr == HC_HTTP)
-		r = CURLE_HTTP_RETURNED_ERROR;
-	else if (hr == HC_ABORT)
-		r = CURLE_ABORTED_BY_CALLBACK;
-	else if (hr == HC_WRITE)
-		r = CURLE_WRITE_ERROR;
-	else if (hr == HC_NET)
-		r = CURLE_RECV_ERROR;
-	if (hr == HC_NOCONN && !j.f) { // httpc no pudo conectar: con libcurl y las raíces de Mozilla
-		engine = "curl";
+	const char *engine = "curl, en varias conexiones";
+	if (!par) { // con una conexión: el motor de 3dsDL
+		engine = "curl, como 3dsDL";
 		j.status = 0, j.accept_ranges = false, j.cd_name[0] = 0;
-		CURL *c = curl_easy_init();
-		if (c) {
-			common_opts(c, eb);
-			curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1); // descarga grande: búfer de socket grande
-			curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L); // (como con httpc: sin comprobar el certificado)
-			curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
-			curl_easy_setopt(c, CURLOPT_URL, url);
-			curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, head_cb);
-			curl_easy_setopt(c, CURLOPT_HEADERDATA, &j);
-			curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, body_cb);
-			curl_easy_setopt(c, CURLOPT_WRITEDATA, &j);
-			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, prog_cb);
-			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &j);
-			curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
-			if (j.base)
-				curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)j.base);
-			r = curl_easy_perform(c);
-			curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
-			char *ce = NULL;
-			curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &ce);
-			if (ce)
-				util_strlcpy(eff, ce, sizeof eff);
-			curl_easy_cleanup(c);
-		}
+		r = dl_single(&j, url, &code, eff, sizeof eff, eb);
 	}
 	if (!j.cd_name[0] && eff[0] && !gname[0]) // el nombre del enlace final (tras las redirecciones)
 		name_from_url(eff, j.cd_name, sizeof j.cd_name);
@@ -2170,6 +2191,10 @@ static void run(DlItem *s)
 	}
 	free(j.hb);
 	j.hb = NULL;
+	if (!job_flush(&j) && r == CURLE_OK) // lo que quedaba en el búfer (como 3dsDL al cerrar la conexión)
+		r = CURLE_WRITE_ERROR;
+	free(j.wb);
+	j.wb = NULL;
 	if (j.smode == SM_STREAM || j.blocked) {
 		stream_done(s, &j, r, code, gname, url);
 		return;
