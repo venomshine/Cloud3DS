@@ -21156,7 +21156,10 @@ static struct {
 	u64 hero_at;
 	int hero_tab;
 	int self;             // i3DS en la lista (-1: no está): va aparte, en su tarjeta de arriba
-} STO = {.rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1, .self = -1};
+	int shot, shot_last;  // la captura abierta a pantalla completa arriba (-1: ninguna) y la última, mientras se va
+	int shot_det;         // de qué ficha
+	float shot_t;
+} STO = {.shot = -1, .shot_last = -1, .shot_det = -1, .rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1, .self = -1};
 
 static void st_free_tex(void)
 {
@@ -21195,6 +21198,13 @@ static void st_remap(void)
 	for (int i = 0; i < STO.n; i++)
 		if (i != STO.self && STO.a[i].mine == (STO.tab == 0) && (!STO.q[0] || st_has(STO.a[i].name, STO.q)))
 			STO.map[STO.nm++] = i;
+	int lo = STO.nm && STO.map[0] == STO.self ? 1 : 0; // por nombre (la tarjeta de i3DS se queda arriba)
+	for (int j = lo + 1; j < STO.nm; j++) {
+		int v = STO.map[j], k = j;
+		while (k > lo && strcasecmp(STO.a[STO.map[k - 1]].name, STO.a[v].name) > 0)
+			STO.map[k] = STO.map[k - 1], k--;
+		STO.map[k] = v;
+	}
 	if (STO.l.sel >= STO.nm)
 		STO.l.sel = STO.nm ? STO.nm - 1 : 0;
 }
@@ -21550,44 +21560,77 @@ static void st_top_det(int i, float a)
 	else
 		snprintf(by, sizeof by, "%s · %s", s->author, _("Recomendada por VENOMSHiNE"));
 	text_draw_clip(by, x + 100, y + BH + 6, w - 116, TS_SUB, col_alpha(T.text2, a));
-	// sus capturas (las de la lista), de una en una para que no se note
+	// la franja: tamaño, versión e idiomas
+	char sz[24] = "—", ver[24] = "—";
+	if (s->size)
+		util_fmt_size(sz, sizeof sz, s->size);
+	if (s->ver[0])
+		util_strlcpy(ver, s->ver, sizeof ver);
+	const char *cl[3] = {_("Tamaño"), _("Versión"), _("Idiomas")};
+	const char *cv[3] = {sz, ver, s->lang[0] ? s->lang : "—"};
+	const float SX = x + 16, SW = w - 32, SY = y + BH + 34, SH = 52, cw = SW / 3;
+	draw_rrect(SX, SY, SW, SH, 14, col_alpha(T.surface2, a));
+	for (int k = 0; k < 3; k++) {
+		char cap[32];
+		util_strlcpy(cap, cl[k], sizeof cap);
+		f_upper(cap);
+		float cx = SX + cw * k + cw / 2;
+		if (k)
+			draw_rect(SX + cw * k, SY + 10, 1, SH - 20, col_alpha(T.divider, a));
+		text_draw_center_clip(cap, cx, SY + 9, cw - 10, TS_CAPS, col_alpha(T.text3, a));
+		text_draw_center_clip(cv[k], cx, SY + 22, cw - 10, TS_BODY, col_alpha(T.text, a));
+	}
+	// una captura abierta: a pantalla completa, por encima
+	STO.shot_t = g_a11y.reduce_motion ? (STO.shot >= 0) : approach(STO.shot_t, STO.shot >= 0 ? 1 : 0, 12);
+	if (STO.shot < 0 && STO.shot_t < 0.01f)
+		STO.shot_last = -1;
+	int k = STO.shot >= 0 ? STO.shot : STO.shot_last;
+	if (k >= 0 && STO.shot_det == i && STO.shot_t > 0.01f) {
+		float e = ease_out_cubic(STO.shot_t) * a;
+		draw_rect(0, 0, TOP_W, SCR_H, col_alpha(0xFF000000, 0.92f * e));
+		if (STO.sh[k].ok) {
+			float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fminf(TOP_W / iw, SCR_H / ih) * (0.97f + 0.03f * e);
+			float dw = iw * fit, dhh = ih * fit;
+			draw_texture(&STO.sh[k], (TOP_W - dw) / 2, (SCR_H - dhh) / 2, dw, dhh, e);
+		}
+		int ns = 0, at = 0;
+		for (int j = 0; j < ST_SHOTS; j++)
+			if (s->shot[j][0])
+				at += j < k, ns++;
+		char cnt[24];
+		snprintf(cnt, sizeof cnt, _("%d de %d"), at + 1, ns);
+		float cw2 = text_width(cnt, TS_SUB) + 16;
+		draw_rrect(TOP_W - 10 - cw2, SCR_H - 30, cw2, 20, 10, col_alpha(0xFF000000, 0.55f * e));
+		text_draw_center(cnt, TOP_W - 10 - cw2 / 2, SCR_H - 30 + (20 - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(0xFFFFFFFF, e));
+	}
+}
+
+// sus capturas (las de la lista), de una en una para que no se note
+static int st_shots_load(int i)
+{
+	const StApp *s = &STO.a[i];
 	if (STO.sh_for != i) {
 		for (int k = 0; k < ST_SHOTS; k++)
 			tex_free(&STO.sh[k]), STO.sh_done[k] = false;
 		STO.sh_for = i;
 	}
+	static float lf = -1;
+	bool loaded = lf == g_time;
 	int ns = 0;
-	for (int k = 0; k < ST_SHOTS; k++)
-		ns += s->shot[k][0] != 0;
-	const float sy = y + 128, sh = h - 128 - 14;
-	if (!ns) { // sin capturas: lo que es
-		text_wrap_lines(st_desc(s), w - 32, TS_SUB, 4, x + 16, sy - 4, col_alpha(T.text2, a), true);
-		return;
-	}
-	static bool loaded_this_frame;
-	static float lf;
-	if (lf != g_time)
-		lf = g_time, loaded_this_frame = false;
-	const float gap = 8, sw = (w - 32 - gap * (ST_SHOTS - 1)) / ST_SHOTS;
-	for (int k = 0, c = 0; k < ST_SHOTS; k++) {
+	for (int k = 0; k < ST_SHOTS; k++) {
 		if (!s->shot[k][0])
 			continue;
-		if (!STO.sh_done[k] && !loaded_this_frame) {
-			STO.sh_done[k] = loaded_this_frame = true;
+		ns++;
+		if (!STO.sh_done[k] && !loaded) {
+			STO.sh_done[k] = loaded = true, lf = g_time;
 			u8 *px = NULL;
 			int pw, ph, ow, oh;
 			if (img_load_fit(s->shot[k], 400, 240, &px, &pw, &ph, &ow, &oh) == IMG_OK)
 				tex_from_rgba(&STO.sh[k], px, pw, ph);
 			free(px);
 		}
-		float bx = x + 16 + c++ * (sw + gap);
-		if (STO.sh[k].ok) {
-			float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fminf(sw / iw, sh / ih);
-			float dw = iw * fit, dhh = ih * fit;
-			draw_texture_round(&STO.sh[k], bx + (sw - dw) / 2, sy + (sh - dhh) / 2, dw, dhh, 8, a);
-		} else
-			draw_rrect(bx, sy, sw, sh, 8, col_alpha(T.surface2, a));
 	}
+	return ns;
 }
 
 static void st_top(void)
@@ -21774,6 +21817,8 @@ static void st_det(int i, float a, float ox, bool live)
 	const float TOPY = VIEW_Y, X = 12 + ox, W = BOT_W - 24;
 	float vh = SCR_H - TOPY - g_mu_inset;
 	List *d = &STO.d;
+	if (STO.shot_det != i)
+		STO.shot = STO.shot_last = -1, STO.shot_t = 0, STO.shot_det = i;
 	if (live && g_touch.held && g_touch.drag && g_touch.sy >= TOPY) {
 		d->target -= g_touch.y - g_touch.py;
 		d->off = d->target;
@@ -21795,27 +21840,33 @@ static void st_det(int i, float a, float ox, bool live)
 	else if (st_btn(i, X + 70, y + 34, 78, 24, a, live, U.buttons && live, false) || (live && (g_kdown & (KEY_A | KEY_Y))))
 		st_act(i);
 	y += 68;
-	// la franja: tamaño, versión e idiomas
-	char sz[24] = "—", ver[24] = "—";
-	if (s->size)
-		util_fmt_size(sz, sizeof sz, s->size);
-	if (s->ver[0])
-		util_strlcpy(ver, s->ver, sizeof ver);
-	const char *cl[3] = {_("Tamaño"), _("Versión"), _("Idiomas")};
-	const char *cv[3] = {sz, ver, s->lang[0] ? s->lang : "—"};
-	const float SH = 36, cw = W / 3;
-	draw_surface(X, y, W, SH, 12, a);
-	for (int k = 0; k < 3; k++) {
-		char cap[32];
-		util_strlcpy(cap, cl[k], sizeof cap);
-		f_upper(cap);
-		float cx = X + cw * k + cw / 2;
-		if (k)
-			draw_rect(X + cw * k, y + 7, 1, SH - 14, col_alpha(T.divider, a));
-		text_draw_center_clip(cap, cx, y + 5, cw - 8, TS_CAPS, col_alpha(T.text3, a));
-		text_draw_center_clip(cv[k], cx, y + 16, cw - 8, TS_SUB, col_alpha(T.text, a));
+	// sus capturas: tocar una la abre a pantalla completa arriba (otra vez, o atrás, la cierra)
+	int ns = st_shots_load(i);
+	if (ns) {
+		const float gap = 8, tw = (W - gap * (ns - 1)) / ns, th = 62;
+		for (int k = 0, c = 0; k < ST_SHOTS; k++) {
+			if (!s->shot[k][0])
+				continue;
+			float bx = X + c++ * (tw + gap);
+			bool on = STO.shot == k, press = live && touch_in(bx, y, tw, th);
+			if (STO.sh[k].ok && y + th > TOPY) {
+				float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fmaxf(tw / iw, th / ih), cy = fmaxf(y, TOPY);
+				gfx_clip(bx, cy, tw, y + th - cy);
+				draw_texture_round(&STO.sh[k], bx + (tw - iw * fit) / 2, y + (th - ih * fit) / 2, iw * fit, ih * fit, 9, a * (press ? 0.8f : 1));
+				gfx_clip(0, TOPY, BOT_W, vh);
+			} else
+				draw_rrect(bx, y, tw, th, 9, col_alpha(T.surface2, a));
+			if (on)
+				draw_rrect_outline(bx - 2, y - 2, tw + 4, th + 4, 11, 2, col_alpha(T.accent, a));
+			if (live && y + th > TOPY && tap(bx, y, tw, th)) {
+				STO.shot = on ? -1 : k;
+				if (!on)
+					STO.shot_last = k;
+				sfx_play(SFX_MOVE);
+			}
+		}
+		y += th + 10;
 	}
-	y += SH + 10;
 	// Acerca de y Novedades
 	static char notes[1200];
 	st_plain(s->notes, notes, sizeof notes);
@@ -21899,7 +21950,11 @@ static void st_bottom(void)
 	bool closed = false; // (el toque que la cierra no cuenta también para la lista)
 	if (STO.det >= 0) { // la ficha
 		tab_header(_("Tienda"), true);
-		if (!busy && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
+		if (!busy && STO.shot >= 0 && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
+			STO.shot = -1;
+			g_kdown &= ~KEY_B;
+			sfx_play(SFX_MOVE);
+		} else if (!busy && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
 			STO.det = -1, closed = true;
 			g_kdown &= ~KEY_B;
 			sfx_play(SFX_MOVE);
