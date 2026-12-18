@@ -400,7 +400,7 @@ static void apply_bundle(StApp *a, int n)
 }
 
 /* una lista con el formato de la copia de la SD (la de la SD o la de dentro de la app); 0 si no está */
-static int list_load(const char *path, StApp *out, u64 *when)
+static int list_load(const char *path, StApp *out, u64 *when, u64 *bundle)
 {
 	FILE *f = fopen(path, "rb");
 	if (!f)
@@ -424,24 +424,30 @@ static int list_load(const char *path, StApp *out, u64 *when)
 	if (n < ST_MAX && parse_app(x, &out[n], true))
 		n++;
 	*when = cJSON_IsNumber(t) ? (u64)t->valuedouble : 1;
+	if (bundle) {
+		const cJSON *bt = cJSON_GetObjectItemCaseSensitive(r, "b");
+		*bundle = cJSON_IsNumber(bt) ? (u64)bt->valuedouble : 0;
+	}
 	cJSON_Delete(r);
 	return n;
 }
 
-/* al arrancar: la de dentro de la app y, si es más nueva, la de la SD (lo que se leyó de la red otra vez) */
+/* al arrancar: la de dentro de la app y, si se guardó con esta misma versión, la de la SD (lo que se leyó de la red
+ * después). Se compara con lo que apuntó la de la SD al guardarse, no por la hora: la de la consola va con la hora
+ * local y la de dentro de la app, con la de GitHub */
 static void cache_load(void)
 {
-	nb = list_load(ST_BUNDLE, B, &b_when);
-	u64 when = 0;
-	int n = list_load(ST_CACHE, W, &when);
-	if (!n || when <= b_when) {
+	nb = list_load(ST_BUNDLE, B, &b_when, NULL);
+	u64 when = 0, made = 0;
+	int n = list_load(ST_CACHE, W, &when, &made);
+	if (!n || made != b_when) {
 		memcpy(W, B, sizeof(StApp) * nb);
 		n = nb, when = 0; // (la de dentro no cuenta como leída de la red: se renueva por detrás al abrir la tienda)
 	} else
 		apply_bundle(W, n);
 	if (!n)
 		return;
-	// (sin buscar por nombre aquí: lee todos los títulos y tarda; ya se hizo al guardarla, y se repite al abrir la tienda)
+	// (sin buscar por nombre aquí: lee todos los títulos y tarda; la de la SD ya lo lleva, y se repite al abrir la tienda)
 	publish(n, true, when ? when : 1);
 	set_state(STS_OK, NULL);
 }
@@ -450,6 +456,7 @@ static void cache_save(int n, u64 when)
 {
 	cJSON *r = cJSON_CreateObject(), *apps = cJSON_AddArrayToObject(r, "apps");
 	cJSON_AddNumberToObject(r, "t", (double)when);
+	cJSON_AddNumberToObject(r, "b", (double)b_when); // (con qué versión de la de dentro de la app se guardó)
 	for (int i = 0; i < n; i++) {
 		const StApp *a = &W[i];
 		cJSON *o = cJSON_CreateObject();
@@ -517,6 +524,8 @@ static void do_load(bool force)
 	}
 	if (!S.i.n) // (con la de dentro de la app ya enseñándose, se renueva por detrás sin «Cargando»)
 		set_state(STS_LOADING, NULL);
+	else
+		do_tids(); // (lo instalado se reconoce ya, sin esperar a la red ni depender de ella)
 	for (int i = 0; i < 40 && !util_ip() && S.cmd != CMD_QUIT; i++) /* al abrir, la red puede tardar */
 		svcSleepThread(500 * 1000000ll);
 	if (!util_ip()) {
@@ -566,8 +575,8 @@ static void do_load(bool force)
 	if (S.cmd == CMD_QUIT)
 		return;
 	apply_bundle(W, n);
+	match_tids(W, n); // (antes de guardarla: la próxima vez ya lo lleva)
 	cache_save(n, now);
-	match_tids(W, n);
 	publish(n, false, now ? now : 1);
 	set_state(STS_OK, NULL);
 }

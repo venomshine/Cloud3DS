@@ -21366,10 +21366,11 @@ static struct {
 	bool upd[ST_MAX];     // instalada, con una versión más nueva en GitHub
 	u32 inst_rev;
 	Texture ic[ST_MAX];
-	bool ic_done[ST_MAX];
+	bool ic_done[ST_MAX], ic_pend[ST_MAX];
 	Texture sh[ST_SHOTS];
 	int sh_for;
-	bool sh_done[ST_SHOTS];
+	bool sh_done[ST_SHOTS], sh_pend[ST_SHOTS];
+	u32 gen;              // sube al tirar las imágenes: lo que se estaba leyendo para las de antes, se tira
 	int hero, hero_prev;  // lo destacado de arriba: cuál y el de antes (mientras se va)
 	float hero_t;
 	u64 hero_at;
@@ -21380,13 +21381,115 @@ static struct {
 	float shot_t;
 } STO = {.shot = -1, .shot_last = -1, .shot_det = -1, .rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1, .self = -1};
 
-static void st_free_tex(void)
+// los iconos y las capturas se leen en otro hilo, de uno en uno (una captura tarda en leerse y paraba la pantalla);
+// la textura se crea aquí
+static struct {
+	Thread thr;
+	LightEvent ev;
+	volatile bool quit;
+	volatile int st; // 0 libre, 1 pedido, 2 listo
+	char path[256];
+	int mw, mh, what; // what: el icono de esa app (0..ST_MAX-1) o la captura what - ST_MAX
+	u32 gen;
+	u8 *rgba;
+	int w, h, ir;
+} SJ;
+
+static void sj_thread(void *arg)
 {
-	for (int i = 0; i < ST_MAX; i++)
-		tex_free(&STO.ic[i]), STO.ic_done[i] = false;
+	(void)arg;
+	while (!SJ.quit) {
+		LightEvent_Wait(&SJ.ev);
+		if (SJ.quit)
+			break;
+		if (SJ.st != 1)
+			continue;
+		int ow, oh;
+		SJ.rgba = NULL;
+		SJ.ir = img_load_fit(SJ.path, SJ.mw, SJ.mh, &SJ.rgba, &SJ.w, &SJ.h, &ow, &oh);
+		__sync_synchronize();
+		SJ.st = 2;
+	}
+}
+
+static bool sj_want(const char *path, int mw, int mh, int what)
+{
+	if (SJ.st)
+		return false; // (ya hay una leyéndose)
+	if (!SJ.thr) {
+		LightEvent_Init(&SJ.ev, RESET_ONESHOT);
+		s32 prio = 0x30;
+		svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+		SJ.thr = threadCreate(sj_thread, NULL, 64 * 1024, prio + 3, -2, false);
+		if (!SJ.thr)
+			return false;
+	}
+	util_strlcpy(SJ.path, path, sizeof SJ.path);
+	SJ.mw = mw, SJ.mh = mh, SJ.what = what, SJ.gen = STO.gen;
+	__sync_synchronize();
+	SJ.st = 1;
+	LightEvent_Signal(&SJ.ev);
+	return true;
+}
+
+// una vez por vuelta: lo leído, a su textura
+static void sj_poll(void)
+{
+	if (SJ.st != 2)
+		return;
+	if (SJ.gen == STO.gen) {
+		int w = SJ.what;
+		if (w < ST_MAX) {
+			if (SJ.ir == IMG_OK)
+				tex_from_rgba(&STO.ic[w], SJ.rgba, SJ.w, SJ.h);
+			STO.ic_pend[w] = false, STO.ic_done[w] = true;
+			if (!STO.ic[w].ok && STO.inst[w] && STO.a[w].tid) { // (sin el suyo: el de la consola)
+				static u16 px48[48 * 48];
+				if (title_icon(STO.a[w].tid, px48))
+					tex_from_rgb565(&STO.ic[w], px48, 48, 48);
+			}
+		} else if (w - ST_MAX < ST_SHOTS) {
+			int k = w - ST_MAX;
+			if (SJ.ir != IMG_OK || !tex_from_rgba(&STO.sh[k], SJ.rgba, SJ.w, SJ.h)) // (en el registro: por qué no sale)
+				util_log("tienda: la captura %d no se pudo enseñar (%s, %d)", k + 1, SJ.path, SJ.ir);
+			STO.sh_pend[k] = false, STO.sh_done[k] = true;
+		}
+	} else if (SJ.what < ST_MAX) // (era para algo que ya cambió: se puede pedir otra vez)
+		STO.ic_pend[SJ.what] = false;
+	else if (SJ.what - ST_MAX < ST_SHOTS)
+		STO.sh_pend[SJ.what - ST_MAX] = false;
+	free(SJ.rgba);
+	SJ.rgba = NULL;
+	SJ.st = 0;
+}
+
+static void sj_exit(void)
+{
+	if (!SJ.thr)
+		return;
+	SJ.quit = true;
+	LightEvent_Signal(&SJ.ev);
+	threadJoin(SJ.thr, 2000000000ull);
+	threadFree(SJ.thr);
+	SJ.thr = NULL;
+	free(SJ.rgba);
+	SJ.rgba = NULL;
+}
+
+static void st_free_shots(void)
+{
 	for (int k = 0; k < ST_SHOTS; k++)
-		tex_free(&STO.sh[k]), STO.sh_done[k] = false;
+		tex_free(&STO.sh[k]), STO.sh_done[k] = STO.sh_pend[k] = false;
 	STO.sh_for = -1;
+	STO.gen++;
+}
+
+static void st_free_icon(int i)
+{
+	tex_free(&STO.ic[i]);
+	if (STO.ic_pend[i])
+		STO.gen++;
+	STO.ic_done[i] = STO.ic_pend[i] = false;
 }
 
 // ¿lleva q en el nombre? (sin mirar mayúsculas)
@@ -21520,9 +21623,12 @@ static void st_check_installed(void)
 {
 	static u32 seen_dl = 0xFFFFFFFF;
 	ds_refresh();
-	if (DS.rev == seen_dl && STO.rev == STO.inst_rev)
+	u32 sig = (u32)DS.n; // (solo cuando cambia el estado de alguna: no con cada avance de lo que baja)
+	for (int k = 0; k < DS.n; k++)
+		sig = sig * 31 + DS.it[k].id * 7 + (u32)DS.it[k].st + (DS.it[k].installing ? 16 : 0);
+	if (sig == seen_dl && STO.rev == STO.inst_rev)
 		return;
-	seen_dl = DS.rev, STO.inst_rev = STO.rev;
+	seen_dl = sig, STO.inst_rev = STO.rev;
 	static u32 seen_done;
 	u32 top = seen_done;
 	for (int k = 0; k < DS.n; k++) // una recién instalada desde aquí: se apunta su versión (y, sin title_id en la lista, se busca por su nombre)
@@ -21537,20 +21643,24 @@ static void st_check_installed(void)
 				}
 		}
 	seen_done = top;
+	bool am = R_SUCCEEDED(amInit()); // (sin abrir AM, preguntar por lo instalado siempre daba «no»)
 	for (int i = 0; i < STO.n; i++) {
 		u64 tid = STO.a[i].tid;
 		AM_TitleEntry e = {0};
 		bool was = STO.inst[i];
 		bool self = tid && title_is_self(tid);
-		STO.inst[i] = tid && (self || R_SUCCEEDED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e)));
+		STO.inst[i] = tid && (self || (am && R_SUCCEEDED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e))));
 		STO.upd[i] = STO.inst[i] && !self && i != STO.self && st_newer(&STO.a[i], e.version);
-		if (was != STO.inst[i] && !STO.a[i].icon[0]) // (sin icono propio: ahora, el de la consola)
-			tex_free(&STO.ic[i]), STO.ic_done[i] = false;
+		if (was != STO.inst[i] && !STO.ic[i].ok) // (sin icono propio: ahora, el de la consola)
+			st_free_icon(i);
 	}
+	if (am)
+		amExit();
 }
 
 static void st_sync(void)
 {
+	sj_poll();
 	st_get(&STO.in);
 	if (STO.in.rev != STO.rev) {
 		bool same = STO.det >= 0 && STO.det < STO.n;
@@ -21558,8 +21668,15 @@ static void st_sync(void)
 		if (same)
 			util_strlcpy(repo, STO.a[STO.det].repo, sizeof repo);
 		STO.rev = STO.in.rev;
+		static StApp old[ST_MAX];
+		int on = STO.n;
+		memcpy(old, STO.a, sizeof(StApp) * on);
 		STO.n = st_apps(STO.a, ST_MAX);
-		st_free_tex();
+		for (int i = 0; i < ST_MAX; i++) // (lo que no cambió se queda: renovar la lista no vuelve a leer las imágenes)
+			if (i >= on || i >= STO.n || strcmp(old[i].icon, STO.a[i].icon) || old[i].tid != STO.a[i].tid)
+				st_free_icon(i);
+		if (STO.sh_for >= 0 && (STO.sh_for >= STO.n || STO.sh_for >= on || memcmp(old[STO.sh_for].shot, STO.a[STO.sh_for].shot, sizeof old[0].shot)))
+			st_free_shots();
 		memset(STO.inst, 0, sizeof STO.inst);
 		memset(STO.upd, 0, sizeof STO.upd);
 		if (same) { // la ficha abierta sigue en la suya, aunque cambie de sitio
@@ -21599,22 +21716,18 @@ static void st_initials(const char *nm, char *out)
 // su icono: el de la lista o, instalada, el de la consola; si no hay, su degradado con las iniciales
 static Texture *st_tex(int i)
 {
-	static u64 frame_at;
 	if (STO.ic_done[i])
 		return STO.ic[i].ok ? &STO.ic[i] : NULL;
-	if (frame_at == (u64)(g_time * 60))
-		return NULL; // (uno por vuelta: que no se note)
-	frame_at = (u64)(g_time * 60);
-	STO.ic_done[i] = true;
+	if (STO.ic_pend[i])
+		return NULL;
 	const StApp *a = &STO.a[i];
-	if (a->icon[0]) {
-		u8 *px = NULL;
-		int w, h, ow, oh;
-		if (img_load_fit(a->icon, 128, 128, &px, &w, &h, &ow, &oh) == IMG_OK)
-			tex_from_rgba(&STO.ic[i], px, w, h);
-		free(px);
+	if (a->icon[0]) { // (se lee en el otro hilo)
+		if (sj_want(a->icon, 128, 128, i))
+			STO.ic_pend[i] = true;
+		return NULL;
 	}
-	if (!STO.ic[i].ok && STO.inst[i] && a->tid) {
+	STO.ic_done[i] = true;
+	if (STO.inst[i] && a->tid) {
 		static u16 px48[48 * 48];
 		if (title_icon(a->tid, px48))
 			tex_from_rgb565(&STO.ic[i], px48, 48, 48);
@@ -21823,26 +21936,16 @@ static int st_shots_load(int i)
 {
 	const StApp *s = &STO.a[i];
 	if (STO.sh_for != i) {
-		for (int k = 0; k < ST_SHOTS; k++)
-			tex_free(&STO.sh[k]), STO.sh_done[k] = false;
+		st_free_shots();
 		STO.sh_for = i;
 	}
-	static float lf = -1;
-	bool loaded = lf == g_time;
 	int ns = 0;
 	for (int k = 0; k < ST_SHOTS; k++) {
 		if (!s->shot[k][0])
 			continue;
 		ns++;
-		if (!STO.sh_done[k] && !loaded) {
-			STO.sh_done[k] = loaded = true, lf = g_time;
-			u8 *px = NULL;
-			int pw, ph, ow, oh;
-			int ir = img_load_fit(s->shot[k], 400, 480, &px, &pw, &ph, &ow, &oh);
-			if (ir != IMG_OK || !tex_from_rgba(&STO.sh[k], px, pw, ph)) // (en el registro: por qué no sale)
-				util_log("tienda: la captura %d de %s no se pudo enseñar (%s, %d)", k + 1, s->name, s->shot[k], ir);
-			free(px);
-		}
+		if (!STO.sh_done[k] && !STO.sh_pend[k] && sj_want(s->shot[k], 400, 480, ST_MAX + k)) // (en el otro hilo, de una en una)
+			STO.sh_pend[k] = true;
 	}
 	return ns;
 }
@@ -27700,8 +27803,14 @@ int main(int argc, char **argv)
 		// toda la app a 30 fps, y a 20 mientras baja algo (como 3dsDL: el tiempo que no se dibuja es para la descarga)
 		static float fps_now;
 		float fps = dl_running() ? 20.0f : 30.0f;
-		if (fps != fps_now)
+		if (fps != fps_now) {
 			C3D_FrameRate(fps_now = fps);
+			// mantener pulsado repite igual de rápido a 30 o 20 fps (se cuenta en vueltas: antes, a la mitad o menos)
+			if (fps >= 30)
+				hidSetRepeatParameters(9, 3);
+			else
+				hidSetRepeatParameters(6, 2);
+		}
 		WHERE("empezar a dibujar");
 		gfx_frame_begin();
 		float ntv = nt_step(), ccv = cc_step(); // (con el centro de control o las notificaciones, las dos pantallas se dibujan en una textura y se difuminan)
@@ -27756,6 +27865,7 @@ int main(int argc, char **argv)
 	dl_exit();
 	ops_exit();
 	th_exit();
+	sj_exit();
 	tw_exit();
 	if (TL.thr) {
 		threadJoin(TL.thr, U64_MAX);
