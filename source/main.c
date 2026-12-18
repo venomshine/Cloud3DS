@@ -2454,7 +2454,7 @@ static const char *ins_fail_text(const char *e)
 		{"no_zstd", N_("Esta versión de i3DS no puede descomprimir archivos .zcia.")},
 		{"bad_zcia", N_("El archivo .zcia está dañado o incompleto.")},
 		{"memory", N_("No hay memoria suficiente para descomprimir este archivo.")},
-		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Juegos si quieres volver a esta.")},
+		{"newer", N_("Ya tienes instalada una versión más reciente. Desinstálala en Apps si quieres volver a esta.")},
 		{"same", N_("Esta misma versión ya está instalada.")},
 		{"damaged", N_("El CIA está dañado o incompleto. Vuelve a descargarlo.")},
 		{"am_busy", N_("El servicio de instalación estaba ocupado. Reinicia la consola y vuelve a intentarlo.")},
@@ -2603,7 +2603,7 @@ static void un_poll(void)
 		event_add(EV_DELETE, UN.name, G.console, 0);
 		state_unlock();
 	} else
-		util_strlcpy(UR.line, _("No se ha completado. Vuelve a intentarlo desde Juegos."), sizeof UR.line);
+		util_strlcpy(UR.line, _("No se ha completado. Vuelve a intentarlo desde Apps."), sizeof UR.line);
 	titles_reload();
 }
 
@@ -22066,7 +22066,7 @@ static const char *ap_name(int i)
 {
 	switch (i) {
 	case AP_FILES: return _("Archivos");
-	case AP_TITLES: return _("Juegos");
+	case AP_TITLES: return _("Apps");
 	case AP_CONNECT: return _("Compartir");
 	case AP_DL: return _("Descargas");
 	case AP_CLOUD: return _("Nube");
