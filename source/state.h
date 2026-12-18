@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -60,6 +60,7 @@ typedef struct {
 	u64 size;
 	char name[128];
 	char device[48];
+	char path[256]; /* (lo recibido) dónde quedó en la SD, para abrirlo o instalarlo desde Compartir */
 } Event;
 
 enum { NAME_AUTO, NAME_FOUND, NAME_CUSTOM };
@@ -88,6 +89,10 @@ typedef struct {
 	/* ajustes */
 	int  lang;        /* 0 sistema, 1 es, 2 en, 3 ja */
 	bool light;       /* tema claro */
+	int  icon_style;  /* iconos del inicio: 0 grafito, 1 colores, 2 blanco y negro, 3 un solo color */
+	int  a11y_text;   /* Accesibilidad: tamaño del texto (0 normal, 1 grande, 2 muy grande) */
+	bool a11y_bold, a11y_contrast, a11y_motion, a11y_shapes; /* negrita, más contraste, reducir movimiento, formas de botón */
+	bool a11y_sounds;  /* sonidos de la interfaz (sfx.h) */
 	bool readonly;
 	bool protect_sys; /* pedir confirmación en carpetas del sistema */
 	bool mdns;        /* responder a «net_name.local» */
@@ -99,6 +104,12 @@ typedef struct {
 	u32  shot_rev;    /* cambia con cada captura nueva */
 	char shot_top[128], shot_bot[128]; /* sus nombres en /luma/screenshots */
 	int  shot_seen;   /* a cuántos dispositivos llegó la última */
+	u32  card_rev;    /* Enlaces → Enviar al móvil: la última tarjeta (su hora unix: la web recuerda la que ya vio) */
+	char card_tok[33];    /* para qué dispositivo es */
+	char card_path[160];  /* el PNG en la SD ("/3ds/i3DS/Tarjetas/…png") */
+	char card_title[128]; /* el nombre del enlace */
+	bool card_req;        /* la web pide la tarjeta de un enlace (Enlaces → QR): la dibuja la consola y se la manda */
+	char card_req_url[2048], card_req_tok[33], card_req_dev[48];
 	bool qr_min;      /* tarjeta del QR minimizada */
 	bool srv_off;     /* servidor apagado desde Ajustes */
 	u8   f_sort;      /* explorador de la consola: 0 nombre, 1 fecha, 2 tamaño, 3 tipo */
@@ -109,6 +120,12 @@ typedef struct {
 	bool f_pin;       /* destacadas con color, arriba del todo */
 	bool f_grid;      /* vista de iconos en vez de lista */
 	bool upd_auto;    /* buscar actualizaciones al abrir */
+	bool mu_lid;      /* la música sigue con la tapa cerrada (si no, se pausa y la consola se duerme) */
+	u16  cc_hide;     /* botones del centro de control que no salen (un bit por cada uno) */
+	bool nw_home;     /* Ajustes → Notificaciones: también en las Notificaciones de la consola (menú HOME) */
+	u8   nw_mask;     /* cuáles: NW_* (news.h) */
+	bool upd_6h;      /* buscar actualizaciones también cada 6 horas, mientras la app esté abierta */
+	char nw_ver[16];  /* la última versión nueva que se avisó en el menú HOME (no se repite al abrir otra vez) */
 
 	/* servidor */
 	char console[48]; /* «Mi 3DS» */
@@ -150,6 +167,7 @@ void   xfer_end(int id, XferState st);
 Xfer  *xfer_get(int id);
 int    xfer_active(void);
 void   event_add(EventKind k, const char *name, const char *device, u64 size);
+void   event_set_path(const char *path); /* al último añadido: dónde quedó (con o sin «sdmc:») */
 const Event *event_at(int i); /* 0 = más reciente */
 void   pin_regen(void);           /* PIN y QR nuevos al azar */
 bool   pin_set(const char *pin);   /* PIN elegido (4 cifras) y QR nuevo */

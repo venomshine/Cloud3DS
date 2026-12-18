@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -16,12 +16,14 @@
 #include "fsx.h"
 #include "state.h"
 #include "util.h"
+#include "zcia.h"
 
 #include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include "titles.h"
 
 #define SELF_TID 0x000400000C13D500ull
 #define CHUNK    (256 * 1024)
@@ -34,6 +36,9 @@ static struct {
 	InsReq q[MAX_INS];
 	int next_id;
 	volatile bool streaming; /* se está instalando un CIA mientras se descarga (ins_stream_*) */
+	volatile bool fetching;  /* se descarga a la SD, en varias conexiones, un CIA que se instalará al acabar (dl) */
+	InsReq sinfo;            /* (su nombre e icono, en cuanto se saben: ins_stream_info) */
+	int sgen;
 } I;
 
 /* ---------- leer el CIA ---------- */
@@ -75,8 +80,97 @@ static int smdh_lang(void)
 }
 
 /* cabecera del CIA → título, versión y, si hay meta, el SMDH (nombre e icono) */
+/* título, editor e icono del SMDH */
+static void smdh_fill(const u8 *smdh, InsReq *r)
+{
+	int l = smdh_lang();
+	const u8 *ti = smdh + 8 + l * 0x200;
+	if (!ti[0] && !ti[1])
+		ti = smdh + 8 + 1 * 0x200; /* sin ese idioma: inglés */
+	utf16_field(r->title, sizeof r->title, ti, 0x40);
+	utf16_field(r->publisher, sizeof r->publisher, ti + 0x180, 0x40);
+	const u16 *ic = (const u16 *)(smdh + 0x24C0);
+	for (int y = 0; y < 48; y++)
+		for (int x = 0; x < 48; x++)
+			r->icon[y * 48 + x] = ic[((y >> 3) * 6 + (x >> 3)) * 64 + morton(x, y)];
+	r->has_icon = true;
+}
+
+/* ID y versión del TMD: t son los primeros 0x300 bytes del TMD */
+static bool tmd_fill(const u8 *t, InsReq *r)
+{
+	u32 st = (u32)t[0] << 24 | t[1] << 16 | t[2] << 8 | t[3];
+	int sig = st == 0x10003 ? 0x23C : st == 0x10004 ? 0x13C : st == 0x10005 ? 0x7C : -1;
+	if (sig < 0 || 4 + sig + 0x9E > 0x300)
+		return false;
+	const u8 *hd = t + 4 + sig;
+	r->tid = rd64be(hd + 0x4C);
+	r->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
+	return true;
+}
+
+/* .zcia: lo mismo que cia_info, pero de lo que sale al descomprimir el principio (y el SMDH de los metadatos) */
+static bool zcia_info(const char *path, InsReq *r)
+{
+	Handle in;
+	if (R_FAILED(fsx_open(path, FS_OPEN_READ, &in)))
+		return false;
+	ZciaHdr z;
+	bool ok = false;
+	if (zcia_header(in, &z)) {
+		r->size = z.usize;
+		r->zcia = true;
+		u8 *smdh = malloc(0x36C0);
+		if (smdh && zcia_smdh(in, &z, smdh, 0x36C0))
+			smdh_fill(smdh, r);
+		free(smdh);
+		const u32 HEAD = 48 * 1024; /* la cabecera, los certificados, el ticket y el TMD caben de sobra */
+		u8 *h = malloc(HEAD);
+		const char *e = NULL;
+		ZciaRd *rd = h ? zcia_begin(in, &z, &e) : NULL;
+		long n = rd ? zcia_read(rd, h, HEAD, &e) : -1;
+		zcia_end(rd);
+		if (n >= 0x2020) {
+			u32 hs = rd32le(h), cs = rd32le(h + 8), tk = rd32le(h + 0xC), tmd = rd32le(h + 0x10);
+			u64 to = al64(hs) + al64(cs) + al64(tk);
+			ok = hs == 0x2020 && tmd >= 0x200 && to + 0x300 <= (u64)n && tmd_fill(h + to, r);
+		} else if (e && !strcmp(e, "no_zstd")) {
+			ok = true; /* sin zstd no se sabe el ID; install_one lo dirá */
+		}
+		free(h);
+	}
+	FSFILE_Close(in);
+	return ok;
+}
+
+/* el SMDH «icon» del ExeFS del primer contenido (en co), si va sin cifrar */
+static void exefs_icon(FILE *f, u64 co, InsReq *r)
+{
+	u8 *b = malloc(0x36C0);
+	if (!b)
+		return;
+	fseeko(f, (off_t)co, SEEK_SET);
+	if (fread(b, 1, 0x200, f) == 0x200 && !memcmp(b + 0x100, "NCCH", 4) && (b[0x18F] & 0x04) && rd32le(b + 0x1A0)) {
+		u64 eo = co + (u64)rd32le(b + 0x1A0) * 0x200;
+		fseeko(f, (off_t)eo, SEEK_SET);
+		if (fread(b, 1, 0x200, f) == 0x200)
+			for (int i = 0; i < 10; i++) {
+				const u8 *e = b + i * 16;
+				if (!memcmp(e, "icon", 5) && rd32le(e + 12) >= 0x36C0) {
+					fseeko(f, (off_t)(eo + 0x200 + rd32le(e + 8)), SEEK_SET);
+					if (fread(b, 1, 0x36C0, f) == 0x36C0 && !memcmp(b, "SMDH", 4))
+						smdh_fill(b, r);
+					break;
+				}
+			}
+	}
+	free(b);
+}
+
 static bool cia_info(const char *path, InsReq *r)
 {
+	if (zcia_is_name(path))
+		return zcia_info(path, r);
 	char full[300];
 	snprintf(full, sizeof full, "sdmc:%s", path);
 	FILE *f = fopen(full, "rb");
@@ -86,43 +180,31 @@ static bool cia_info(const char *path, InsReq *r)
 	bool ok = fread(h, 1, sizeof h, f) == sizeof h;
 	u32 hs = rd32le(h), cs = rd32le(h + 8), tk = rd32le(h + 0xC), tmd = rd32le(h + 0x10), meta = rd32le(h + 0x14);
 	u64 content = rd64le(h + 0x18);
-	fseek(f, 0, SEEK_END);
-	r->size = (u64)ftell(f);
+	fseeko(f, 0, SEEK_END);
+	r->size = (u64)ftello(f);
 	if (ok && hs == 0x2020 && tmd >= 0x200) {
 		u64 to = al64(hs) + al64(cs) + al64(tk);
 		u8 t[0x300];
-		fseek(f, (long)to, SEEK_SET);
-		if (fread(t, 1, sizeof t, f) == sizeof t) {
-			u32 st = (u32)t[0] << 24 | t[1] << 16 | t[2] << 8 | t[3];
-			int sig = st == 0x10003 ? 0x23C : st == 0x10004 ? 0x13C : st == 0x10005 ? 0x7C : -1;
-			if (sig > 0 && 4 + sig + 0x9E <= (int)sizeof t) {
-				const u8 *hd = t + 4 + sig;
-				r->tid = rd64be(hd + 0x4C);
-				r->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
-			} else {
-				ok = false;
-			}
-		}
+		fseeko(f, (off_t)to, SEEK_SET);
+		if (fread(t, 1, sizeof t, f) == sizeof t && !tmd_fill(t, r))
+			ok = false;
 		if (ok && meta >= 0x400 + 0x36C0) {
 			u64 mo = to + al64(tmd) + al64(content);
 			u8 *smdh = malloc(0x36C0);
 			if (smdh) {
-				fseek(f, (long)(mo + 0x400), SEEK_SET);
-				if (fread(smdh, 1, 0x36C0, f) == 0x36C0 && !memcmp(smdh, "SMDH", 4)) {
-					int l = smdh_lang();
-					const u8 *ti = smdh + 8 + l * 0x200;
-					if (!ti[0] && !ti[1])
-						ti = smdh + 8 + 1 * 0x200; /* sin ese idioma: inglés */
-					utf16_field(r->title, sizeof r->title, ti, 0x40);
-					utf16_field(r->publisher, sizeof r->publisher, ti + 0x180, 0x40);
-					const u16 *ic = (const u16 *)(smdh + 0x24C0);
-					for (int y = 0; y < 48; y++)
-						for (int x = 0; x < 48; x++)
-							r->icon[y * 48 + x] = ic[((y >> 3) * 6 + (x >> 3)) * 64 + morton(x, y)];
-					r->has_icon = true;
-				}
+				fseeko(f, (off_t)(mo + 0x400), SEEK_SET);
+				if (fread(smdh, 1, 0x36C0, f) == 0x36C0 && !memcmp(smdh, "SMDH", 4))
+					smdh_fill(smdh, r);
 				free(smdh);
 			}
+		}
+		if (ok && !r->has_icon) // sin metadatos: el «icon» del ExeFS (si el contenido no va cifrado)
+			exefs_icon(f, to + al64(tmd), r);
+		if (ok && !r->has_icon) { // o el del título, si ya está instalado
+			u8 *sm = malloc(0x36C0);
+			if (sm && title_smdh(r->tid, sm))
+				smdh_fill(sm, r);
+			free(sm);
 		}
 	} else {
 		ok = false;
@@ -190,7 +272,7 @@ static InsReq *find(int id)
 int ins_request(const char *path, const char *device, bool uploaded, char *err, size_t errn)
 {
 	const char *dot = strrchr(path, '.');
-	if (!dot || strcasecmp(dot, ".cia")) {
+	if (!dot || (strcasecmp(dot, ".cia") && strcasecmp(dot, ".zcia"))) {
 		util_strlcpy(err, "not_cia", errn);
 		return -1;
 	}
@@ -206,10 +288,13 @@ int ins_request(const char *path, const char *device, bool uploaded, char *err, 
 	util_strlcpy(r->device, device, sizeof r->device);
 	r->uploaded = uploaded;
 	bool parsed = cia_info(path, r);
-	/* la consola lee el CIA por su cuenta (como FBI): si AM no lo entiende, no se instala */
+	/* la consola lee el CIA por su cuenta (como FBI): si AM no lo entiende, no se instala.
+	 * Un .zcia AM no lo puede leer comprimido: vale lo que se sacó al descomprimir el principio */
 	Handle fh;
-	bool am_ok = false;
-	if (R_SUCCEEDED(fsx_open(path, FS_OPEN_READ, &fh))) {
+	bool am_ok = r->zcia && parsed;
+	if (am_ok)
+		r->need = r->size; /* (aproximado: lo que mide el CIA) */
+	else if (!r->zcia && R_SUCCEEDED(fsx_open(path, FS_OPEN_READ, &fh))) {
 		if (R_SUCCEEDED(amInit())) {
 			AM_TitleEntry e;
 			if (R_SUCCEEDED(AM_GetCiaFileInfo(MEDIATYPE_SD, &e, fh))) {
@@ -230,7 +315,7 @@ int ins_request(const char *path, const char *device, bool uploaded, char *err, 
 		util_strlcpy(err, "bad_cia", errn);
 		return -1;
 	}
-	if (goes_to_nand(r->tid)) {
+	if (r->tid && goes_to_nand(r->tid)) {
 		util_log("instalar: %s es un título del sistema o DSiWare (%016llX): rechazado", path, (unsigned long long)r->tid);
 		free(r);
 		util_strlcpy(err, "system_title", errn);
@@ -282,7 +367,7 @@ void ins_decide(int id, int what)
 		InsReq *r = &I.q[i];
 		if (r->st != INS_PENDING || (id >= 0 && r->id != id))
 			continue;
-		/* ni Cloud3DS (se actualiza desde Ajustes) ni bajar de versión: se quedan guardados */
+		/* ni i3DS (se actualiza desde Ajustes) ni bajar de versión: se quedan guardados */
 		if ((what == INS_ACCEPT || what == INS_ACCEPT_DEL) && !r->self && !(r->inst_ver >= 0 && r->inst_ver > r->ver))
 			r->st = INS_QUEUED, r->del_after = what == INS_ACCEPT_DEL && r->uploaded;
 		else
@@ -305,6 +390,24 @@ void ins_decide(int id, int what)
 		event_add(EV_DELETE, name[i], G.console, 0);
 		state_unlock();
 	}
+}
+
+void ins_mark_fetched(int id)
+{
+	LightLock_Lock(&I.lock);
+	for (int i = 0; i < MAX_INS; i++)
+		if (I.q[i].id == id)
+			I.q[i].fetched = true;
+	LightLock_Unlock(&I.lock);
+}
+
+void ins_mark_web(int id)
+{
+	LightLock_Lock(&I.lock);
+	for (int i = 0; i < MAX_INS; i++)
+		if (I.q[i].id == id)
+			I.q[i].web_ok = true;
+	LightLock_Unlock(&I.lock);
 }
 
 int ins_pending(void)
@@ -386,8 +489,8 @@ static void install_seed(u64 tid)
 	u8 seed[17] = {0};
 	char p[64];
 	bool have = false;
-	static const char *const DIRS[] = {"sdmc:/3ds/Cloud3DS/seeds", "sdmc:/fbi/seed"};
-	for (int i = 0; i < 2 && !have; i++) {
+	static const char *const DIRS[] = {"sdmc:/3ds/i3DS/seeds", "sdmc:/3ds/Cloud3DS/seeds", "sdmc:/fbi/seed"}; // (la de antes, por si algo no se pudo mover)
+	for (int i = 0; i < 3 && !have; i++) {
 		snprintf(p, sizeof p, "%s/%016llX.dat", DIRS[i], (unsigned long long)tid);
 		FILE *f = fopen(p, "rb");
 		if (f) {
@@ -413,7 +516,7 @@ static void install_seed(u64 tid)
 			return;
 		long code = 0;
 		curl_easy_setopt(c, CURLOPT_URL, url);
-		curl_easy_setopt(c, CURLOPT_USERAGENT, "Cloud3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
+		curl_easy_setopt(c, CURLOPT_USERAGENT, "i3DS/" APP_VERSION " (Nintendo 3DS; libcurl)");
 		curl_easy_setopt(c, CURLOPT_CAINFO, "romfs:/certs/cacert.pem");
 		curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
 		curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
@@ -439,6 +542,8 @@ static const char *am_error(Result r)
 	int d = R_DESCRIPTION(r);
 	if (d == 39)
 		return "newer";
+	if (d == 1020) // (0xC8E083FC) esa misma versión ya está instalada
+		return "same";
 	if (d == 37)
 		return "damaged";
 	if (d == 4)
@@ -456,9 +561,19 @@ static const char *install_one(const InsReq *r, int xid)
 	Handle in;
 	if (R_FAILED(fsx_open(r->path, FS_OPEN_READ, &in)))
 		return "not_found";
+	ZciaRd *zr = NULL; /* .zcia: lo que se escribe en AM sale de descomprimir */
+	if (r->zcia) {
+		ZciaHdr z;
+		const char *ze = "bad_zcia";
+		if (!zcia_header(in, &z) || !(zr = zcia_begin(in, &z, &ze))) {
+			FSFILE_Close(in);
+			return ze;
+		}
+	}
 	u8 *buf = malloc(CHUNK);
 	if (!buf || R_FAILED(amInit())) {
 		free(buf);
+		zcia_end(zr);
 		FSFILE_Close(in);
 		return "am";
 	}
@@ -478,10 +593,20 @@ static const char *install_one(const InsReq *r, int xid)
 	while (!e && off < r->size) {
 		u32 got = 0, w = 0;
 		u32 want = r->size - off > CHUNK ? CHUNK : (u32)(r->size - off);
-		res = FSFILE_Read(in, &got, off, buf, want);
-		if (R_FAILED(res) || !got) {
-			e = "io";
-			break;
+		if (zr) {
+			long n = zcia_read(zr, buf, want, &e);
+			if (n <= 0) {
+				if (!e)
+					e = "bad_zcia"; /* terminó antes de lo que dice su cabecera */
+				break;
+			}
+			got = (u32)n;
+		} else {
+			res = FSFILE_Read(in, &got, off, buf, want);
+			if (R_FAILED(res) || !got) {
+				e = "io";
+				break;
+			}
 		}
 		res = FSFILE_Write(h, &w, off, buf, got, 0);
 		if (R_FAILED(res) || w != got) {
@@ -497,6 +622,7 @@ static const char *install_one(const InsReq *r, int xid)
 		if (I.quit)
 			e = "canceled";
 	}
+	zcia_end(zr);
 	FSFILE_Close(in);
 	free(buf);
 	if (e) {
@@ -515,15 +641,156 @@ static const char *install_one(const InsReq *r, int xid)
 /* ---------- instalar mientras se descarga ----------
  * Como FBI: los bytes van a AM según llegan, sin guardar el .cia en la SD. Antes de empezar se
  * leen la cabecera y el TMD (los primeros KB) para hacer las mismas comprobaciones que al
- * instalar desde la SD: solo títulos que van a la SD, y Cloud3DS no se instala así. */
+ * instalar desde la SD: solo títulos que van a la SD, y i3DS no se instala así. */
 struct InsStream {
 	Handle h;
 	u64 tid, off;
 	u16 ver;
 	u8 *buf; // lo que llega se junta aquí y se escribe en bloques de STREAM_BLK
 	size_t nbuf;
+	u64 pos;     // bytes recibidos
+	CiaPeek *pk; // el icono, al vuelo
 };
 #define STREAM_BLK (64 * 1024)
+
+
+static void sinfo_set(const u8 *smdh, u64 tid)
+{
+	InsReq *r = malloc(sizeof *r);
+	if (!r)
+		return;
+	memset(r, 0, sizeof *r);
+	smdh_fill(smdh, r);
+	r->tid = tid;
+	LightLock_Lock(&I.lock);
+	I.sinfo = *r;
+	I.sgen++;
+	LightLock_Unlock(&I.lock);
+	free(r);
+}
+
+bool ins_stream_info(InsReq *out, int *gen)
+{
+	LightLock_Lock(&I.lock);
+	bool ok = I.sinfo.has_icon;
+	if (ok)
+		*out = I.sinfo;
+	*gen = I.sgen;
+	LightLock_Unlock(&I.lock);
+	return ok;
+}
+
+/* el icono, al vuelo: la cabecera del CIA, la NCCH del contenido, la de su ExeFS y el SMDH «icon» (solo si va sin
+ * cifrar). Lo que llega puede venir desordenado (varias conexiones): lo que no toca, se pasa por alto */
+struct CiaPeek {
+	u64 co;      // dónde empieza el contenido
+	u64 exo;     // dónde empieza el ExeFS
+	u64 meta;    // dónde está el SMDH de la sección «meta» del CIA, al final (0: no tiene)
+	u64 tid;
+	int stage;   // -1 cabecera del CIA, 0 cabecera NCCH, 1 cabecera ExeFS, 2 SMDH, 3 hecho (o no se puede)
+	u64 want;    // dónde empieza lo que se busca
+	u32 wlen, got;
+	u8 cap[0x36C0];
+};
+
+void ins_info_reset(void)
+{
+	LightLock_Lock(&I.lock);
+	memset(&I.sinfo, 0, sizeof I.sinfo);
+	I.sgen++;
+	LightLock_Unlock(&I.lock);
+}
+
+CiaPeek *ins_peek_new(void)
+{
+	CiaPeek *k = calloc(1, sizeof *k);
+	if (k)
+		k->stage = -1, k->want = 0, k->wlen = 0x20;
+	return k;
+}
+
+void ins_peek_free(CiaPeek *k)
+{
+	free(k);
+}
+
+static void peek_found_tid(CiaPeek *k, u64 tid)
+{
+	if (k->tid || !tid)
+		return;
+	k->tid = tid;
+	u8 *sm = malloc(0x36C0); // ya instalado (una actualización o reinstalarlo): el del sistema, ya
+	if (sm && title_smdh(tid, sm))
+		sinfo_set(sm, tid);
+	free(sm);
+}
+
+// lo que llega [at, at + n)
+void ins_peek_feed(CiaPeek *k, u64 at, const void *dv, size_t n)
+{
+	const u8 *d = dv;
+	while (k && k->stage < 3 && n) {
+		u64 a = k->want + k->got, e = k->want + k->wlen, p0 = at, p1 = at + n;
+		if (p1 <= a || p0 > a)
+			return; // no es lo que toca (aún no llega, o es de más adelante)
+		u64 b = p1 < e ? p1 : e;
+		memcpy(k->cap + k->got, d + (a - p0), (size_t)(b - a));
+		k->got += (u32)(b - a);
+		if (k->got < k->wlen)
+			return;
+		const u8 *c = k->cap;
+		if (k->stage == -1) { // cabecera del CIA: dónde empieza el contenido
+			if (rd32le(c) != 0x2020) {
+				k->stage = 3;
+				return;
+			}
+			k->co = al64(rd32le(c)) + al64(rd32le(c + 8)) + al64(rd32le(c + 0xC)) + al64(rd32le(c + 0x10));
+			if (rd32le(c + 0x14) >= 0x400 + 0x36C0) // (la «meta» lleva el mismo icono, sin cifrar nunca)
+				k->meta = k->co + al64(rd64le(c + 0x18)) + 0x400;
+			k->stage = 0, k->want = k->co, k->wlen = 0x200, k->got = 0;
+		} else if (k->stage == 0) { // cabecera NCCH: el título y el ExeFS, si el contenido no va cifrado
+			u32 eo = rd32le(c + 0x1A0);
+			if (memcmp(c + 0x100, "NCCH", 4)) {
+				k->stage = 3;
+				return;
+			}
+			peek_found_tid(k, (u64)rd32le(c + 0x118) | (u64)rd32le(c + 0x11C) << 32);
+			if (!(c[0x18F] & 0x04) || !eo) { // cifrado: el de la «meta», si la tiene
+				k->stage = k->meta ? 2 : 3, k->want = k->meta, k->wlen = 0x36C0, k->got = 0;
+				continue;
+			}
+			k->exo = k->co + (u64)eo * 0x200;
+			k->stage = 1, k->want = k->exo, k->wlen = 0x200, k->got = 0;
+		} else if (k->stage == 1) { // cabecera ExeFS: dónde está «icon»
+			k->stage = k->meta ? 2 : 3, k->want = k->meta, k->wlen = 0x36C0, k->got = 0;
+			for (int i = 0; i < 10; i++) {
+				const u8 *f = c + i * 16;
+				if (!memcmp(f, "icon", 5) && rd32le(f + 12) >= 0x36C0) {
+					k->stage = 2, k->want = k->exo + 0x200 + rd32le(f + 8), k->wlen = 0x36C0, k->got = 0;
+					break;
+				}
+			}
+		} else { // el SMDH
+			if (!memcmp(c, "SMDH", 4))
+				sinfo_set(c, k->tid);
+			k->stage = 3;
+		}
+	}
+}
+
+/* lo siguiente que hace falta para el icono (para pedirlo aparte, al empezar); false: ya está o no se puede */
+bool ins_peek_want(const CiaPeek *k, u64 *at, u32 *len)
+{
+	if (!k || k->stage >= 3)
+		return false;
+	*at = k->want + k->got, *len = k->wlen - k->got;
+	return true;
+}
+
+void ins_fetch_set(bool on)
+{
+	I.fetching = on;
+}
 
 int ins_stream_need(const u8 *h, size_t n)
 {
@@ -557,7 +824,7 @@ InsStream *ins_stream_begin(const u8 *h, size_t n, char *err, size_t en)
 		util_strlcpy(err, "system_title", en);
 		return NULL;
 	}
-	if (tid == SELF_TID) { // Cloud3DS se actualiza desde Ajustes, no así
+	if (tid == SELF_TID) { // i3DS se actualiza desde Ajustes, no así
 		util_strlcpy(err, "self", en);
 		return NULL;
 	}
@@ -599,6 +866,11 @@ InsStream *ins_stream_begin(const u8 *h, size_t n, char *err, size_t en)
 	s->tid = tid;
 	s->ver = (u16)(hd[0x9C] << 8 | hd[0x9D]);
 	util_log("instalar (descarga): %016llX v%u", (unsigned long long)tid, s->ver);
+	// el nombre y el icono: si ya está instalado (una actualización o reinstalarlo), del sistema; si no, del ExeFS al pasar
+	ins_info_reset();
+	s->pk = ins_peek_new();
+	if (s->pk)
+		peek_found_tid(s->pk, tid);
 	return s;
 }
 
@@ -623,6 +895,8 @@ static bool stream_flush(InsStream *s, char *err, size_t en)
 bool ins_stream_write(InsStream *s, const void *d, size_t n, char *err, size_t en)
 {
 	const u8 *p = d;
+	ins_peek_feed(s->pk, s->pos, p, n);
+	s->pos += n;
 	while (n) {
 		size_t k = STREAM_BLK - s->nbuf;
 		if (k > n)
@@ -651,8 +925,17 @@ const char *ins_stream_end(InsStream *s, bool ok)
 		}
 	}
 	amExit();
-	if (ok && !e)
+	if (ok && !e) {
 		install_seed(s->tid);
+		// ya instalado: si al pasar no se pudo leer (contenido cifrado), el icono y el nombre, del sistema
+		InsReq tmp;
+		int g;
+		u8 *sm = ins_stream_info(&tmp, &g) ? NULL : malloc(0x36C0);
+		if (sm && title_smdh(s->tid, sm))
+			sinfo_set(sm, s->tid);
+		free(sm);
+	}
+	ins_peek_free(s->pk);
 	free(s->buf);
 	free(s);
 	I.streaming = false;
@@ -737,5 +1020,5 @@ void ins_exit(void)
 
 bool ins_streaming(void)
 {
-	return I.streaming;
+	return I.streaming || I.fetching;
 }

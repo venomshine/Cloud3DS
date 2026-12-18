@@ -8,7 +8,7 @@ romfs/web/index.html.gz
 /dist/
 __pycache__/
 romfs/gfx/
-Cloud3DS.sha256
+*.sha256
 nsweb/build/
 nsweb/lib/
 qjs/build/

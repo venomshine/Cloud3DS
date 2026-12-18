@@ -87,8 +87,8 @@ def banner():
     ImageDraw.Draw(halo).ellipse([W / 2 - 110 * S, 10 * S, W / 2 + 110 * S, 120 * S], fill=(0x4A, 0x6C, 0xFF, 40))
     im.alpha_composite(halo.filter(ImageFilter.GaussianBlur(24 * S)))
     d = ImageDraw.Draw(im)
-    f1, f2 = font(30 * S), font(13 * S, bold=False)
-    t1, t2 = "Cloud3DS", "tu nube local"
+    f1 = font(30 * S)
+    t1 = "Cloud3DS"
     r = 22 * S
     w1 = d.textlength(t1, font=f1)
     block = 1.7 * r + 10 * S + w1
@@ -97,7 +97,6 @@ def banner():
     paste_cloud(im, x0 + 0.8 * r, cy, r)
     d = ImageDraw.Draw(im)
     d.text((x0 + 1.7 * r + 10 * S, cy + 4 * S), t1, font=f1, fill=(0xEC, 0xF0, 0xF7, 255), anchor="lm")
-    d.text((W / 2, 92 * S), t2, font=f2, fill=(0x8B, 0x96, 0xAB, 255), anchor="mm")
     im.resize((256, 128), Image.LANCZOS).convert("RGB").save(os.path.join(ROOT, "cia", "banner.png"))
 
 def logo_png(size, path):
@@ -129,7 +128,7 @@ def glow_png(size, path):
     W = size
     r = W / 3.2
     m = cloud_mask((W, W), W / 2 - 0.05 * r, W / 2 + 0.12 * r, r).filter(ImageFilter.GaussianBlur(W / 10))
-    g = Image.new("RGBA", (W, W), (0x5B, 0x6E, 0xFF, 0))
+    g = Image.new("RGBA", (W, W), (0xFF, 0xFF, 0xFF, 0))  # luz blanca, como la del banner
     g.putalpha(m.point(lambda v: int(v * 0.9)))
     g.save(path)
 
@@ -145,7 +144,7 @@ def halo_png(size, path):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             a = max(0.0, 1 - d) ** 1.6
             # tramado: sin escalones visibles al ampliarlo a casi toda la pantalla
-            px[x, y] = (0x4A, 0x7C, 0xFF, min(255, int(255 * a + rnd.random())))
+            px[x, y] = (0xFF, 0xFF, 0xFF, min(255, int(255 * a + rnd.random())))
     im.save(path)
 
 def sprites():
@@ -157,7 +156,11 @@ def sprites():
     halo_png(256, os.path.join(g, "halo.png"))
 
 if __name__ == "__main__":
-    icon()
-    banner()
+    # el icono y el banner del menú HOME son ahora los de i3DS: tools/gen_brand.py
+    # (icon() y banner() se quedan para rehacer los de Cloud3DS con --cloud3ds)
+    import sys
+    if "--cloud3ds" in sys.argv:
+        icon()
+        banner()
     sprites()
     print("ok")

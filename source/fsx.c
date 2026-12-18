@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -234,7 +234,7 @@ bool fsx_is_system(const char *p)
 {
 	/* carpetas y archivos que, si se tocan, pueden dejar la consola o el homebrew sin arrancar.
 	 * /luma y /3ds solo cuentan ellas mismas: lo que hay dentro (capturas, apps) se puede gestionar */
-	static const char *const TREE[] = {"/Nintendo 3DS", "/boot.firm", "/boot.3dsx", "/gm9", "/3ds/Cloud3DS",
+	static const char *const TREE[] = {"/Nintendo 3DS", "/boot.firm", "/boot.3dsx", "/gm9", "/3ds/i3DS", "/3ds/Cloud3DS",
 	                                   "/luma/payloads", "/luma/sysmodules", "/luma/titles", "/luma/config.ini"};
 	if (strcasecmp(p, "/luma") == 0 || strcasecmp(p, "/3ds") == 0)
 		return true;

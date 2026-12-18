@@ -10,7 +10,7 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
-TARGET		:=	Cloud3DS
+TARGET		:=	i3DS
 BUILD		:=	build
 SOURCES		:=	source lib lib/webp/src/dec lib/webp/src/dsp lib/webp/src/utils
 DATA		:=	data
@@ -19,8 +19,8 @@ GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 ROMFS		:=	romfs
 
-APP_TITLE	:=	Cloud3DS
-APP_DESCRIPTION	:=	Tu nube local
+APP_TITLE	:=	i3DS
+APP_DESCRIPTION	:=	i3DS
 APP_AUTHOR	:=	VENOMSHiNE
 ICON		:=	cia/icon.png
 
@@ -39,11 +39,18 @@ endif
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=fontGlyphIndexFromCodePoint
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=fontGlyphIndexFromCodePoint -Wl,--wrap=poll
 
 LIBS	:= -lnsweb -lqjs -lmupdf -lmupdf-third -lfaad -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lmpg123 -lvorbisidec -logg -lz -lctru -lm -lstdc++
 
 LIBDIRS	:= $(CTRULIB) $(PORTLIBS) $(CURDIR)/nsweb $(CURDIR)/qjs $(CURDIR)/mupdf $(CURDIR)/faad2
+
+# .zcia (source/zcia.c): con la libzstd de devkitPro (dkp-pacman -S 3ds-zstd). Sin ella se compila
+# igual: los .zcia se reconocen pero no se instalan (la consola explica por qué)
+ifneq ($(wildcard $(PORTLIBS)/lib/libzstd.a),)
+CFLAGS	+=	-DHAVE_ZSTD
+LIBS	:=	-lzstd $(LIBS)
+endif
 
 # pruebas: make UPDATE_URL=http://… apunta las actualizaciones a otro servidor
 ifneq ($(strip $(UPDATE_URL)),)

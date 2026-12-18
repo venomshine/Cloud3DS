@@ -1,11 +1,11 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - componentes de interfaz
+// i3DS - componentes de interfaz
 #include "ui.h"
 #include "i18n.h"
 #include "util.h"
@@ -16,6 +16,10 @@
 #include <stdlib.h>
 
 Touch g_touch;
+// el estado del dedo de verdad: lo de arriba es la copia de cada fotograma, que las capas de encima vacían o se
+// quedan para que no llegue a lo de debajo; si se siguiera desde esa copia, cada fotograma vaciado parecería un
+// toque nuevo (y no se podría arrastrar, por ejemplo, el centro de control hacia abajo)
+static Touch s_touch;
 u32 g_kdown, g_kheld, g_krepeat;
 Dialog g_dialog;
 
@@ -28,7 +32,8 @@ void input_update(void) {
     touchPosition tp;
     hidTouchRead(&tp);
     bool held = (g_kheld & KEY_TOUCH) != 0;
-    Touch *t = &g_touch;
+    Touch *t = &s_touch;
+    if (g_touch.long_fired && t->held) t->long_fired = true; // (la pulsación larga ya la usó alguien)
     t->down = held && !t->held;
     t->up = !held && t->held;
     if (t->down) {
@@ -43,6 +48,7 @@ void input_update(void) {
         t->px = t->x; t->py = t->y;
     }
     t->held = held;
+    g_touch = *t;
 }
 
 static bool in_rect(int x, int y, float rx, float ry, float rw, float rh) {
@@ -271,10 +277,30 @@ int sheet_update(Sheet *s) {
     return -1;
 }
 
+// cada interruptor recuerda dónde estaba su bolita (por su sitio en la pantalla) para cruzar animada
+static struct { int key; float seen, a; } g_tg[12];
+static float toggle_anim(float x, float y, bool on) {
+    int key = ((int)x << 12) ^ (int)y, slot = 0;
+    float old = 1e9f;
+    for (int i = 0; i < 12; i++) {
+        if (g_tg[i].key == key && g_time - g_tg[i].seen < 0.5f) {
+            g_tg[i].seen = g_time;
+            g_tg[i].a = g_a11y.reduce_motion ? (on ? 1 : 0) : approach(g_tg[i].a, on ? 1 : 0, 14);
+            return g_tg[i].a;
+        }
+        if (g_tg[i].seen < old) { old = g_tg[i].seen; slot = i; }
+    }
+    g_tg[slot].key = key;
+    g_tg[slot].seen = g_time;
+    g_tg[slot].a = on ? 1 : 0;
+    return g_tg[slot].a;
+}
+
 static void draw_toggle(float x, float y, bool on, float alpha) {
-    u32 track = on ? T.accent : T.surface2;
-    draw_rrect(x, y, 30, 16, 8, col_alpha(track, alpha));
-    draw_circle(on ? x + 22 : x + 8, y + 8, 6, col_alpha(on ? (T.dark ? col_hex(0x062E6F) : 0xFFFFFFFF) : T.text3, alpha));
+    float a = toggle_anim(x, y, on);
+    draw_rrect(x, y, 30, 16, 8, col_alpha(col_lerp(T.surface2, T.accent, a), alpha));
+    float st = g_a11y.reduce_motion ? 0 : 5 * sinf((float)M_PI * a), kw = 12 + st, kx = x + 8 + 14 * a - kw / 2;
+    draw_rrect(kx, y + 2, kw, 12, 6, col_alpha(col_lerp(T.text3, T.on_fill, a), alpha));
 }
 
 // botones bajo un chat deslizado: Fijar a la izquierda; Renombrar y Eliminar a la derecha.
@@ -302,7 +328,7 @@ static void draw_swipe_actions(Sheet *s, SheetItem *it, float ox, float y, float
         // Fijar: pegado al borde izquierdo de la fila; al pasar del ancho se estira por la izquierda
         u32 bg = sx > full ? col_lerp(T.accent, T.text, 0.15f) : T.accent;
         swipe_button(IC_PIN, it->pinned ? tr("No fijar") : tr("Fijar"), ox + sx - SW_PIN_W / 2, ox, ox + sx, y, h,
-                     clip_y, clip_h, bg, T.dark ? col_hex(0x062E6F) : white);
+                     clip_y, clip_h, bg, T.on_fill);
     } else {
         float w = -sx, edge = ox + pw - w;            // borde derecho de la fila desplazada
         float half = SW_ACT_W / 2;
@@ -418,6 +444,14 @@ void toast_icon(const char *msg, int ic, u32 col) {
 void toast(const char *msg) { toast_icon(msg, IC_CHECK, T.accent); }
 
 
+// el icono del aviso; el de actualizar gira mientras se ve (algo se está buscando)
+static void toast_ic_draw(float cx, float cy, u32 c) {
+    if (s_toast_ic == IC_REFRESH)
+        draw_icon_rot(IC_REFRESH, cx, cy, 11, c, g_time * 5.5f);
+    else
+        draw_icon((IconId)s_toast_ic, cx, cy, 11, c);
+}
+
 static float toast_alpha(void) {
     float in = clampf(s_toast_t / 0.2f, 0, 1), out = clampf((TOAST_LIFE - s_toast_t) / 0.35f, 0, 1);
     return fminf(in, out);
@@ -435,7 +469,7 @@ void toast_draw_top(void) {
     if (s_toast_t > TOAST_LIFE) { s_toast_t = -1; return; }
     float a = toast_alpha(), left = 1 - s_toast_t / TOAST_LIFE;
     float h = 22, y = (1 - a) * -6;
-    draw_icon((IconId)s_toast_ic, 16, y + h / 2, 11, col_alpha(s_toast_col, a));
+    toast_ic_draw(16, y + h / 2, col_alpha(s_toast_col, a));
     text_draw_ticker(s_toast, 28, y + (h - text_lineh(TOAST_TS)) / 2, TOP_W - 40, TOAST_TS, col_alpha(T.text, a), s_toast_t);
     draw_rect(0, h - 1, TOP_W * left, 1.5f, col_alpha(s_toast_col, a * 0.9f));
 }
@@ -448,9 +482,9 @@ void toast_draw_float(void) {
     float a = toast_alpha();
     float tw = fminf(text_width(s_toast, TOAST_TS), TOP_W - 80), w = tw + 42, h = 26;
     float x = (TOP_W - w) / 2, y = SCR_H - 14 - h + (1 - a) * 8;
-    draw_rrect(x, y + 2, w, h, h / 2, col_alpha(T.shadow, a));
-    draw_rrect(x, y, w, h, h / 2, col_alpha(T.surface, a));
-    draw_icon((IconId)s_toast_ic, x + 17, y + h / 2, 11, col_alpha(s_toast_col, a));
+    draw_shadow(x, y + 2, w, h, h / 2, col_alpha(T.shadow, a));
+    draw_surface(x, y, w, h, h / 2, a);
+    toast_ic_draw(x + 17, y + h / 2, col_alpha(s_toast_col, a));
     text_draw_clip(s_toast, x + 30, y + (h - text_lineh(TOAST_TS)) / 2, tw, TOAST_TS, col_alpha(T.text, a));
 }
 
@@ -463,13 +497,18 @@ void toast_draw_float(void) {
 #define DLG_BH 34.0f
 
 void dialog_open(int ctx, const char *title, const char *msg, const char *ok, bool danger) {
-    g_dialog.open = true; g_dialog.anim = 0; g_dialog.ctx = ctx; g_dialog.danger = danger;
+    g_dialog.open = true; g_dialog.anim = 0; g_dialog.ctx = ctx; g_dialog.danger = danger; g_dialog.icon = 0;
     snprintf(g_dialog.title, sizeof(g_dialog.title), "%s", tr(title));
     snprintf(g_dialog.msg, sizeof(g_dialog.msg), "%s", tr(msg));
     snprintf(g_dialog.ok, sizeof(g_dialog.ok), "%s", tr(ok));
 }
 
-static float dlg_by(void) { return DLG_Y + DLG_H - DLG_BH - 14; }
+void dialog_icon(int ic) { g_dialog.icon = ic; }
+
+// con icono, el diálogo es más alto (el círculo va encima del título)
+static float dlg_h(void) { return g_dialog.icon ? 184.0f : DLG_H; }
+static float dlg_y(void) { return g_dialog.icon ? (SCR_H - dlg_h()) / 2 : DLG_Y; }
+static float dlg_by(void) { return dlg_y() + dlg_h() - DLG_BH - 14; }
 
 // al cerrarse, el diálogo se queda con la pulsación: si no, la fila de debajo
 // recibe el mismo A (o el mismo toque) en ese frame y vuelve a abrirlo
@@ -487,14 +526,14 @@ int dialog_update(void) {
     if ((g_kdown & KEY_B) || tap(DLG_X + 14, by, DLG_BW, DLG_BH)) return dialog_close(0);
     if ((g_kdown & KEY_A) || tap(DLG_X + DLG_W - 14 - DLG_BW, by, DLG_BW, DLG_BH)) return dialog_close(1);
     // tocar fuera también cancela
-    if (g_touch.up && !g_touch.drag && !(g_touch.sx >= DLG_X && g_touch.sx < DLG_X + DLG_W && g_touch.sy >= DLG_Y && g_touch.sy < DLG_Y + DLG_H))
+    if (g_touch.up && !g_touch.drag && !(g_touch.sx >= DLG_X && g_touch.sx < DLG_X + DLG_W && g_touch.sy >= dlg_y() && g_touch.sy < dlg_y() + dlg_h()))
         return dialog_close(0);
     return -1;
 }
 
 static void dlg_button(const char *glyph, const char *label, float x, float y, u32 fg, u32 bg) {
     bool p = touch_in(x, y, DLG_BW, DLG_BH);
-    draw_rrect(x, y, DLG_BW, DLG_BH, DLG_BH / 2, p ? col_lerp(bg, T.text, 0.15f) : bg);
+    draw_button_body(x, y, DLG_BW, DLG_BH, DLG_BH / 2, bg, p, 1);
     char t[64];
     snprintf(t, sizeof(t), "%s %s", glyph, label);
     float w = text_width(t, 0.47f);
@@ -506,14 +545,22 @@ void dialog_draw(void) {
     if (!g_dialog.open) return;
     float a = ease_out_cubic(g_dialog.anim);
     draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.dim, a));
-    float y = DLG_Y + (1 - a) * 14;
-    draw_rrect(DLG_X, y + 3, DLG_W, DLG_H, 16, col_alpha(T.shadow, a));
-    draw_rrect(DLG_X, y, DLG_W, DLG_H, 16, T.surface);
+    float H = dlg_h(), y = dlg_y() + (1 - a) * 14, ty = y + 14, my = y + 44;
+    draw_shadow(DLG_X, y + 3, DLG_W, H, g_dialog.icon ? 20 : 16, col_alpha(T.shadow, a));
+    draw_surface(DLG_X, y, DLG_W, H, g_dialog.icon ? 20 : 16, 1);
+    u32 mcol = T.text3;
+    if (g_dialog.icon) { // el icono en su círculo, que aparece con un pequeño salto
+        u32 c = g_dialog.danger ? T.danger : T.accent;
+        float k = g_a11y.reduce_motion ? 1 : ease_out_back(fminf(1, g_dialog.anim * 1.15f)), r = 20 * k;
+        draw_circle(BOT_W / 2, y + 34, r, col_alpha(c, 0.14f));
+        draw_icon((IconId)g_dialog.icon, BOT_W / 2, y + 34, 20 * k, c);
+        ty = y + 62, my = y + 88, mcol = T.text2;
+    }
     float tw = text_width(g_dialog.title, 0.58f);
-    text_draw_clip(g_dialog.title, DLG_X + (DLG_W - fminf(tw, DLG_W - 28)) / 2, y + 14, DLG_W - 28, 0.58f, T.text);
+    text_draw_clip(g_dialog.title, DLG_X + (DLG_W - fminf(tw, DLG_W - 28)) / 2, ty, DLG_W - 28, 0.58f, T.text);
     // texto centrado línea a línea
     float sc = 0.44f, lw = DLG_W - 36;
-    int nl = text_wrap_lines(g_dialog.msg, lw, sc, 4, 0, 0, 0, false);
+    int nl = text_wrap_lines(g_dialog.msg, lw, sc, g_dialog.icon ? 3 : 4, 0, 0, 0, false);
     const char *p = g_dialog.msg;
     for (int l = 0; l < nl && *p; l++) {
         char line[300]; int n = 0; float w = 0; const char *last_sp = NULL; int last_n = 0;
@@ -533,11 +580,11 @@ void dialog_draw(void) {
         line[n] = 0;
         if (*p == '\n') p++;
         while (*p == ' ') p++;
-        text_draw_center(line, BOT_W / 2, y + 44 + l * text_lineh(sc), sc, T.text3);
+        text_draw_center(line, BOT_W / 2, my + l * text_lineh(sc), sc, mcol);
     }
-    float by = y + DLG_H - DLG_BH - 14;
+    float by = y + H - DLG_BH - 14;
     dlg_button(GLYPH_B, tr("Cancelar"), DLG_X + 14, by, T.text, T.surface2);
-    dlg_button(GLYPH_A, g_dialog.ok, DLG_X + DLG_W - 14 - DLG_BW, by, 0xFFFFFFFF, g_dialog.danger ? T.danger : T.accent);
+    dlg_button(GLYPH_A, g_dialog.ok, DLG_X + DLG_W - 14 - DLG_BW, by, g_dialog.danger ? 0xFFFFFFFF : T.on_fill, g_dialog.danger ? T.danger : T.fill);
 }
 
 // ------------------------------------------------------------ teclado
@@ -620,5 +667,43 @@ bool draw_qr(const char *text, float x, float y, float maxsize, float alpha) {
             }
         }
     }
+    return true;
+}
+
+// el QR de un enlace con el logo de i3DS en medio: con corrección alta (aguanta que el logo tape el centro). Si el
+// texto es tan largo que los cuadritos no se verían, el QR de siempre, sin logo
+static char s_qm_text[3000];
+static uint8_t s_qm[qrcodegen_BUFFER_LEN_FOR_VERSION(27)];
+static bool s_qm_ok;
+
+bool draw_qr_mark(const char *text, float x, float y, float size, float alpha) {
+    if (strcmp(text, s_qm_text) || !s_qm_text[0]) {
+        snprintf(s_qm_text, sizeof s_qm_text, "%s", text);
+        static uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(27)];
+        s_qm_ok = qrcodegen_encodeText(text, tmp, s_qm, qrcodegen_Ecc_HIGH, 4, 27, qrcodegen_Mask_AUTO, true);
+    }
+    int n = s_qm_ok ? qrcodegen_getSize(s_qm) : 0;
+    const int quiet = 2;
+    float m = n ? floorf(size / (n + quiet * 2)) : 0;
+    if (m < 2) return draw_qr(text, x, y, size, alpha);
+    float total = m * (n + quiet * 2), ox = x + (size - total) / 2, oy = y + (size - total) / 2;
+    draw_rrect(ox - 2, oy - 2, total + 4, total + 4, 12, col_alpha(0xFFFFFFFF, alpha));
+    u32 black = col_alpha(C2D_Color32(0x1F, 0x1F, 0x1F, 0xFF), alpha);
+    // el hueco del centro: un cuadrado de unos 2/7 del código, alineado a los cuadritos
+    int h0 = (int)(n * 0.36f), h1 = n - h0;
+    for (int yy = 0; yy < n; yy++) {
+        int run = -1;
+        for (int xx = 0; xx <= n; xx++) {
+            bool hole = yy >= h0 && yy < h1 && xx >= h0 && xx < h1;
+            bool on = xx < n && !hole && qrcodegen_getModule(s_qm, xx, yy);
+            if (on && run < 0) run = xx;
+            if (!on && run >= 0) {
+                C2D_DrawRectSolid(ox + (quiet + run) * m, oy + (quiet + yy) * m, 0.5f, (xx - run) * m, m, black);
+                run = -1;
+            }
+        }
+    }
+    float hs = (h1 - h0) * m;
+    draw_mark(ox + (quiet + h0) * m + hs / 2, oy + (quiet + h0) * m + hs / 2, hs * 0.9f, alpha);
     return true;
 }

@@ -1,7 +1,7 @@
 BasicInfo:
-  Title                   : Cloud3DS
+  Title                   : i3DS
   ProductCode             : CTR-H-C3DS
-  Logo                    : Homebrew
+  Logo                    : Nintendo
 
 RomFs:
   RootPath                : romfs
@@ -184,6 +184,8 @@ AccessControlInfo:
    - ps:ps
    - ptm:u
    - ptm:sysm
+   # el tiempo jugado de cada juego (el registro de actividad)
+   - ptm:play
    - pxi:dev
    - soc:U
    - ssl:C

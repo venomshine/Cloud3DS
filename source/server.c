@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -26,6 +26,9 @@
 #include "zipjob.h"
 #include "search.h"
 #include "trash.h"
+#include "hist.h"
+#include "news.h"
+#include "reader.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -103,7 +106,18 @@ static volatile bool quit, restart, paused;
 static u32 *soc_buf;
 static bool soc_ok;
 static u8 *page;
+static u32 page_id; /* huella de la página: cambia con cada versión de la app (APP_VERSION no, entre pruebas) */
 static size_t page_len;
+/* los iconos de la web, para añadirla a la pantalla de inicio del móvil o del PC (sin sesión: el sistema los pide solo) */
+static struct { const char *file; u8 *buf; size_t len; } s_icons[] = {
+	{"romfs:/web/icon-180.png"}, {"romfs:/web/icon-192.png"}, {"romfs:/web/icon-512.png"}, {"romfs:/web/icon-32.png"},
+};
+static const char MANIFEST[] =
+	"{\"name\":\"i3DS\",\"short_name\":\"i3DS\",\"start_url\":\"/\",\"scope\":\"/\",\"display\":\"standalone\","
+	"\"background_color\":\"#f2f2f7\",\"theme_color\":\"#f2f2f7\",\"icons\":["
+	"{\"src\":\"/icon-192.png\",\"sizes\":\"192x192\",\"type\":\"image/png\"},"
+	"{\"src\":\"/icon-512.png\",\"sizes\":\"512x512\",\"type\":\"image/png\"},"
+	"{\"src\":\"/apple-touch-icon.png\",\"sizes\":\"180x180\",\"type\":\"image/png\",\"purpose\":\"maskable\"}]}";
 static u8 *fbuf; /* lectura de archivos compartida: un envío por vuelta */
 
 /* ---------- utilidades ---------- */
@@ -227,6 +241,11 @@ static void parse_ua(const char *ua, char *name, size_t n, int *kind)
 {
 	const char *os = "Navegador";
 	*kind = 1;
+	if (strstr(ua, "i3DS-Console")) { // otra 3DS con i3DS, desde Conectar
+		util_strlcpy(name, "Nintendo 3DS", n);
+		*kind = 3;
+		return;
+	}
 	if (strstr(ua, "iPhone"))
 		os = "iPhone", *kind = 0;
 	else if (strstr(ua, "iPad"))
@@ -317,7 +336,7 @@ static void resp_head(Conn *c, int code, const char *ctype, u64 clen, const char
 	c->out_off = 0;
 	buf_printf(&c->out,
 	           "HTTP/1.1 %d %s\r\n"
-	           "Server: Cloud3DS\r\n"
+	           "Server: i3DS\r\n"
 	           "Content-Type: %s\r\n"
 	           "Content-Length: %llu\r\n"
 	           "Connection: %s\r\n"
@@ -333,6 +352,11 @@ static void resp_head(Conn *c, int code, const char *ctype, u64 clen, const char
 
 static void resp(Conn *c, int code, const char *ctype, const void *body, size_t n, const char *extra)
 {
+	/* en el registro (net.log): lo que la web pide cambiar y cualquier error, con lo que contestó la consola */
+	if (c->path && !strncmp(c->path, "/api/", 5) && (strcmp(c->method, "GET") != 0 || code >= 400) && !strstr(c->path, "login") &&
+	    !strstr(c->path, "handoff") && !strstr(c->path, "live"))
+		util_log("web %s %s%s%.300s -> %d %.*s", c->method, c->path, c->query && *c->query ? "?" : "", c->query ? c->query : "", code,
+		         code >= 400 && body ? (int)(n < 160 ? n : 160) : 0, code >= 400 && body ? (const char *)body : "");
 	resp_head(c, code, ctype, n, extra);
 	if (n && strcmp(c->method, "HEAD") != 0)
 		buf_add(&c->out, body, n);
@@ -420,7 +444,21 @@ static int add_dev(const char *ua, const char *ip)
 {
 	int slot = -1;
 	u64 oldest = ~0ull;
-	for (int i = 0; i < MAX_DEVICES; i++) {
+	/* otra 3DS (Conectar): viene con su nombre; si ya estaba, se reutiliza su sitio */
+	char cname[48] = "";
+	bool again = false;
+	const char *cn = strstr(ua, "i3DS-Console") ? strstr(ua, "console=") : NULL;
+	if (cn) {
+		cn += 8;
+		size_t l = strcspn(cn, ")");
+		snprintf(cname, sizeof cname, "%.*s", (int)(l < sizeof cname ? l : sizeof cname - 1), cn);
+		for (int i = 0; cname[0] && i < MAX_DEVICES; i++)
+			if (G.dev[i].used && G.dev[i].kind == 3 && strcmp(G.dev[i].name, cname) == 0) {
+				slot = i, again = true;
+				break;
+			}
+	}
+	for (int i = 0; !again && i < MAX_DEVICES; i++) {
 		if (!G.dev[i].used) {
 			slot = i;
 			break;
@@ -436,6 +474,10 @@ static int add_dev(const char *ua, const char *ip)
 	util_rand_hex(d->token, 32);
 	parse_ua(ua, d->model, sizeof d->model, &d->kind);
 	util_strlcpy(d->name, d->model, sizeof d->name); /* hasta que se encuentre su nombre en la red */
+	if (cname[0]) {
+		util_strlcpy(d->name, cname, sizeof d->name);
+		d->named = NAME_FOUND;
+	}
 	util_strlcpy(d->ip, ip, sizeof d->ip);
 	d->created = d->last_seen = util_unix_now();
 	d->last_ms = util_ms();
@@ -526,7 +568,7 @@ static void h_handoff_page(Conn *c)
 {
 	static const char html[] =
 	    "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">"
-	    "<title>Cloud3DS</title><body style=\"background:#0d121c\"><script>"
+	    "<title>i3DS</title><body style=\"background:#0d121c\"><script>"
 	    "var b=new URLSearchParams(location.search).get('back')||'';"
 	    "fetch('/api/handoff_mint',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
 	    "body:'back='+encodeURIComponent(b)}).then(function(r){return r.json()})"
@@ -614,7 +656,31 @@ static void h_index(Conn *c)
 		return;
 	}
 	resp(c, 200, "text/html; charset=utf-8", page, page_len,
-	     "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+	     "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\nCache-Control: no-cache\r\n"); // (tras actualizar la app, la página nueva)
+}
+
+static bool h_static(Conn *c, const char *p)
+{
+	int i = -1;
+	if (strcmp(p, "/apple-touch-icon.png") == 0 || strcmp(p, "/apple-touch-icon-precomposed.png") == 0 ||
+	    strcmp(p, "/icon-180.png") == 0)
+		i = 0;
+	else if (strcmp(p, "/icon-192.png") == 0)
+		i = 1;
+	else if (strcmp(p, "/icon-512.png") == 0)
+		i = 2;
+	else if (strcmp(p, "/favicon.ico") == 0 || strcmp(p, "/icon-32.png") == 0)
+		i = 3;
+	else if (strcmp(p, "/manifest.webmanifest") == 0) {
+		resp(c, 200, "application/manifest+json", MANIFEST, sizeof MANIFEST - 1, "Cache-Control: max-age=86400\r\n");
+		return true;
+	} else
+		return false;
+	if (!s_icons[i].buf)
+		resp(c, 404, "text/plain", "404", 3, NULL);
+	else
+		resp(c, 200, "image/png", s_icons[i].buf, s_icons[i].len, "Cache-Control: max-age=86400\r\n");
+	return true;
 }
 
 static bool revoked_token(const char *tok)
@@ -635,7 +701,7 @@ static void h_hello(Conn *c)
 	Buf b = {0};
 	bool revoked = c->dev < 0 && revoked_token(c->token); /* toma el cerrojo: antes del bloque */
 	state_lock();
-	buf_puts(&b, "{\"app\":\"Cloud3DS\",\"version\":\"" APP_VERSION "\",\"console\":");
+	buf_printf(&b, "{\"app\":\"i3DS\",\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
 	buf_json_str(&b, G.console);
 	buf_printf(&b, ",\"authed\":%s,\"revoked\":%s", c->dev >= 0 ? "true" : "false", revoked ? "true" : "false");
 	/* las dos formas de entrar: para pasar la sesión de una a otra (h_handoff) */
@@ -737,13 +803,69 @@ static void shots_tick(void)
 	util_log("captura nueva: %s %s", s.top, s.bot);
 }
 
+/* Archivos → «Enviar a dispositivos»: lo último que se le mandó a cada dispositivo (hasta 8) */
+#define IB_N 8
+static struct {
+	char tok[33];
+	u32 rev;
+	char dir[256];
+	char names[4000]; /* uno por línea (lo mismo que acepta zip_prep) */
+} IB[IB_N];
+
+void server_inbox_set(const char *tok, const char *dir, const char *names)
+{
+	if (!tok || !*tok)
+		return;
+	state_lock();
+	int k = -1, old = 0;
+	for (int i = 0; i < IB_N && k < 0; i++)
+		if (!strcmp(IB[i].tok, tok))
+			k = i;
+	for (int i = 0; i < IB_N && k < 0; i++)
+		if (!IB[i].tok[0])
+			k = i;
+	if (k < 0) { // todos ocupados: el más antiguo
+		for (int i = 1; i < IB_N; i++)
+			if (IB[i].rev < IB[old].rev)
+				old = i;
+		k = old;
+	}
+	u32 r = (u32)time(NULL), top = 0;
+	for (int i = 0; i < IB_N; i++)
+		if (IB[i].rev > top)
+			top = IB[i].rev;
+	IB[k].rev = r > top ? r : top + 1;
+	util_strlcpy(IB[k].tok, tok, sizeof IB[k].tok);
+	util_strlcpy(IB[k].dir, dir, sizeof IB[k].dir);
+	util_strlcpy(IB[k].names, names, sizeof IB[k].names);
+	G.rev++;
+	state_unlock();
+}
+
+/* con el cerrojo tomado: el de este dispositivo, o -1 */
+static int ib_mine(Conn *c)
+{
+	if (c->dev < 0)
+		return -1;
+	for (int i = 0; i < IB_N; i++)
+		if (IB[i].rev && !strcmp(IB[i].tok, G.dev[c->dev].token))
+			return i;
+	return -1;
+}
+
 static void h_rev(Conn *c)
 {
-	char b[96];
+	char b[192];
 	web_seen_ms = util_ms();
 	state_lock();
-	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu}", (unsigned long)G.fsrev, (unsigned long)(G.shots_live ? G.shot_rev : 0));
+	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token); // la tarjeta, solo al que se la mandaron
+	u32 fs = G.fsrev, shot = G.shots_live ? G.shot_rev : 0, card = mine ? G.card_rev : 0;
+	int ib = ib_mine(c);
+	u32 ibr = ib >= 0 ? IB[ib].rev : 0;
 	state_unlock();
+	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu,\"nt\":%lu,\"ln\":%lu,\"dl\":%lu,\"ib\":%lu}", (unsigned long)fs,
+	                 (unsigned long)shot, (unsigned long)card, (unsigned long)news_feed_rev(), (unsigned long)hist_rev(),
+	                 (unsigned long)dl_rev(), (unsigned long)ibr);
 	resp(c, 200, "application/json", b, n, NULL);
 }
 
@@ -766,13 +888,218 @@ static void h_shot(Conn *c)
 	free(b.p);
 }
 
+/* lo que le mandaron a este dispositivo: la carpeta y sus nombres, con lo que ocupa cada uno */
+static void h_inbox(Conn *c)
+{
+	Buf b = {0};
+	char dir[256], names[4000];
+	u32 rev = 0;
+	state_lock();
+	int k = ib_mine(c);
+	if (k >= 0) {
+		rev = IB[k].rev;
+		util_strlcpy(dir, IB[k].dir, sizeof dir);
+		util_strlcpy(names, IB[k].names, sizeof names);
+	}
+	state_unlock();
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"dir\":", (unsigned long)rev);
+	buf_json_str(&b, rev ? dir : "");
+	buf_puts(&b, ",\"items\":[");
+	if (rev) {
+		int n = 0;
+		for (char *s = names, *e; *s; s = e) {
+			e = strchr(s, '\n');
+			if (e)
+				*e++ = 0;
+			else
+				e = s + strlen(s);
+			if (!*s)
+				continue;
+			char full[512];
+			struct stat st;
+			snprintf(full, sizeof full, "%s%s%s", dir, strcmp(dir, "/") ? "/" : "", s);
+			bool ok = stat(full, &st) == 0;
+			buf_printf(&b, "%s{\"n\":", n++ ? "," : "");
+			buf_json_str(&b, s);
+			buf_printf(&b, ",\"d\":%s,\"s\":%llu,\"gone\":%s}", ok && S_ISDIR(st.st_mode) ? "true" : "false",
+			           ok && !S_ISDIR(st.st_mode) ? (unsigned long long)st.st_size : 0ULL, ok ? "false" : "true");
+		}
+	}
+	buf_puts(&b, "]}");
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* la tarjeta de un enlace que le mandaron desde Enlaces (la web la pide al ver que cambió «card») */
+static void h_card(Conn *c)
+{
+	Buf b = {0};
+	state_lock();
+	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token);
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"path\":", (unsigned long)(mine ? G.card_rev : 0));
+	buf_json_str(&b, mine ? G.card_path : "");
+	buf_puts(&b, ",\"title\":");
+	buf_json_str(&b, mine ? G.card_title : "");
+	buf_puts(&b, "}");
+	state_unlock();
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* la campanita de la web: los mismos avisos que la de la app (los últimos) */
+static void h_notifs(Conn *c)
+{
+	static NewsItem it[NF_MAX];
+	int n = news_feed_list(it, NF_MAX);
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"items\":[", (unsigned long)news_feed_rev());
+	for (int i = 0; i < n; i++) {
+		buf_printf(&b, "%s{\"id\":%lu,\"src\":%d,\"at\":%llu,\"title\":", i ? "," : "", (unsigned long)it[i].id, it[i].src,
+		           (unsigned long long)it[i].at);
+		buf_json_str(&b, it[i].title);
+		buf_puts(&b, ",\"body\":");
+		buf_json_str(&b, it[i].body);
+		buf_puts(&b, "}");
+	}
+	buf_puts(&b, "]}");
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* Enlaces: lo descargado de Internet y lo guardado para luego (GET links; POST link_op) */
+static void h_links(Conn *c)
+{
+	static HistEnt e;
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"items\":[", (unsigned long)hist_rev());
+	int n = hist_count();
+	for (int i = 0, k = 0; i < n; i++) {
+		if (!hist_get(i, &e))
+			break;
+		buf_printf(&b, "%s{\"i\":%d,\"url\":", k++ ? "," : "", i);
+		buf_json_str(&b, e.url);
+		buf_puts(&b, ",\"name\":");
+		buf_json_str(&b, e.name);
+		buf_puts(&b, ",\"host\":");
+		buf_json_str(&b, e.host);
+		buf_puts(&b, ",\"label\":");
+		buf_json_str(&b, e.label);
+		buf_printf(&b, ",\"when\":%llu,\"size\":%llu,\"installed\":%s,\"later\":%s}", (unsigned long long)e.when,
+		           (unsigned long long)e.size, e.installed ? "true" : "false", e.later ? "true" : "false");
+	}
+	buf_puts(&b, "]}");
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+static void h_link_op(Conn *c, const char *body)
+{
+	static char url[2048];
+	char op[16] = "", name[128] = "", label[128] = "";
+	qget(c->query, "op", op, sizeof op);
+	if (!qget(body, "url", url, sizeof url) && !qget(c->query, "url", url, sizeof url))
+		url[0] = 0;
+	int i = url[0] ? hist_find(url) : -1;
+	if (!strcmp(op, "later")) { // guardar para luego (Añadir enlace)
+		const char *h = strstr(url, "://");
+		char host[64] = "";
+		if (h) {
+			h += 3;
+			size_t l = strcspn(h, "/:?#");
+			if (l >= sizeof host)
+				l = sizeof host - 1;
+			memcpy(host, h, l), host[l] = 0;
+		}
+		qget(c->query, "name", name, sizeof name);
+		if (!name[0]) { // el nombre del archivo, de la dirección
+			const char *q = url + strcspn(url, "?#"), *s = q;
+			while (s > url && s[-1] != '/')
+				s--;
+			size_t l = (size_t)(q - s) < sizeof name ? (size_t)(q - s) : sizeof name - 1;
+			memcpy(name, s, l), name[l] = 0;
+		}
+		if (!h || !hist_later(url, name[0] ? name : host, host)) {
+			resp_err(c, 400, h ? "exists" : "bad_url");
+			return;
+		}
+	} else if (!strcmp(op, "del") && i >= 0)
+		hist_del(i);
+	else if (!strcmp(op, "label") && i >= 0) {
+		qget(c->query, "label", label, sizeof label);
+		hist_set_label(i, label);
+	} else if (!strcmp(op, "clear_done"))
+		hist_clear_done();
+	else if (!strcmp(op, "card") && i >= 0 && c->dev >= 0) { // su QR en la tarjeta 4:3: la dibuja la consola y llega por «card»
+		state_lock();
+		util_strlcpy(G.card_req_url, url, sizeof G.card_req_url);
+		util_strlcpy(G.card_req_tok, G.dev[c->dev].token, sizeof G.card_req_tok);
+		util_strlcpy(G.card_req_dev, G.dev[c->dev].name, sizeof G.card_req_dev);
+		G.card_req = true;
+		state_unlock();
+	} else {
+		resp_err(c, 400, i < 0 && strcmp(op, "clear_done") ? "not_found" : "bad_op");
+		return;
+	}
+	resp_ok(c);
+}
+
+/* Archivos → Leer (PDF, EPUB, CBZ, DOCX): la consola dibuja cada página con MuPDF y la manda como PNG.
+ * GET doc?p=…&pg=N&w=ancho (la página), doc?p=…&info=1 ({pages,title}), doc?p=…&q=…&from=N (buscar) */
+static void h_doc(Conn *c)
+{
+	char p[700], v[16];
+	bool d;
+	u64 sz;
+	if (!qget(c->query, "p", p, sizeof p) || !fsx_path_ok(p) || fsx_stat(p, &d, &sz) < 0 || d || rd_kind(p) < 0) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	int pages = 0;
+	if (qflag(c->query, "info")) {
+		char title[96];
+		if (!rd_web_info(p, &pages, title, sizeof title)) {
+			resp_err(c, 500, "doc_open");
+			return;
+		}
+		Buf b = {0};
+		buf_printf(&b, "{\"ok\":true,\"pages\":%d,\"title\":", pages);
+		buf_json_str(&b, title);
+		buf_puts(&b, "}");
+		resp_json(c, 200, &b);
+		free(b.p);
+		return;
+	}
+	char q[128];
+	if (qget(c->query, "q", q, sizeof q)) {
+		int hit = -1, next = -1, from = qget(c->query, "from", v, sizeof v) ? atoi(v) : 0;
+		if (!rd_web_find(p, q, from, &hit, &next, &pages)) {
+			resp_err(c, 500, "doc_open");
+			return;
+		}
+		Buf b = {0};
+		buf_printf(&b, "{\"ok\":true,\"hit\":%d,\"next\":%d,\"pages\":%d}", hit, next, pages);
+		resp_json(c, 200, &b);
+		free(b.p);
+		return;
+	}
+	int pg = qget(c->query, "pg", v, sizeof v) ? atoi(v) : 0, w = qget(c->query, "w", v, sizeof v) ? atoi(v) : 800;
+	u8 *png = NULL;
+	size_t n = 0;
+	if (!rd_web_page(p, pg, w, &png, &n, &pages)) {
+		resp_err(c, 500, "doc_page");
+		return;
+	}
+	resp(c, 200, "image/png", png, n, "Cache-Control: max-age=600\r\n");
+	free(png);
+}
+
 static void h_info(Conn *c)
 {
 	u64 fr = 0, tot = 0;
 	fsx_space(&fr, &tot);
 	Buf b = {0};
 	state_lock();
-	buf_puts(&b, "{\"ok\":true,\"version\":\"" APP_VERSION "\",\"console\":");
+	buf_printf(&b, "{\"ok\":true,\"version\":\"" APP_VERSION "\",\"build\":\"%08lx\",\"console\":", (unsigned long)page_id);
 	buf_json_str(&b, G.console);
 	buf_puts(&b, ",\"device\":");
 	buf_json_str(&b, G.dev[c->dev].name);
@@ -800,7 +1127,7 @@ static bool list_cb(const FsxEntry *e, void *u)
 	size_t l = strlen(e->name);
 	if (!e->dir && !strncmp(e->name, ".c3d_", 5) && l > 5 && !strcmp(e->name + l - 5, ".part"))
 		return true;
-	if (e->dir && !strcmp(x->dir, "/3ds/Cloud3DS") && !strcmp(e->name, "trash")) // la papelera va aparte
+	if (e->dir && !strcmp(x->dir, "/3ds/i3DS") && !strcmp(e->name, "trash")) // la papelera va aparte
 		return true;
 	if (x->n++)
 		buf_puts(x->b, ",");
@@ -956,7 +1283,7 @@ static void h_zip(Conn *c)
 	if (nn == 1)
 		snprintf(name, sizeof name, "%s.zip", names[0]);
 	else
-		snprintf(name, sizeof name, "%s.zip", strcmp(z->base, "/") ? basename_of(z->base) : "Cloud3DS");
+		snprintf(name, sizeof name, "%s.zip", strcmp(z->base, "/") ? basename_of(z->base) : "i3DS");
 	Buf h = {0};
 	buf_puts(&h, "Content-Disposition: attachment; filename*=UTF-8''");
 	pct_encode(&h, name);
@@ -1047,6 +1374,58 @@ static bool zs_fill(Conn *c)
 }
 
 /* extraer un ZIP de la SD (desde la web): p = el ZIP, new=1 en una carpeta nueva; GET zipjob: cómo va */
+/* comprimir en ZIP en la consola: los nombres (uno por línea) de d → d/n (como «Comprimir en ZIP» de la app) */
+static void h_zip_make(Conn *c, const char *body)
+{
+	char d[512], zn[256] = "";
+	bool dir;
+	u64 sz;
+	if (!qget(c->query, "d", d, sizeof d) || !fsx_path_ok(d) || fsx_stat(d, &dir, &sz) < 0 || !dir) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	if (!check_write(c, d, SYS_CONFIRM))
+		return;
+	qget(c->query, "n", zn, sizeof zn);
+	int n = 0;
+	for (const char *p = body; *p; p++)
+		n += *p == '\n';
+	char (*names)[256] = calloc(n + 1, 256);
+	if (!names) {
+		resp_err(c, 500, "io");
+		return;
+	}
+	n = 0;
+	for (const char *p = body; *p;) {
+		const char *e = strchr(p, '\n');
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		if (l && l < 256) {
+			memcpy(names[n], p, l);
+			names[n][l] = 0;
+			if (fsx_name_ok(names[n]))
+				n++;
+		}
+		p += l + (e ? 1 : 0);
+	}
+	if (!n || !zn[0] || !fsx_name_ok(zn)) {
+		free(names);
+		resp_err(c, 400, "bad_name");
+		return;
+	}
+	char dev[48];
+	state_lock();
+	util_strlcpy(dev, G.dev[c->dev].name, sizeof dev);
+	state_unlock();
+	int r = zipjob_create(d, names, n, zn, dev);
+	free(names);
+	if (r != ZIP_OK) {
+		static const char *const E[] = {"ok", "bad_zip", "zip_unsupported", "io", "no_space", "canceled", "zip_damaged", "zip_too_big", "busy", "empty"};
+		resp_err(c, r == ZIP_NO_SPACE ? 507 : r == ZIP_BUSY ? 409 : 400, E[-r]);
+		return;
+	}
+	resp_ok(c);
+}
+
 static void h_unzip(Conn *c)
 {
 	char p[1024];
@@ -1137,7 +1516,7 @@ static void h_dls(Conn *c)
 		buf_json_str(&b, x->dir);
 		buf_puts(&b, ",\"path\":");
 		buf_json_str(&b, x->path);
-		buf_printf(&b, ",\"installing\":%s,\"installed\":%s", x->installing ? "true" : "false", x->installed ? "true" : "false");
+		buf_printf(&b, ",\"installing\":%s,\"installed\":%s,\"tries\":%d", x->installing ? "true" : "false", x->installed ? "true" : "false", (int)x->tries);
 		buf_printf(&b, ",\"done\":%llu,\"total\":%llu,\"speed\":%llu,\"resumable\":%s,\"hash\":%s,\"hashOk\":%d,\"after\":\"%s\",\"err\":\"%s\"}",
 		           (unsigned long long)x->done, (unsigned long long)x->total, (unsigned long long)x->speed, x->resumable ? "true" : "false",
 		           x->hash[0] ? "true" : "false", x->hash_ok, x->after == (DLA_INSTALL | DLA_UNZIP) ? "install,unzip" : x->after == DLA_INSTALL ? "install" : x->after == DLA_UNZIP ? "unzip" : "", x->err);
@@ -1369,6 +1748,11 @@ static void h_music(Conn *c, bool post)
 			music_shuffle();
 		else if (!strcmp(op, "repeat"))
 			music_repeat();
+		else if (!strcmp(op, "seek")) { // ir a esa parte (en ms)
+			char ms[16] = "";
+			qget(c->query, "ms", ms, sizeof ms);
+			music_seek((u32)strtoul(ms, NULL, 10));
+		}
 		else if (!strcmp(op, "like")) { // SoundCloud: «Me gusta» de lo que suena
 			MusicState ms;
 			ScTrack t;
@@ -1393,6 +1777,8 @@ static void h_music(Conn *c, bool post)
 	buf_json_str(&b, m.artist);
 	buf_puts(&b, ",\"dir\":");
 	buf_json_str(&b, m.dir);
+	buf_puts(&b, ",\"name\":");
+	buf_json_str(&b, m.name);
 	buf_printf(&b, ",\"i\":%d,\"n\":%d,\"pos\":%lu,\"dur\":%lu,\"shuffle\":%s,\"repeat\":%d", m.idx, m.n, (unsigned long)m.pos_ms,
 	           (unsigned long)m.dur_ms, m.shuffle ? "true" : "false", m.repeat);
 	// de dónde es y su carátula: la de SoundCloud (su dirección) o la de la canción de la SD (api/cover)
@@ -1409,7 +1795,16 @@ static void h_music(Conn *c, bool post)
 		buf_puts(&b, "\"");
 	} else
 		buf_puts(&b, "\"\"");
-	buf_puts(&b, "}");
+	// a continuación: las que sonarán después
+	static char q[20][256];
+	int nq = m.st == MU_OFF ? 0 : music_queue(q, 20);
+	buf_puts(&b, ",\"next\":[");
+	for (int i = 0; i < nq; i++) {
+		if (i)
+			buf_puts(&b, ",");
+		buf_json_str(&b, q[i]);
+	}
+	buf_puts(&b, "]}");
 	resp_json(c, 200, &b);
 	free(b.p);
 }
@@ -1696,6 +2091,48 @@ static void h_share(Conn *c, const char *what, bool post)
 			return;
 		}
 		send_file(c, path, who);
+	} else if (!strcmp(what, "offer") && post) { // otra consola ofrece archivos: se le pregunta a esta
+		char oid[24] = "", cnt[12] = "", dirs[12] = "", fl[12] = "", sz[24] = "", nm[200] = "";
+		qget(c->query, "oid", oid, sizeof oid), qget(c->query, "c", cnt, sizeof cnt), qget(c->query, "d", dirs, sizeof dirs);
+		qget(c->query, "f", fl, sizeof fl), qget(c->query, "s", sz, sizeof sz), qget(c->query, "n", nm, sizeof nm);
+		int rid = share_srv_offer(peer, oid, atoi(cnt), atoi(dirs), atoi(fl), strtoull(sz, NULL, 10), nm);
+		if (rid < 0) {
+			resp_err(c, 400, "bad");
+			return;
+		}
+		int n = snprintf(b, sizeof b, "{\"ok\":true,\"rid\":%d}", rid);
+		resp(c, 200, "application/json", b, n, NULL);
+	} else if (!strcmp(what, "offer_st")) {
+		u64 done;
+		char cur[64];
+		int st = share_srv_offer_st(peer, atoi(sr), &done, cur, sizeof cur);
+		Buf jb = {0};
+		buf_printf(&jb, "{\"st\":%d,\"d\":%llu,\"c\":", st, (unsigned long long)done);
+		buf_json_str(&jb, cur);
+		buf_puts(&jb, "}");
+		resp(c, 200, "application/json", jb.p ? jb.p : "{}", jb.p ? jb.len : 2, NULL);
+		free(jb.p);
+	} else if (!strcmp(what, "offer_cancel") && post) {
+		share_srv_offer_cancel(peer, atoi(sr));
+		resp(c, 200, "application/json", "{\"ok\":true}", 11, NULL);
+	} else if (!strcmp(what, "olist")) { // quien recibe pide la lista de lo que esta le envía
+		char oid[24] = "";
+		qget(c->query, "oid", oid, sizeof oid);
+		char *j = share_srv_olist(peer, oid);
+		if (!j) {
+			resp_err(c, 403, "not_allowed");
+			return;
+		}
+		resp(c, 200, "application/json", j, strlen(j), NULL);
+		free(j);
+	} else if (!strcmp(what, "ofile")) {
+		char oid[24] = "", path[300], who[48];
+		qget(c->query, "oid", oid, sizeof oid);
+		if (!share_srv_ofile(peer, oid, atoi(si), path, sizeof path, who, sizeof who)) {
+			resp_err(c, 403, "not_allowed");
+			return;
+		}
+		send_file(c, path, who);
 	} else
 		resp_err(c, 404, "not_found");
 }
@@ -1760,16 +2197,36 @@ static void h_rename(Conn *c)
 	parent_of(np, sizeof np, p);
 	size_t l = strlen(np);
 	snprintf(np + l, sizeof np - l, "%s%s", l > 1 ? "/" : "", to);
-	bool dir;
+	bool dir, ddir;
 	u64 sz;
 	if (fsx_stat(p, &dir, &sz) < 0) {
 		resp_err(c, 404, "not_found");
 		return;
 	}
 	/* cambiar solo mayúsculas en FAT: el destino «existe» pero es el mismo */
-	if (strcasecmp(p, np) != 0 && fsx_stat(np, &dir, &sz) == 0) {
-		resp_err(c, 409, "exists");
-		return;
+	if (strcasecmp(p, np) != 0 && fsx_stat(np, &ddir, &sz) == 0) {
+		if (!qflag(c->query, "ow")) {
+			Buf e = {0};
+			buf_printf(&e, "{\"ok\":false,\"error\":\"exists\",\"dir\":%s}", ddir ? "true" : "false");
+			resp_json(c, 409, &e);
+			free(e.p);
+			return;
+		}
+		/* reemplazar (lo pidió la web, después de preguntar): solo un archivo por otro; el de antes va a la papelera */
+		if (dir || ddir) {
+			resp_err(c, 409, ddir ? "is_dir" : "is_file");
+			return;
+		}
+		if (!check_write(c, np, SYS_BLOCK))
+			return;
+		char dev[48];
+		state_lock();
+		util_strlcpy(dev, G.dev[c->dev].name, sizeof dev);
+		state_unlock();
+		if (trash_put(np, dev, 0) < 0 && fsx_rmrf(np) < 0) {
+			resp_err(c, 500, "io");
+			return;
+		}
 	}
 	sdpath(a, sizeof a, p);
 	sdpath(b, sizeof b, np);
@@ -1994,7 +2451,7 @@ static void h_devname(Conn *c)
 	resp_ok(c);
 }
 
-/* destacar con un color (1-6, 0 lo quita): solo es un dato de Cloud3DS, no toca la SD */
+/* destacar con un color (1-6, 0 lo quita): solo es un dato de i3DS, no toca la SD */
 static void h_mark(Conn *c)
 {
 	char p[1024], cs[4] = "";
@@ -2035,6 +2492,7 @@ static void h_install(Conn *c)
 		resp_err(c, !strcmp(err, "already") || !strcmp(err, "full") ? 409 : 400, err);
 		return;
 	}
+	ins_mark_web(id); // («Instalar» en la web ya es la decisión: la consola lo instala sin volver a preguntar)
 	Buf b = {0};
 	buf_printf(&b, "{\"ok\":true,\"id\":%d}", id);
 	resp_json(c, 200, &b);
@@ -2091,6 +2549,25 @@ static void send_now(int fd, const char *s)
 }
 
 static void upload_finish(Conn *c);
+
+/* ¿ya existe? La web lo pregunta antes de subir: si la consola contesta «ya existe» a mitad de una subida, cierra
+ * la conexión sin leer el archivo y el navegador solo ve un error de red, sin poder preguntar si reemplazarlo */
+static void h_stat(Conn *c)
+{
+	char p[1024];
+	if (!qget(c->query, "p", p, sizeof p) || !fsx_path_ok(p)) {
+		resp_err(c, 400, "bad_path");
+		return;
+	}
+	bool dir = false;
+	u64 sz = 0;
+	bool ex = fsx_stat(p, &dir, &sz) == 0;
+	Buf b = {0};
+	buf_printf(&b, "{\"ok\":true,\"exists\":%s,\"dir\":%s,\"size\":%llu}", ex ? "true" : "false", ex && dir ? "true" : "false",
+	           (unsigned long long)(ex ? sz : 0));
+	resp_json(c, 200, &b);
+	free(b.p);
+}
 
 static void h_upload(Conn *c)
 {
@@ -2219,7 +2696,7 @@ static void upload_finish(Conn *c)
 	u64 ms = x ? x->t_end - x->t_start : 0;
 	event_add(err ? EV_UPLOAD_FAIL : c->u_edit ? EV_EDIT : EV_UPLOAD, c->u_name, d ? d->name : "", c->u_total);
 	if (!err)
-		G.stat_up += c->u_total;
+		event_set_path(c->u_final), G.stat_up += c->u_total;
 	state_unlock();
 	c->xid = 0;
 	util_log("upload %s: %s %llu B en %llu ms", err ? "ERROR" : "ok", c->u_final,
@@ -2243,6 +2720,8 @@ static void route(Conn *c, const char *body)
 		h_index(c);
 		return;
 	}
+	if (get && h_static(c, p))
+		return;
 	if (strncmp(p, "/api/", 5) != 0) {
 		resp(c, 404, "text/plain", "404", 3, NULL);
 		return;
@@ -2336,6 +2815,10 @@ static void route(Conn *c, const char *body)
 		h_music(c, post);
 	else if (strcmp(p, "shot") == 0 && get)
 		h_shot(c);
+	else if (strcmp(p, "card") == 0 && get)
+		h_card(c);
+	else if (strcmp(p, "inbox") == 0 && get)
+		h_inbox(c);
 	else if (strcmp(p, "titles") == 0 && get)
 		h_titles(c);
 	else if (strcmp(p, "title_icon") == 0 && get)
@@ -2356,6 +2839,16 @@ static void route(Conn *c, const char *body)
 		h_zip(c);
 	else if (strcmp(p, "unzip") == 0 && post)
 		h_unzip(c);
+	else if (strcmp(p, "zip_make") == 0 && post)
+		h_zip_make(c, body ? body : "");
+	else if (strcmp(p, "doc") == 0 && get)
+		h_doc(c);
+	else if (strcmp(p, "notifs") == 0 && get)
+		h_notifs(c);
+	else if (strcmp(p, "links") == 0 && get)
+		h_links(c);
+	else if (strcmp(p, "link_op") == 0 && post)
+		h_link_op(c, body ? body : "");
 	else if (strcmp(p, "zipjob") == 0 && get)
 		h_zipjob(c);
 	else if (strcmp(p, "search") == 0 && get)
@@ -2364,6 +2857,8 @@ static void route(Conn *c, const char *body)
 		h_list(c);
 	else if (strcmp(p, "file") == 0 && get)
 		h_file(c);
+	else if (strcmp(p, "stat") == 0 && get)
+		h_stat(c);
 	else if (strcmp(p, "upload") == 0 && strcmp(m, "PUT") == 0)
 		h_upload(c);
 	else if (strcmp(p, "mkdir") == 0 && post)
@@ -2745,8 +3240,27 @@ static void timeouts(void)
 	}
 }
 
+static void load_icons(void)
+{
+	for (size_t i = 0; i < sizeof s_icons / sizeof s_icons[0]; i++) {
+		FILE *f = fopen(s_icons[i].file, "rb");
+		if (!f)
+			continue;
+		fseek(f, 0, SEEK_END);
+		long n = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		u8 *b = n > 0 ? malloc(n) : NULL;
+		if (b && fread(b, 1, n, f) == (size_t)n)
+			s_icons[i].buf = b, s_icons[i].len = n;
+		else
+			free(b);
+		fclose(f);
+	}
+}
+
 static void load_page(void)
 {
+	load_icons();
 	FILE *f = fopen("romfs:/web/index.html.gz", "rb");
 	if (!f)
 		return;
@@ -2754,8 +3268,13 @@ static void load_page(void)
 	long n = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	page = malloc(n);
-	if (page && fread(page, 1, n, f) == (size_t)n)
+	if (page && fread(page, 1, n, f) == (size_t)n) {
 		page_len = n;
+		u32 h = 2166136261u;
+		for (long i = 0; i < n; i++)
+			h = (h ^ page[i]) * 16777619u;
+		page_id = h;
+	}
 	fclose(f);
 }
 
@@ -2972,7 +3491,7 @@ void server_start(void)
 		util_log("sin memoria para soc:U");
 		return;
 	}
-	util_log("Cloud3DS %s: arrancando la red", APP_VERSION);
+	util_log("i3DS %s: arrancando la red", APP_VERSION);
 	quit = false;
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);

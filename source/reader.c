@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -113,6 +113,27 @@ static void clear_slots(void)
 // ---- solo en el hilo
 static fz_context *ctx;
 static fz_document *doc;
+
+/* ---- la web (Archivos → Leer): su propio documento, en este mismo hilo y con el mismo contexto de MuPDF, para no
+ * tocar lo que tenga abierto el Lector de la consola. Una petición cada vez (el servidor las hace de una en una). */
+enum { WOP_INFO = 1, WOP_PAGE, WOP_FIND };
+static struct {
+	LightLock lk;
+	LightEvent done;
+	bool init;
+	volatile int st; // 0 libre, 1 pedida, 2 hecha
+	int op, page, w, from;
+	u32 seq, rseq; // la pedida y la que se contestó (una que tardó demasiado no vale para la siguiente)
+	char path[256], q[128];
+	u8 *png;
+	size_t n;
+	int pages, hit, next;
+	char title[96];
+	bool ok;
+} W;
+static fz_document *wdoc;
+static char wpath[256];
+static u64 wused;
 
 static void to565(fz_pixmap *pix, u16 *out)
 {
@@ -330,6 +351,110 @@ static void do_cover(const char *path, int tw, int th)
 	free(px);
 }
 
+static void web_close(void)
+{
+	if (wdoc) {
+		fz_drop_document(ctx, wdoc);
+		wdoc = NULL;
+	}
+	wpath[0] = 0;
+}
+
+static void do_web(void)
+{
+	int op, page, w, from;
+	u32 seq;
+	char path[256], q[128];
+	LightLock_Lock(&W.lk);
+	op = W.op, page = W.page, w = W.w, from = W.from, seq = W.seq;
+	util_strlcpy(path, W.path, sizeof path);
+	util_strlcpy(q, W.q, sizeof q);
+	LightLock_Unlock(&W.lk);
+	u8 *png = NULL;
+	size_t n = 0;
+	int pages = 0, hit = -1, next = -1;
+	char title[96] = "";
+	bool ok = false;
+	fz_pixmap *pix = NULL;
+	fz_buffer *buf = NULL;
+	fz_page *pg = NULL;
+	fz_var(pix);
+	fz_var(buf);
+	fz_var(pg);
+	fz_var(png);
+	fz_try(ctx)
+	{
+		if (!wdoc || strcmp(wpath, path)) {
+			web_close();
+			char sd[300];
+			util_sdpath(sd, sizeof sd, path);
+			wdoc = fz_open_document(ctx, sd);
+			if (fz_needs_password(ctx, wdoc) && !fz_authenticate_password(ctx, wdoc, ""))
+				fz_throw(ctx, FZ_ERROR_GENERIC, "password");
+			if (fz_is_document_reflowable(ctx, wdoc)) // como una página de móvil
+				fz_layout_document(ctx, wdoc, 360, 540, 11);
+			util_strlcpy(wpath, path, sizeof wpath);
+		}
+		wused = util_ms();
+		pages = fz_count_pages(ctx, wdoc);
+		if (fz_lookup_metadata(ctx, wdoc, FZ_META_INFO_TITLE, title, sizeof title) < 0)
+			title[0] = 0;
+		if (op == WOP_PAGE) {
+			if (page < 0 || page >= pages)
+				fz_throw(ctx, FZ_ERROR_GENERIC, "página");
+			pg = fz_load_page(ctx, wdoc, page);
+			fz_rect b = fz_bound_page(ctx, pg);
+			float pw = b.x1 - b.x0, ph = b.y1 - b.y0;
+			if (pw < 1 || ph < 1)
+				fz_throw(ctx, FZ_ERROR_GENERIC, "página vacía");
+			float s = (w > 0 ? w : 800) / pw;
+			if (pw * s > 1000)
+				s = 1000 / pw;
+			if (ph * s > 1600)
+				s = 1600 / ph;
+			pix = fz_new_pixmap_from_page(ctx, pg, fz_scale(s, s), fz_device_rgb(ctx), 0);
+			buf = fz_new_buffer_from_pixmap_as_png(ctx, pix, fz_default_color_params);
+			unsigned char *data = NULL;
+			n = fz_buffer_storage(ctx, buf, &data);
+			png = malloc(n ? n : 1);
+			if (!png)
+				fz_throw(ctx, FZ_ERROR_GENERIC, "sin memoria");
+			memcpy(png, data, n);
+		} else if (op == WOP_FIND && q[0]) { // la siguiente página con q, desde from (de 40 en 40, para no tardar)
+			fz_quad hits[4];
+			int marks[4], p = from < 0 ? 0 : from;
+			for (; p < pages && p < from + 40; p++)
+				if (fz_search_page_number(ctx, wdoc, p, q, marks, hits, 4) > 0) {
+					hit = p;
+					break;
+				}
+			next = hit >= 0 ? hit + 1 : p < pages ? p : -1;
+		}
+		ok = true;
+	}
+	fz_always(ctx)
+	{
+		fz_drop_buffer(ctx, buf);
+		fz_drop_pixmap(ctx, pix);
+		fz_drop_page(ctx, pg);
+	}
+	fz_catch(ctx)
+	{
+		util_log("lector (web): %s: %s", path, fz_caught_message(ctx));
+		free(png);
+		png = NULL, n = 0;
+		if (wdoc && !wpath[0])
+			web_close();
+	}
+	LightLock_Lock(&W.lk);
+	free(W.png);
+	W.png = png, W.n = n, W.pages = pages, W.hit = hit, W.next = next, W.ok = ok, W.rseq = seq;
+	util_strlcpy(W.title, title, sizeof W.title);
+	W.st = W.seq == seq ? 2 : 1; // (si ya hay otra pedida, se atiende ahora)
+	LightLock_Unlock(&W.lk);
+	LightEvent_Signal(&W.done);
+}
+
 static void thread_main(void *arg)
 {
 	(void)arg;
@@ -368,6 +493,8 @@ static void thread_main(void *arg)
 				op = 4, r = R.want, R.has_want = false;
 			else if (R.cov_want[0])
 				op = 5, util_strlcpy(path, R.cov_want, sizeof path), ctw = R.ctw, cth = R.cth;
+			else if (W.st == 1)
+				op = 6;
 			else if (R.npre && doc) {
 				op = 4, r = R.pre[0];
 				memmove(R.pre, R.pre + 1, sizeof R.pre[0] * --R.npre);
@@ -383,11 +510,20 @@ static void thread_main(void *arg)
 				do_layout(lw, lh, lem, keep, lgen);
 			else if (op == 4)
 				do_render(&r);
+			else if (op == 6)
+				do_web();
 			else
 				do_cover(path, ctw, cth);
 		}
+		if (wdoc && util_ms() - wused > 120000) // la web dejó de leerlo: se suelta
+			web_close();
 	}
 	do_close();
+	web_close();
+	if (W.st == 1) { // (alguien esperaba)
+		W.st = 2, W.ok = false;
+		LightEvent_Signal(&W.done);
+	}
 	fz_drop_context(ctx);
 	ctx = NULL;
 }
@@ -988,4 +1124,69 @@ void rlib_forget(const char *path)
 	L.rev++;
 	LightLock_Unlock(&L.lock);
 	save();
+}
+
+/* ================================================================ la web */
+static bool web_req(int op, const char *path, int page, int w, const char *q, int from, int timeout_ms)
+{
+	if (!W.init) {
+		W.init = true;
+		LightLock_Init(&W.lk);
+		LightEvent_Init(&W.done, RESET_ONESHOT);
+	}
+	if (!start())
+		return false;
+	LightLock_Lock(&W.lk);
+	free(W.png);
+	W.png = NULL, W.n = 0;
+	W.op = op, W.page = page, W.w = w, W.from = from;
+	util_strlcpy(W.path, path, sizeof W.path);
+	util_strlcpy(W.q, q ? q : "", sizeof W.q);
+	LightEvent_Clear(&W.done);
+	W.seq++;
+	W.st = 1;
+	u32 seq = W.seq;
+	LightLock_Unlock(&W.lk);
+	LightEvent_Signal(&R.ev);
+	u64 until = util_ms() + (u64)timeout_ms;
+	bool ok = false;
+	for (;;) {
+		LightLock_Lock(&W.lk);
+		bool got = W.st == 2 && W.rseq == seq;
+		if (got)
+			ok = W.ok, W.st = 0;
+		LightLock_Unlock(&W.lk);
+		if (got || util_ms() >= until)
+			break;
+		LightEvent_WaitTimeout(&W.done, 100 * 1000000ll);
+	}
+	return ok;
+}
+
+bool rd_web_info(const char *path, int *pages, char *title, size_t tn)
+{
+	if (!web_req(WOP_INFO, path, 0, 0, NULL, 0, 20000))
+		return false;
+	*pages = W.pages;
+	util_strlcpy(title, W.title, tn);
+	return true;
+}
+
+bool rd_web_page(const char *path, int page, int w, u8 **png, size_t *n, int *pages)
+{
+	if (!web_req(WOP_PAGE, path, page, w, NULL, 0, 20000))
+		return false;
+	LightLock_Lock(&W.lk);
+	*png = W.png, *n = W.n, *pages = W.pages;
+	W.png = NULL, W.n = 0;
+	LightLock_Unlock(&W.lk);
+	return *png != NULL;
+}
+
+bool rd_web_find(const char *path, const char *q, int from, int *hit, int *next, int *pages)
+{
+	if (!web_req(WOP_FIND, path, 0, 0, q, from, 20000))
+		return false;
+	*hit = W.hit, *next = W.next, *pages = W.pages;
+	return true;
 }

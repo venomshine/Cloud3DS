@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -8,6 +8,7 @@
 #include "music.h"
 #include "img.h"
 #include "sc.h"
+#include "cloud.h"
 
 #include <neaacdec.h>
 #include "util.h"
@@ -303,6 +304,11 @@ static bool dsp_up(void)
 	return M.dsp;
 }
 
+bool music_audio_up(void)
+{
+	return dsp_up();
+}
+
 /* ---------------------------------------------------------------- decodificadores */
 
 typedef struct {
@@ -408,6 +414,50 @@ static bool dec_open_sc(Dec *d, const char *id, MusicState *st)
 	return r == 1;
 }
 
+static bool dec_open(Dec *d, const char *path, MusicState *st);
+
+/* una canción de una carpeta de la nube («od:<id>/<nombre>»): se pide su enlace y se abre en memoria mientras llega,
+ * como la primera. Mientras, «Cargando»; si no llega, se pasa a la siguiente */
+static bool dec_open_od(Dec *d, const char *ref, MusicState *st)
+{
+	char id[200];
+	const char *sl = strchr(ref, '/');
+	if (!sl || (size_t)(sl - ref) >= sizeof id)
+		return false;
+	memcpy(id, ref, sl - ref);
+	id[sl - ref] = 0;
+	int tk = cloud_resolve(id, sl + 1);
+	if (tk < 0) {
+		snprintf(d->err, sizeof d->err, "od_fail");
+		return false;
+	}
+	set_loading(true);
+	char np[300] = "";
+	int r;
+	u64 until = util_ms() + 30000;
+	while (!(r = cloud_resolve_poll(tk, np, sizeof np))) {
+		int c = M.cmd;
+		if (M.quit || (c != C_NONE && c != C_TOGGLE)) {
+			M.cmd = C_NONE;
+			d->cancel = c;
+			break;
+		}
+		if (util_ms() > until) {
+			r = -1;
+			break;
+		}
+		svcSleepThread(20 * 1000000ll);
+	}
+	set_loading(false);
+	if (r != 1) {
+		int c = d->cancel;
+		snprintf(d->err, sizeof d->err, "od_fail");
+		d->cancel = c;
+		return false;
+	}
+	return dec_open(d, np, st);
+}
+
 /* AAC: la etiqueta ID3v2 del principio (la que pone la descarga de SoundCloud): título, artista, duración y carátula.
  * Devuelve dónde empieza el audio */
 static long aac_id3(FILE *f, MusicState *st)
@@ -477,6 +527,8 @@ static bool dec_open(Dec *d, const char *path, MusicState *st)
 	memset(d, 0, sizeof *d);
 	if (!strncmp(path, "sc:", 3))
 		return dec_open_sc(d, path + 3, st);
+	if (!strncmp(path, "od:", 3))
+		return dec_open_od(d, path + 3, st);
 	char sp[720];
 	util_sdpath(sp, sizeof sp, path);
 	const char *x = strrchr(path, '.');
@@ -1118,6 +1170,41 @@ void music_get(MusicState *s)
 	*s = M.s;
 	s->left = M.n - 1 - M.pos;
 	LightLock_Unlock(&M.lock);
+}
+
+bool music_next_name(char *out, size_t n)
+{
+	bool ok = false;
+	if (!M.thr || !n)
+		return false;
+	LightLock_Lock(&M.lock);
+	if (M.list && M.order && M.n && M.s.repeat != MR_ONE) {
+		int p = M.pos + 1 < M.n ? M.pos + 1 : M.s.repeat == MR_ALL ? 0 : -1;
+		if (p >= 0 && p != M.pos)
+			snprintf(out, n, "%s", M.list[M.order[p]]), ok = true;
+	}
+	LightLock_Unlock(&M.lock);
+	return ok;
+}
+
+int music_queue(char (*out)[256], int max)
+{
+	int k = 0;
+	if (!M.thr || max <= 0)
+		return 0;
+	LightLock_Lock(&M.lock);
+	if (M.list && M.order && M.n && M.s.repeat != MR_ONE)
+		for (int i = 1; i < M.n && k < max; i++) {
+			int p = M.pos + i;
+			if (p >= M.n) {
+				if (M.s.repeat != MR_ALL)
+					break;
+				p -= M.n;
+			}
+			snprintf(out[k++], 256, "%s", M.list[M.order[p]]);
+		}
+	LightLock_Unlock(&M.lock);
+	return k;
 }
 
 bool music_playing(void)

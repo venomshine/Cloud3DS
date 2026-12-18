@@ -1,0 +1,94 @@
+# Compila i3DS (antes Cloud3DS) con devkitPro y deja el .cia y el .3dsx como artefacto de la ejecución.
+# No publica ninguna release: solo compila.
+name: Compilar
+
+on:
+  push:
+    branches: [rediseno-accesible-ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - name: Herramientas del sistema
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git curl ca-certificates unzip python3 python3-pil xz-utils make cmake g++
+      - uses: actions/checkout@v4
+      - name: Librerías de devkitPro
+        run: |
+          dkp-pacman -Sy --noconfirm
+          for p in 3ds-dev 3ds-curl 3ds-mbedtls 3ds-zlib 3ds-mpg123 3ds-libvorbisidec 3ds-libogg; do
+            dkp-pacman -S --noconfirm --needed "$p" || echo "::warning::no se pudo instalar $p"
+          done
+          # .zcia: con la libzstd de devkitPro si está; sin ella se compila igual
+          # libzstd para los .zcia: si devkitPro no la trae, se compila desde su código
+          if ! dkp-pacman -S --noconfirm --needed 3ds-zstd; then
+            git clone --depth 1 --branch v1.5.6 https://github.com/facebook/zstd /tmp/zstd
+            make -C /tmp/zstd/lib -j"$(nproc)" libzstd.a \
+              CC=/opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc AR=/opt/devkitpro/devkitARM/bin/arm-none-eabi-ar \
+              CFLAGS="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -O2 -ffunction-sections -fdata-sections" \
+              ZSTD_LIB_COMPRESSION=0 ZSTD_LIB_DICTBUILDER=0 ZSTD_LIB_DEPRECATED=0 ZSTD_LEGACY_SUPPORT=0 >/dev/null
+            P=/opt/devkitpro/portlibs/3ds
+            mkdir -p $P/lib $P/include
+            cp /tmp/zstd/lib/libzstd.a $P/lib/
+            cp /tmp/zstd/lib/zstd.h /tmp/zstd/lib/zstd_errors.h /tmp/zstd/lib/zdict.h $P/include/
+          fi
+      - name: bannertool y makerom
+        run: |
+          mkdir -p /opt/ctrtools && cd /opt/ctrtools
+          # makerom: el binario publicado pide una glibc más nueva que la de la imagen, así que se compila aquí
+          git clone --depth 1 https://github.com/3DSGuy/Project_CTR ctr
+          make -C ctr/makerom deps -j"$(nproc)" >/dev/null || true
+          make -C ctr/makerom -j"$(nproc)" >/dev/null
+          cp "$(find ctr/makerom -type f -name makerom -perm -u+x | head -1)" /usr/local/bin/makerom
+          # bannertool: su última versión solo trae Windows ya compilado, así que se compila aquí
+          git clone --depth 1 --recursive https://github.com/carstene1ns/3ds-bannertool bt
+          cmake -S bt -B bt/build -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build bt/build -j"$(nproc)" >/dev/null
+          cp "$(find bt/build -type f -name bannertool -perm -u+x | head -1)" /usr/local/bin/bannertool
+          chmod +x /usr/local/bin/bannertool /usr/local/bin/makerom
+          bannertool >/dev/null 2>&1 || true
+      - name: La tienda, dentro de la app
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/bundle_store.py || echo "::warning::la tienda va con lo que ya estaba en romfs/tienda"
+      - name: Compilar
+        run: make -j"$(nproc)"
+      - name: Empaquetar el CIA
+        run: make cia
+      - name: Revisar el CIA
+        run: |
+          python3 - <<'PY'
+          import struct, sys
+          d = open('i3DS.cia', 'rb').read()
+          hs, _, _, cs, tk, tmd, _, cont = struct.unpack('<IHHIIIIQ', d[:32])
+          al = lambda x: (x + 63) // 64 * 64
+          o = al(hs) + al(cs) + al(tk) + al(tmd)
+          magic = d[o + 0x100:o + 0x104]
+          pid = struct.unpack('<Q', d[o + 0x118:o + 0x120])[0]
+          print('tamaño', len(d), 'contenido', cont, 'magic', magic, 'title id', hex(pid))
+          if magic != b'NCCH' or pid != 0x000400000C13D500:
+              sys.exit('el CIA no tiene el NCCH o el title ID esperado')
+          PY
+          if /opt/devkitpro/devkitARM/bin/arm-none-eabi-nm i3DS.elf | grep -q ZSTD_decompressStream; then
+            echo "los .zcia se pueden instalar"
+          else
+            echo "::warning::esta compilación no instala .zcia"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: i3DS-${{ github.sha }}
+          path: |
+            i3DS.cia
+            i3DS.3dsx
+            i3DS.sha256
+            Cloud3DS.cia
+            Cloud3DS.3dsx
+            Cloud3DS.sha256
+          if-no-files-found: error

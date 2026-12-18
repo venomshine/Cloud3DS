@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -278,7 +278,7 @@ static bool ents_cb(const FsxEntry *e, void *u)
 
 static bool skip_dir(const char *path)
 {
-	static const char *const SKIP[] = {"/Nintendo 3DS", "/Nintendo DSiWare", "/luma", "/gm9", "/3ds/Cloud3DS", "/private", "/DCIM"};
+	static const char *const SKIP[] = {"/Nintendo 3DS", "/Nintendo DSiWare", "/luma", "/gm9", "/3ds/i3DS", "/3ds/Cloud3DS", "/private", "/DCIM"};
 	for (size_t i = 0; i < sizeof SKIP / sizeof SKIP[0]; i++)
 		if (!strcasecmp(path, SKIP[i]))
 			return true;

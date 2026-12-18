@@ -1,11 +1,11 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - idiomas de la interfaz (español, inglés, japonés)
+// i3DS - idiomas de la interfaz (español, inglés, japonés)
 #pragma once
 enum { LANG_ES, LANG_EN, LANG_JA };
 enum { LSET_SYSTEM, LSET_ES, LSET_EN, LSET_JA };   // valor guardado en la configuración

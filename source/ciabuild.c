@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -329,15 +329,248 @@ static bool code_compressed(const u8 *d, u32 n)
 
 /* ---------------------------------------------------------------- armar */
 
+/* el archivo, con el servicio de archivos del sistema y posiciones de 64 bits (con fseek, que usa un long de 32 bits, lo
+ * que pasa de 2 GB se escribía en otro sitio). Todo lo que no es dato se escribe con ceros: ningún hueco queda con lo
+ * que hubiera antes en la SD, porque las huellas se calculan con ceros */
 typedef struct {
-	FILE *f;
-	volatile u64 *done;
-	volatile bool *cancel;
+	FS_Archive ar;
+	Handle h;
+	bool ar_open;
 } Out;
 
-static bool wr_at(Out *o, u64 off, const void *d, size_t n)
+static bool wr_at(Out *o, u64 off, const void *d, u64 n)
 {
-	return fseek(o->f, (long)off, SEEK_SET) == 0 && fwrite(d, 1, n, o->f) == n;
+	u32 w = 0;
+	return !n || (R_SUCCEEDED(FSFILE_Write(o->h, &w, off, d, (u32)n, 0)) && w == n);
+}
+static bool rd_at(Handle h, u64 off, void *d, u32 n)
+{
+	u32 r = 0;
+	return !n || (R_SUCCEEDED(FSFILE_Read(h, &r, off, d, n)) && r == n);
+}
+static const u8 ZEROS[BLK * 4];
+static bool zero_at(Out *o, u64 from, u64 to) // [from, to)
+{
+	while (from < to) {
+		u64 n = to - from < sizeof ZEROS ? to - from : sizeof ZEROS;
+		if (!wr_at(o, from, ZEROS, n))
+			return false;
+		from += n;
+	}
+	return true;
+}
+static void out_close(Out *o)
+{
+	if (o->h)
+		FSFILE_Close(o->h);
+	if (o->ar_open)
+		FSUSER_CloseArchive(o->ar);
+	o->h = 0, o->ar_open = false;
+}
+
+/* ---------------------------------------------------------------- comprobar el instalador */
+
+/* lee el CIA terminado y lo comprueba entero, como «Verificar» de GodMode9: las huellas de la cabecera del programa, de
+ * cada archivo del ExeFS, de los cuatro niveles de la RomFS, del contenido entero contra el TMD, y que el ticket, el
+ * TMD y el programa digan la misma app y versión. Las firmas no (el instalador va sin firma, como cualquier CIA
+ * casero). Si algo no cuadra, err dice qué parte y devuelve -1 */
+static u16 be16(const u8 *b) { return (u16)(b[0] << 8 | b[1]); }
+static u32 be32(const u8 *b) { return (u32)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]; }
+static u64 be64(const u8 *b) { return (u64)be32(b) << 32 | be32(b + 4); }
+static u64 le64(const u8 *b) { return le32(b) | (u64)le32(b + 4) << 32; }
+static u32 sig_skip(u32 type) // la firma y su relleno, delante del ticket o del TMD
+{
+	switch (type) {
+	case 0x10000: case 0x10003: return 0x240;
+	case 0x10001: case 0x10004: return 0x140;
+	case 0x10002: case 0x10005: return 0x80;
+	default: return 0;
+	}
+}
+
+static int cb_verify(const char *path, u64 tid, volatile u64 *done, volatile bool *cancel, char *err, size_t en)
+{
+	const char *part = NULL; // qué no cuadra
+	int ret = -1;
+	FS_Archive ar = 0;
+	bool ar_open = false;
+	Handle h = 0;
+	u8 *blk = NULL, *l1 = NULL, *l2 = NULL, *exh = malloc(0x400), *hdr = malloc(MU), *efs = malloc(MU), *rfs = malloc(MU);
+	u8 *tmdb = NULL;
+	if (!exh || !hdr || !efs || !rfs || !(blk = malloc(BLK * 16))) {
+		snprintf(err, en, "%s", _("No hay memoria suficiente"));
+		goto out;
+	}
+	if (R_SUCCEEDED(FSUSER_OpenArchive(&ar, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""))))
+		ar_open = true;
+	if (!ar_open || R_FAILED(FSUSER_OpenFile(&h, ar, fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0))) {
+		h = 0;
+		snprintf(err, en, "%s", _("No se pudo verificar lo escrito en la tarjeta SD"));
+		goto out;
+	}
+	u64 fsize = 0;
+	FSFILE_GetSize(h, &fsize);
+
+	// la cabecera del CIA y dónde va cada parte
+	part = _("cabecera");
+	u8 ch[0x30];
+	if (!rd_at(h, 0, ch, sizeof ch) || le32(ch) != 0x2020)
+		goto bad;
+	u32 cs = le32(ch + 8), ts = le32(ch + 12), tms = le32(ch + 16), mts = le32(ch + 20);
+	u64 csz = le64(ch + 24);
+	u64 o_tik = up(up(0x2020, 64) + cs, 64), o_tmd = up(o_tik + ts, 64), o_con = up(o_tmd + tms, 64);
+	if (tms > 0x10000 || ts > 0x1000 || !csz || o_con + csz + (mts ? up(csz, 64) - csz + mts : 0) > fsize)
+		goto bad;
+	// el ticket: de esta app y esta versión
+	u8 tk[0x300];
+	if (ts < 0x150 || !rd_at(h, o_tik, tk, ts < sizeof tk ? ts : sizeof tk))
+		goto bad;
+	u32 tsk = sig_skip(be32(tk));
+	if (!tsk || tsk + 0xA8 > (ts < sizeof tk ? ts : sizeof tk) || be64(tk + tsk + 0x9C) != tid)
+		goto bad;
+	u16 tver = be16(tk + tsk + 0xA6);
+	// el TMD: su app, su versión, un contenido (el 0) con el tamaño del CIA, y las huellas de su tabla
+	part = "TMD";
+	if (!(tmdb = malloc(tms)) || !rd_at(h, o_tmd, tmdb, tms))
+		goto bad;
+	u32 msk = sig_skip(be32(tmdb));
+	if (!msk || msk + 0xC4 + 64 * 0x24 + 0x30 > tms)
+		goto bad;
+	const u8 *th = tmdb + msk, *cir = th + 0xC4, *cc = cir + 64 * 0x24;
+	u16 ncont = be16(th + 0x9E);
+	u8 x[32];
+	sha(cir, 64 * 0x24, x);
+	if (be64(th + 0x4C) != tid || be16(th + 0x9C) != tver || ncont != 1 || memcmp(x, th + 0xA4, 32) || be16(cir) != 0 ||
+	    be16(cir + 2) != 1 || be16(cc + 4) != 0 || be64(cc + 8) != csz || (be16(cc + 6) & 1))
+		goto bad;
+	sha(cc, 0x30, x);
+	if (memcmp(x, cir + 4, 32))
+		goto bad;
+
+	// el programa (NCCH): la cabecera, la de la app (exheader) y el ExeFS
+	part = _("programa");
+	if (!rd_at(h, o_con, hdr, MU) || memcmp(hdr + 0x100, "NCCH", 4) || (u64)le32(hdr + 0x104) * MU != csz || le64(hdr + 0x118) != tid)
+		goto bad;
+	u32 exh_sz = le32(hdr + 0x180);
+	if (exh_sz) {
+		if (exh_sz != 0x400 || !rd_at(h, o_con + MU, exh, 0x400))
+			goto bad;
+		sha(exh, 0x400, x);
+		if (memcmp(x, hdr + 0x160, 32))
+			goto bad;
+	}
+	u64 e_off = (u64)le32(hdr + 0x1A0) * MU, e_sz = (u64)le32(hdr + 0x1A4) * MU, e_hs = (u64)le32(hdr + 0x1A8) * MU;
+	if (!e_sz || e_off + e_sz > csz || e_hs != MU || !rd_at(h, o_con + e_off, efs, MU))
+		goto bad;
+	sha(efs, MU, x);
+	if (memcmp(x, hdr + 0x1C0, 32))
+		goto bad;
+	for (int i = 0; i < 10; i++) {
+		const u8 *fe = efs + i * 16;
+		if (!fe[0])
+			continue;
+		u64 fo = MU + (u64)le32(fe + 8), fz = le32(fe + 12);
+		if (fo + fz > e_sz)
+			goto bad;
+		Sha256 s;
+		sha256_init(&s);
+		for (u64 at = 0; at < fz;) {
+			if (*cancel)
+				goto out;
+			u32 n = (u32)(fz - at < BLK * 16 ? fz - at : BLK * 16);
+			if (!rd_at(h, o_con + e_off + fo + at, blk, n))
+				goto bad;
+			sha256_update(&s, blk, n);
+			at += n;
+		}
+		sha256_final(&s, x);
+		if (memcmp(x, efs + 0xC0 + (9 - i) * 32, 32))
+			goto bad;
+	}
+
+	// los datos (RomFS): su cabecera, el hash maestro, el nivel 1 y el nivel 2 (el 3 va en la pasada de abajo)
+	part = _("datos");
+	u64 r_off = (u64)le32(hdr + 0x1B0) * MU, r_sz = (u64)le32(hdr + 0x1B4) * MU, l3_at = 0, l3_sz = 0, n3 = 0;
+	if (r_sz) {
+		if (r_off + r_sz > csz || (u64)le32(hdr + 0x1B8) * MU != MU || !rd_at(h, o_con + r_off, rfs, MU))
+			goto bad;
+		sha(rfs, MU, x);
+		if (memcmp(x, hdr + 0x1E0, 32) || memcmp(rfs, "IVFC", 4) || le32(rfs + 4) != 0x10000)
+			goto bad;
+		u32 ms = le32(rfs + 8);
+		u64 ls[3];
+		for (int i = 0; i < 3; i++) {
+			ls[i] = le64(rfs + 0x14 + i * 24);
+			if (le32(rfs + 0x1C + i * 24) != 12) // (bloques de 4 KB, como los arma esta app)
+				goto bad;
+		}
+		u64 n1 = up(ls[0], BLK) / BLK, n2 = up(ls[1], BLK) / BLK;
+		n3 = up(ls[2], BLK) / BLK;
+		u64 p3 = up(0x60 + ms, BLK), p1 = up(p3 + ls[2], BLK), p2 = up(p1 + ls[0], BLK);
+		if (0x60 + ms > MU || ms != n1 * 32 || ls[0] != n2 * 32 || ls[1] != n3 * 32 || p2 + n2 * BLK > r_sz)
+			goto bad;
+		if (!(l1 = malloc(n1 * BLK)) || !(l2 = malloc(n2 * BLK)) || !rd_at(h, o_con + r_off + p1, l1, (u32)(n1 * BLK)) ||
+		    !rd_at(h, o_con + r_off + p2, l2, (u32)(n2 * BLK)))
+			goto bad;
+		for (u64 b = 0; b < n1; b++) {
+			sha(l1 + b * BLK, BLK, x);
+			if (memcmp(x, rfs + 0x60 + b * 32, 32))
+				goto bad;
+		}
+		for (u64 b = 0; b < n2; b++) {
+			sha(l2 + b * BLK, BLK, x);
+			if (memcmp(x, l1 + b * 32, 32))
+				goto bad;
+		}
+		l3_at = r_off + p3, l3_sz = n3 * BLK;
+		if (l3_at % BLK) // (siempre alineado: el bucle de abajo lee de 4 KB en 4 KB desde el principio del contenido)
+			goto bad;
+	}
+
+	// una pasada por el contenido entero: su huella contra el TMD y, de paso, cada bloque del nivel 3 de la RomFS
+	{
+		Sha256 s;
+		sha256_init(&s);
+		for (u64 at = 0; at < csz;) {
+			if (*cancel)
+				goto out;
+			u32 n = (u32)(csz - at < BLK * 16 ? csz - at : BLK * 16);
+			part = _("contenido");
+			if (!rd_at(h, o_con + at, blk, n))
+				goto bad;
+			sha256_update(&s, blk, n);
+			part = _("datos");
+			for (u32 b = 0; b < n; b += BLK) {
+				u64 p = at + b;
+				if (p < l3_at || p >= l3_at + l3_sz)
+					continue;
+				if (b + BLK > n)
+					goto bad;
+				sha(blk + b, BLK, x);
+				if (memcmp(x, l2 + (p - l3_at) / BLK * 32, 32))
+					goto bad;
+			}
+			at += n;
+			*done += n;
+		}
+		sha256_final(&s, x);
+		part = _("contenido");
+		if (memcmp(x, cc + 16, 32))
+			goto bad;
+	}
+	util_log("compartir: CIA de %016llX verificado", (unsigned long long)tid);
+	ret = 0;
+	goto out;
+bad:
+	util_log("compartir: CIA de %016llX NO verificado (%s)", (unsigned long long)tid, part ? part : "?");
+	snprintf(err, en, _("El instalador generado no superó la verificación (%s)."), part ? part : "?");
+out:
+	if (h)
+		FSFILE_Close(h);
+	if (ar_open)
+		FSUSER_CloseArchive(ar);
+	free(blk), free(l1), free(l2), free(exh), free(hdr), free(efs), free(rfs), free(tmdb);
+	return ret;
 }
 
 int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total, volatile bool *cancel, char *err, size_t en)
@@ -350,7 +583,7 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 	u32 fsz[4] = {0};
 	u8 *l2 = NULL, *l1 = NULL, *buf = NULL;
 	Handle rh = 0;
-	Out o = {NULL, done, cancel};
+	Out o = {0};
 	char prod[16] = "CTR-H-SHAR";
 	u16 version = 0;
 	if (!exh || !smdh || !hdr || !exefs_h) {
@@ -426,14 +659,21 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 	// el CIA: cabecera, certificados, ticket, TMD, contenido y metadatos (cada parte alineada a 64)
 	const u64 o_cert = up(0x2020, 64), o_tik = up(o_cert + sizeof CIA_CERTS, 64), o_tmd = up(o_tik + sizeof CIA_TIK, 64),
 	          o_con = up(o_tmd + sizeof CIA_TMD, 64), o_meta = up(o_con + ncch_size, 64);
-	*total = l3 * 2 + ncch_size + exefs_size;
-	char sd[300];
-	snprintf(sd, sizeof sd, "sdmc:%s", path);
-	if (!(o.f = fopen(sd, "w+b"))) {
+	// (escribir la RomFS, leer lo escrito para su huella y la comprobación final, que lo vuelve a leer todo)
+	*total = l3 + exefs_size + ncch_size * 2;
+	if (R_SUCCEEDED(FSUSER_OpenArchive(&o.ar, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""))))
+		o.ar_open = true;
+	FSUSER_DeleteFile(o.ar, fsMakePath(PATH_ASCII, path));
+	if (!o.ar_open || R_FAILED(FSUSER_OpenFile(&o.h, o.ar, fsMakePath(PATH_ASCII, path), FS_OPEN_READ | FS_OPEN_WRITE | FS_OPEN_CREATE, 0))) {
+		o.h = 0;
 		snprintf(err, en, "%s", _("No se pudo crear el archivo en la SD"));
 		goto out;
 	}
-	setvbuf(o.f, NULL, _IOFBF, 64 * 1024);
+	// lo que va antes del contenido (cabecera, certificados, ticket y TMD, con sus rellenos): ceros, y luego lo suyo
+	if (!zero_at(&o, 0, o_con)) {
+		snprintf(err, en, "%s", _("No se pudo escribir en la SD. Comprueba el espacio disponible."));
+		goto out;
+	}
 	buf = malloc(BLK * 16);
 	if (!buf) {
 		snprintf(err, en, "%s", _("No hay memoria suficiente"));
@@ -458,7 +698,7 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 			memset(buf + want, 0, up(want, BLK) - want);
 			for (u32 b = 0; b < up(want, BLK); b += BLK)
 				sha(buf + b, BLK, l2 + (off + b) / BLK * 32);
-			if (!wr_at(&o, o_con + romfs_off + p3 + off, buf, want)) {
+			if (!wr_at(&o, o_con + romfs_off + p3 + off, buf, up(want, BLK))) { // (el último bloque, con sus ceros)
 				snprintf(err, en, "%s", _("No se pudo escribir en la SD. Comprueba el espacio disponible."));
 				goto out;
 			}
@@ -484,16 +724,13 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 			wle32(rfs_hdr + 0x1C + i * 24, 12);
 		}
 		wle32(rfs_hdr + 0x54, 0x5C);
-		if (!wr_at(&o, o_con + romfs_off, rfs_hdr, MU) || !wr_at(&o, o_con + romfs_off + p1, l1, l1s) || !wr_at(&o, o_con + romfs_off + p2, l2, l2s)) {
+		if (!zero_at(&o, o_con + romfs_off, o_con + romfs_off + p3) || !wr_at(&o, o_con + romfs_off, rfs_hdr, MU) ||
+		    !wr_at(&o, o_con + romfs_off + p1, l1, up(l1s, BLK)) || !wr_at(&o, o_con + romfs_off + p2, l2, up(l2s, BLK))) {
 			snprintf(err, en, "%s", _("No se pudo escribir en la SD. Comprueba el espacio disponible."));
 			goto out;
 		}
-		// relleno hasta el final de la RomFS
-		static const u8 z[16] = {0};
-		if (fseek(o.f, (long)(o_con + romfs_off + romfs_size - sizeof z), SEEK_SET) || fwrite(z, 1, sizeof z, o.f) != sizeof z)
-			goto out;
 	}
-	// ExeFS
+	// ExeFS (cada archivo con su relleno a ceros) y, si hay RomFS, ceros hasta ella
 	if (!wr_at(&o, o_con + exefs_off, exefs_h, MU))
 		goto out;
 	{
@@ -501,14 +738,12 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 		for (int i = 0; i < 4; i++) {
 			if (!file[i])
 				continue;
-			if (!wr_at(&o, at, file[i], fsz[i]))
+			if (!wr_at(&o, at, file[i], fsz[i]) || !zero_at(&o, at + fsz[i], at + up(fsz[i], MU)))
 				goto out;
 			*done += fsz[i];
 			at += up(fsz[i], MU);
 		}
-		static const u8 z[MU] = {0};
-		u64 end = o_con + exefs_off + exefs_size, cur = (u64)ftell(o.f);
-		if (end > cur && fwrite(z, 1, end - cur, o.f) != end - cur)
+		if (rh && !zero_at(&o, o_con + exefs_off + exefs_size, o_con + romfs_off))
 			goto out;
 	}
 	// cabecera NCCH (sin cifrar) y la del programa
@@ -539,21 +774,19 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 	// el hash del contenido entero (se vuelve a leer lo escrito)
 	u8 chash[32];
 	{
-		fflush(o.f);
+		FSFILE_Flush(o.h);
 		Sha256 s;
 		sha256_init(&s);
-		if (fseek(o.f, (long)o_con, SEEK_SET))
-			goto out;
-		for (u64 left = ncch_size; left;) {
+		for (u64 at = o_con, left = ncch_size; left;) {
 			if (*cancel)
 				goto out;
-			size_t want = left < BLK * 16 ? (size_t)left : BLK * 16;
-			if (fread(buf, 1, want, o.f) != want) {
-				snprintf(err, en, "%s", _("No se pudo leer lo escrito en la SD"));
+			u32 want = left < BLK * 16 ? (u32)left : BLK * 16;
+			if (!rd_at(o.h, at, buf, want)) {
+				snprintf(err, en, "%s", _("No se pudo verificar lo escrito en la tarjeta SD"));
 				goto out;
 			}
 			sha256_update(&s, buf, want);
-			left -= want;
+			left -= want, at += want;
 			*done += want;
 		}
 		sha256_final(&s, chash);
@@ -597,21 +830,24 @@ int cb_build(u64 tid, const char *path, volatile u64 *done, volatile u64 *total,
 	wle64(ch + 24, ncch_size);
 	ch[0x20] = 0x80; // contenido 0
 	bool ok = wr_at(&o, 0, ch, sizeof ch) && wr_at(&o, o_cert, CIA_CERTS, sizeof CIA_CERTS) && wr_at(&o, o_tik, tik, sizeof tik) &&
-	          wr_at(&o, o_tmd, tmd, sizeof tmd) && wr_at(&o, o_meta, meta, 0x3AC0);
+	          wr_at(&o, o_tmd, tmd, sizeof tmd) && zero_at(&o, o_con + ncch_size, o_meta) && wr_at(&o, o_meta, meta, 0x3AC0);
 	free(meta);
-	if (!ok || fflush(o.f)) {
+	if (!ok || R_FAILED(FSFILE_Flush(o.h))) {
 		snprintf(err, en, "%s", _("No se pudo escribir en la SD. Comprueba el espacio disponible."));
 		goto out;
 	}
-	*done = *total;
-	ret = 0;
 	util_log("compartir: CIA de %016llX armado (%llu bytes, RomFS %llu)", (unsigned long long)tid, (unsigned long long)(o_meta + 0x3AC0),
 	         (unsigned long long)l3);
+	// y antes de darlo por bueno, se comprueba entero, como «Verificar» de GodMode9: si algo no cuadra, no se envía
+	out_close(&o);
+	if (cb_verify(path, tid, done, cancel, err, en) != 0)
+		goto out;
+	*done = *total;
+	ret = 0;
 out:
 	if (rh)
 		FSFILE_Close(rh);
-	if (o.f)
-		fclose(o.f);
+	out_close(&o);
 	if (ret) {
 		if (!err[0] && *cancel)
 			snprintf(err, en, "%s", _("Operación cancelada"));
@@ -619,7 +855,7 @@ out:
 			snprintf(err, en, "%s", _("No se pudo escribir en la SD. Comprueba el espacio disponible."));
 		char sd2[300];
 		snprintf(sd2, sizeof sd2, "sdmc:%s", path);
-		remove(sd2);
+		remove(sd2); // (ya cerrado)
 		util_log("compartir: no se pudo armar el CIA de %016llX: %s", (unsigned long long)tid, err);
 	}
 	for (int i = 0; i < 4; i++)

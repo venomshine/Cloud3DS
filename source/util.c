@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -55,6 +55,31 @@ void util_fmt_today(char *out, size_t n)
 	struct tm t;
 	gmtime_r(&now, &t); /* el reloj de la 3DS ya está en hora local */
 	fmt_date(out, n, &t);
+}
+
+// la fecha entera, como en la pantalla de bloqueo: «miércoles, 16 de diciembre»
+void util_fmt_today_long(char *out, size_t n)
+{
+	static const char *const D_ES[] = {"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"};
+	static const char *const D_EN[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+	static const char *const M_ES[] = {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+	                                   "septiembre", "octubre", "noviembre", "diciembre"};
+	static const char *const M_EN[] = {"January", "February", "March", "April", "May", "June", "July", "August",
+	                                   "September", "October", "November", "December"};
+	time_t now = time(NULL);
+	struct tm t;
+	gmtime_r(&now, &t);
+	switch (g_lang) {
+	case LANG_EN:
+		snprintf(out, n, "%s, %s %d", D_EN[t.tm_wday], M_EN[t.tm_mon], t.tm_mday);
+		break;
+	case LANG_JA:
+		snprintf(out, n, "%d月%d日 %s曜日", t.tm_mon + 1, t.tm_mday, WD_JA[t.tm_wday]);
+		break;
+	default:
+		snprintf(out, n, "%s, %d de %s", D_ES[t.tm_wday], t.tm_mday, M_ES[t.tm_mon]);
+		break;
+	}
 }
 
 void util_fmt_now(char *out, size_t n)
@@ -153,6 +178,15 @@ void util_battery_exit(void)
 	s_mcu = false;
 }
 
+bool util_mcu(void)
+{
+	if (!s_bat_init)
+		util_battery_init();
+	return s_mcu;
+}
+
+volatile bool g_ptm_busy;
+
 int util_battery(bool *charging)
 {
 	static u64 last;
@@ -161,7 +195,7 @@ int util_battery(bool *charging)
 	u64 now = util_ms();
 	if (!s_bat_init)
 		util_battery_init();
-	if (pct < 0 || now - last > 5000) {
+	if ((pct < 0 || now - last > 5000) && !g_ptm_busy) { // (mientras se lee el registro de juego, ptm no contesta)
 		last = now;
 		u8 v = 0, c = 0;
 		if (s_mcu && R_SUCCEEDED(MCUHWC_GetBatteryLevel(&v)) && v <= 100)

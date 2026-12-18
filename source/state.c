@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -15,6 +15,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 
 AppState G;
 static LightLock lock;
@@ -26,9 +28,12 @@ void state_init(void)
 	memset(&G, 0, sizeof G);
 	G.protect_sys = true;
 	G.mdns = G.fbi_remote = G.shots_live = true;
-	util_strlcpy(G.net_name, "cloud3ds", sizeof G.net_name);
+	util_strlcpy(G.net_name, "i3ds", sizeof G.net_name);
 	G.wifi = -1;
 	G.upd_auto = true;
+	G.mu_lid = true;
+	G.nw_home = G.upd_6h = true;
+	G.nw_mask = 1 | 2 | 8; /* versión nueva, descargas y solicitudes (NW_UPD | NW_DL | NW_REQ) */
 	G.f_sysapart = G.f_pin = true;
 	pin_regen();
 }
@@ -262,6 +267,17 @@ void event_add(EventKind k, const char *name, const char *device, u64 size)
 	G.dirty_cfg = true;
 }
 
+void event_set_path(const char *path)
+{
+	if (!G.hist_n || !path)
+		return;
+	if (!strncmp(path, "sdmc:", 5))
+		path += 5;
+	util_strlcpy(G.hist[G.hist_head].path, path, sizeof G.hist[G.hist_head].path);
+	G.rev++; // (que la pantalla lo vea aunque ya copiara el aviso sin su ruta)
+	G.dirty_cfg = true;
+}
+
 const Event *event_at(int i)
 {
 	if (i < 0 || i >= G.hist_n)
@@ -312,9 +328,71 @@ static bool jbool(cJSON *o, const char *k, bool def)
 	return cJSON_IsBool(v) ? cJSON_IsTrue(v) : def;
 }
 
+/* la carpeta de datos se llamaba i3DS: la primera vez, lo que tenga pasa a i3DS. Primero de una vez (cambiarle
+ * el nombre); si no se puede, cosa a cosa. Nunca se pisa lo que ya haya en la nueva (si existen las dos, eso se
+ * queda en la vieja, intacto) ni se mueve un .3dsx (puede ser la propia app, abierta desde ahí). Lo que no se pudo
+ * mover se queda donde estaba, sin perderse, y se vuelve a intentar la próxima vez */
+static bool keep_in_old(const char *n)
+{
+	size_t l = strlen(n);
+	return l > 5 && (!strcasecmp(n + l - 5, ".3dsx") || !strcasecmp(n + l - 5, ".smdh"));
+}
+
+static void data_migrate(void)
+{
+	struct stat st;
+	if (stat(APP_DIR_OLD, &st) != 0 || !S_ISDIR(st.st_mode))
+		return;
+	DIR *d = opendir(APP_DIR_OLD);
+	if (!d)
+		return;
+	char (*names)[256] = NULL;
+	int n = 0, cap = 0;
+	bool self = false;
+	for (struct dirent *e; (e = readdir(d));) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		if (keep_in_old(e->d_name)) {
+			self = true;
+			continue;
+		}
+		if (n == cap) {
+			int nc = cap ? cap * 2 : 32;
+			char(*nn)[256] = realloc(names, nc * sizeof *nn);
+			if (!nn)
+				break;
+			names = nn, cap = nc;
+		}
+		util_strlcpy(names[n++], e->d_name, sizeof names[0]);
+	}
+	closedir(d); // (se mueve después: cambiar cosas mientras se lee la carpeta no es seguro)
+	bool whole = !self && stat(APP_DIR, &st) != 0 && rename(APP_DIR_OLD, APP_DIR) == 0;
+	int moved = 0, kept = 0;
+	if (!whole) {
+		mkdir(APP_DIR, 0777);
+		for (int i = 0; i < n; i++) {
+			char a[300], b[300];
+			snprintf(a, sizeof a, APP_DIR_OLD "/%s", names[i]);
+			snprintf(b, sizeof b, APP_DIR "/%s", names[i]);
+			if (stat(b, &st) != 0 && rename(a, b) == 0)
+				moved++;
+			else
+				kept++;
+		}
+		if (!kept && !self)
+			rmdir(APP_DIR_OLD); // (vacía: ya no hace falta)
+	}
+	free(names);
+	if (whole)
+		util_log("datos: " APP_DIR_OLD " ahora es " APP_DIR);
+	else if (moved || kept)
+		util_log("datos: %d cosas pasadas a " APP_DIR ", %d se quedan en " APP_DIR_OLD "%s", moved, kept, self ? " (con el .3dsx)" : "");
+}
+
 void config_load(void)
 {
 	mkdir("sdmc:/3ds", 0777);
+	data_migrate();
 	mkdir(APP_DIR, 0777);
 	char *txt = read_file(CONFIG_PATH);
 	if (!txt)
@@ -325,16 +403,33 @@ void config_load(void)
 		return;
 	G.lang = (int)jnum(r, "lang", 0);
 	G.light = jbool(r, "light", false);
+	G.icon_style = (int)jnum(r, "icon_style", 0);
+	if (G.icon_style < 0 || G.icon_style > 3)
+		G.icon_style = 0;
+	G.a11y_text = (int)jnum(r, "a11y_text", 0);
+	if (G.a11y_text < 0 || G.a11y_text > 2)
+		G.a11y_text = 0;
+	G.a11y_bold = jbool(r, "a11y_bold", false);
+	G.a11y_contrast = jbool(r, "a11y_contrast", false);
+	G.a11y_motion = jbool(r, "a11y_motion", false);
+	G.a11y_shapes = jbool(r, "a11y_shapes", false);
+	G.a11y_sounds = jbool(r, "a11y_sounds", true);
 	G.readonly = jbool(r, "readonly", false);
 	G.protect_sys = jbool(r, "protect_sys", true);
 	G.mdns = jbool(r, "mdns", true);
 	G.fbi_remote = jbool(r, "fbi_remote", true);
 	G.shots_live = jbool(r, "shots_live", true);
-	if (jstr(r, "net_name")[0] && remote_name_ok(jstr(r, "net_name")))
+	if (jstr(r, "net_name")[0] && remote_name_ok(jstr(r, "net_name")) && strcmp(jstr(r, "net_name"), "cloud3ds")) // (el de antes, sin cambiar: el nuevo)
 		util_strlcpy(G.net_name, jstr(r, "net_name"), sizeof G.net_name);
 	G.qr_min = jbool(r, "qr_min", false);
 	G.srv_off = jbool(r, "srv_off", false);
 	G.upd_auto = jbool(r, "upd_auto", true);
+	G.mu_lid = jbool(r, "mu_lid", true);
+	G.cc_hide = (u16)jnum(r, "cc_hide", 0);
+	G.nw_home = jbool(r, "nw_home", true);
+	G.nw_mask = (u8)jnum(r, "nw_mask", 1 | 2 | 8);
+	G.upd_6h = jbool(r, "upd_6h", true);
+	util_strlcpy(G.nw_ver, jstr(r, "nw_ver"), sizeof G.nw_ver);
 	G.f_sort = (u8)jnum(r, "f_sort", 0) % 4;
 	G.f_desc = jbool(r, "f_desc", false);
 	G.f_group = (u8)jnum(r, "f_group", 0) % 5;
@@ -386,6 +481,7 @@ void config_load(void)
 	{
 		event_add((EventKind)jnum(e, "k", 0), jstr(e, "n"), jstr(e, "d"), (u64)jnum(e, "s", 0));
 		G.hist[G.hist_head].when = (u64)jnum(e, "t", 0);
+		util_strlcpy(G.hist[G.hist_head].path, jstr(e, "p"), sizeof G.hist[G.hist_head].path);
 	}
 	G.dirty_cfg = !keep; /* config antigua sin PIN: se guarda el de ahora */
 	cJSON_Delete(r);
@@ -397,6 +493,13 @@ void config_save(void)
 	cJSON_AddNumberToObject(r, "version", 1);
 	cJSON_AddNumberToObject(r, "lang", G.lang);
 	cJSON_AddBoolToObject(r, "light", G.light);
+	cJSON_AddNumberToObject(r, "icon_style", G.icon_style);
+	cJSON_AddNumberToObject(r, "a11y_text", G.a11y_text);
+	cJSON_AddBoolToObject(r, "a11y_bold", G.a11y_bold);
+	cJSON_AddBoolToObject(r, "a11y_contrast", G.a11y_contrast);
+	cJSON_AddBoolToObject(r, "a11y_motion", G.a11y_motion);
+	cJSON_AddBoolToObject(r, "a11y_shapes", G.a11y_shapes);
+	cJSON_AddBoolToObject(r, "a11y_sounds", G.a11y_sounds);
 	cJSON_AddBoolToObject(r, "readonly", G.readonly);
 	cJSON_AddBoolToObject(r, "protect_sys", G.protect_sys);
 	cJSON_AddBoolToObject(r, "mdns", G.mdns);
@@ -406,6 +509,12 @@ void config_save(void)
 	cJSON_AddBoolToObject(r, "qr_min", G.qr_min);
 	cJSON_AddBoolToObject(r, "srv_off", G.srv_off);
 	cJSON_AddBoolToObject(r, "upd_auto", G.upd_auto);
+	cJSON_AddBoolToObject(r, "mu_lid", G.mu_lid);
+	cJSON_AddNumberToObject(r, "cc_hide", G.cc_hide);
+	cJSON_AddBoolToObject(r, "nw_home", G.nw_home);
+	cJSON_AddNumberToObject(r, "nw_mask", G.nw_mask);
+	cJSON_AddBoolToObject(r, "upd_6h", G.upd_6h);
+	cJSON_AddStringToObject(r, "nw_ver", G.nw_ver);
 	cJSON_AddNumberToObject(r, "f_sort", G.f_sort);
 	cJSON_AddBoolToObject(r, "f_desc", G.f_desc);
 	cJSON_AddNumberToObject(r, "f_group", G.f_group);
@@ -447,6 +556,8 @@ void config_save(void)
 		cJSON_AddNumberToObject(o, "s", (double)e->size);
 		cJSON_AddStringToObject(o, "n", e->name);
 		cJSON_AddStringToObject(o, "d", e->device);
+		if (e->path[0])
+			cJSON_AddStringToObject(o, "p", e->path);
 		cJSON_AddItemToArray(hist, o);
 	}
 	char *txt = cJSON_PrintUnformatted(r);

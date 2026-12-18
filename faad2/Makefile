@@ -15,7 +15,9 @@ OBJS    = $(patsubst $(SRC)/libfaad/%.c,build/%.o,$(wildcard $(SRC)/libfaad/*.c)
 lib/libfaad.a: $(SRC)/.ok
 	@$(MAKE) --no-print-directory objs
 	@mkdir -p lib include
-	$(AR) rcs $@ $(patsubst $(SRC)/libfaad/%.c,build/%.o,$(wildcard $(SRC)/libfaad/*.c))
+	@# (con el glob de la shell: el $(wildcard) de make no ve los .c si el clon se hizo en esta misma ejecución)
+	rm -f $@
+	$(AR) rcs $@ build/*.o
 	cp $(SRC)/include/neaacdec.h include/
 
 objs: $(OBJS)

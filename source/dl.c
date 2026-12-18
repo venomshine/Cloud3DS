@@ -1,10 +1,11 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
+#include "hist.h"
 #include "dl.h"
 #include "cJSON.h"
 #include "digest.h"
@@ -17,6 +18,8 @@
 
 #include <ctype.h>
 #include <curl/curl.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/ssl_ciphersuites.h>
 #include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,11 +28,11 @@
 #include <unistd.h>
 
 #ifdef TEST_CA_SD /* solo en compilaciones de prueba (make TEST_CA=1): raíces de la SD, para probar tras un proxy */
-#define CA_BUNDLE "sdmc:/3ds/Cloud3DS/test_ca.pem"
+#define CA_BUNDLE "sdmc:/3ds/i3DS/test_ca.pem"
 #else
 #define CA_BUNDLE "romfs:/certs/cacert.pem"
 #endif
-#define UA "Cloud3DS/" APP_VERSION " (Nintendo 3DS)"
+#define UA "i3DS/" APP_VERSION " (Nintendo 3DS)"
 /* el navegador se presenta como un navegador (y elige móvil o escritorio) y quiere saber a dónde
  * acabó la petición tras las redirecciones: por hilo, para no mezclarse con las descargas */
 static __thread const char *t_ua;
@@ -255,6 +258,16 @@ int dl_active(void)
 	return k;
 }
 
+int dl_running(void)
+{
+	int k = 0;
+	lock();
+	for (int i = 0; i < D.n; i++)
+		k += D.it[i].st == DL_RUN;
+	unlock();
+	return k;
+}
+
 void dl_cancel_current(void)
 {
 	lock();
@@ -278,7 +291,7 @@ int dl_op(u32 id, int op)
 			else if (it->st == DL_RUN && D.cur == id)
 				D.pause = true;
 			else if (it->st == DL_QUEUED)
-				it->st = DL_PAUSED;
+				it->st = DL_PAUSED, it->retry_at = 0;
 			break;
 		case DL_INSECURE: // solo tras un error de certificado, y solo esta descarga
 			if (it->st == DL_FAIL && !strcmp(it->err, "tls")) {
@@ -288,9 +301,10 @@ int dl_op(u32 id, int op)
 			}
 			break;
 		case DL_RESUME:
-			if (it->st == DL_PAUSED || it->st == DL_FAIL) {
+			if (it->st == DL_PAUSED || it->st == DL_FAIL || (it->st == DL_QUEUED && it->retry_at)) {
 				it->st = DL_QUEUED;
 				it->err[0] = 0;
+				it->tries = 0, it->retry_at = 0; // (pedida a mano: ya, y con sus reintentos de nuevo)
 			}
 			break;
 		case DL_CANCEL:
@@ -746,9 +760,10 @@ static int sockopt_cb(void *u, curl_socket_t fd, curlsocktype purpose)
 		return CURL_SOCKOPT_OK; // mDNS y el navegador tienen los suyos)
 	// 48 KB, como 3dsDL: con 256 KB no quedaba sitio en el búfer de soc:U y la conexión no llegaba a recibir nada (en la
 	// consola, «SSL connection timeout» a los 60 s en todas las descargas; en el emulador no pasaba)
-	int sz = 48 * 1024;
-	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
-	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+	// (64 KB no: con 65536, uno más que la ventana de TCP sin escalado, la consola bajó a 85 KB/s en total)
+	int rcv = 48 * 1024, snd = 48 * 1024;
+	setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &snd, sizeof snd);
 	return CURL_SOCKOPT_OK;
 }
 
@@ -781,8 +796,39 @@ static void sh_init(void)
 	curl_share_setopt(SH, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
 }
 
+/* el cifrado de TLS, en la CPU de la 3DS: sin instrucciones de AES, ChaCha20-Poly1305 descifra bastante más rápido que
+ * AES-GCM, y en una descarga por HTTPS es la CPU la que pone el límite. Se ofrece primero (si el mbedTLS lo trae) y
+ * detrás van las de siempre, en su orden: el servidor que no la tenga elige otra como antes */
+static int FAST_SUITES[96];
+static void suites_init(void)
+{
+	static const int pref[] = {MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256};
+	int n = 0;
+	for (size_t i = 0; i < sizeof pref / sizeof *pref; i++)
+		if (mbedtls_ssl_ciphersuite_from_id(pref[i]))
+			FAST_SUITES[n++] = pref[i];
+	if (!n) { // (sin ChaCha en este mbedTLS: se deja todo como viene)
+		FAST_SUITES[0] = 0;
+		return;
+	}
+	const int *def = mbedtls_ssl_list_ciphersuites();
+	for (int i = 0; def && def[i] && n < (int)(sizeof FAST_SUITES / sizeof *FAST_SUITES) - 1; i++)
+		if (def[i] != pref[0] && def[i] != pref[1])
+			FAST_SUITES[n++] = def[i];
+	FAST_SUITES[n] = 0;
+	util_log("dl: TLS con ChaCha20-Poly1305 primero (%d cifrados)", n);
+}
+static CURLcode ssl_ctx_cb(CURL *c, void *conf, void *u)
+{
+	(void)c, (void)u;
+	if (FAST_SUITES[0])
+		mbedtls_ssl_conf_ciphersuites((mbedtls_ssl_config *)conf, FAST_SUITES);
+	return CURLE_OK;
+}
+
 static void common_opts(CURL *c, char *eb)
 {
+	(void)ssl_ctx_cb; // (los cifrados, en el orden de mbedTLS, como 3dsDL: forzar ChaCha20 primero no ayudaba)
 	curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, sockopt_cb);
 	curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
 	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
@@ -797,7 +843,8 @@ static void common_opts(CURL *c, char *eb)
 	curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 64L);
 	curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-	curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 256L * 1024);
+	curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 128L * 1024); // (como 3dsDL)
+	curl_easy_setopt(c, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
 	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L); // (cada segundo, aunque no llegue nada: se corta si se dejó)
 	curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, stop_cb);
 }
@@ -976,9 +1023,12 @@ typedef struct {
 	char cd_name[256]; /* de Content-Disposition */
 	int xid;
 	u64 t_last, d_last, speed;
+	u64 t_log, d_log;  /* el registro: cada 5 s, lo que llegó (para ver los parones) */
 	bool no_space;
+	bool too_big;      /* 4 GB o más: no cabe en un archivo de la SD (FAT32) */
 	/* instalar mientras baja: primero se juntan los primeros KB para saber qué CIA es */
 	int smode;         /* SM_* */
+	bool autoins;      /* CIA pedido desde la consola, bajado en varias conexiones a la SD: se instala solo y se borra */
 	u8 *hb;
 	size_t hn;
 	InsStream *is;
@@ -987,7 +1037,28 @@ typedef struct {
 	bool blocked;      /* un título del sistema: ni se instala ni se guarda */
 	u64 t0;            /* cuándo empezó (para la velocidad media del registro) */
 	int conns;         /* conexiones a la vez (1, o más si se partió) */
+	u8 *wb;            /* con una conexión, lo que llega se junta aquí y va a la SD (o a AM) en bloques de 256 KB, como 3dsDL */
+	size_t wn;
+	u64 wpos;          /* en qué punto del archivo va wb[0] */
+	struct SdW *sw;    /* con una conexión a la SD: el hilo que escribe, para que la red no espere a la tarjeta */
 } Job;
+
+/* en el registro (net.log), cada 5 s: cuánto llegó en ese rato, para ver si la velocidad va a tirones */
+static void dl_log_rate(Job *j, u64 now, u64 done, int conns)
+{
+	if (!j->t_log) {
+		j->t_log = now, j->d_log = done;
+		return;
+	}
+	if (now - j->t_log < 5000)
+		return;
+	u64 dd = done > j->d_log ? done - j->d_log : 0;
+	util_log("dl: %llu KB en %llu ms (%llu KB/s), mostrado %llu KB/s, %d conexiones, %llu de %llu KB", (unsigned long long)(dd / 1024),
+	         (unsigned long long)(now - j->t_log), (unsigned long long)(dd * 1000 / (now - j->t_log) / 1024),
+	         (unsigned long long)(j->speed / 1024), conns, (unsigned long long)(done / 1024),
+	         (unsigned long long)(j->snap ? j->snap->total / 1024 : 0));
+	j->t_log = now, j->d_log = done;
+}
 
 enum { SM_FILE, SM_PROBE, SM_STREAM };
 #define SM_HEAD_MAX (128 * 1024)
@@ -1043,18 +1114,15 @@ static size_t head_cb(char *d, size_t s, size_t m, void *u)
 }
 
 static size_t file_write(Job *j, const char *d, size_t k);
+static size_t job_store(Job *j, const char *d, size_t k);
 static void dl_mark(u32 id, bool installing);
 
 static size_t body_cb(char *d, size_t s, size_t m, void *u)
 {
 	Job *j = u;
 	size_t k = s * m;
-	if (j->smode == SM_STREAM) {
-		if (!ins_stream_write(j->is, d, k, j->serr, sizeof j->serr))
-			return 0;
-		j->sdone += k;
-		return k;
-	}
+	if (j->smode == SM_STREAM)
+		return job_store(j, d, k);
 	if (j->smode == SM_PROBE) {
 		u8 *nb = realloc(j->hb, j->hn + k);
 		if (!nb)
@@ -1078,8 +1146,12 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
 			j->blocked = true;
 			return 0;
 		}
-		// no es un CIA o ahora no se puede (otra instalación, Cloud3DS…): se guarda y se ofrece al terminar
+		// no es un CIA o ahora no se puede (otra instalación, i3DS…): se guarda y se ofrece al terminar
 		j->smode = SM_FILE;
+		if (j->snap->total > DL_MAX_FILE) { // (y no cabe en un archivo de la SD)
+			j->too_big = true;
+			return 0;
+		}
 		size_t hn = j->hn;
 		u8 *hb = j->hb;
 		j->hb = NULL, j->hn = 0;
@@ -1090,6 +1162,163 @@ static size_t body_cb(char *d, size_t s, size_t m, void *u)
 	return file_write(j, d, k);
 }
 
+/* el motor de 3dsDL (download_engine.cpp: store y flush), igual: lo que llega se junta en un búfer propio de 256 KB y,
+ * cuando se llena, va de una vez a su sitio del archivo (fseeko y fwrite, sin el búfer de stdio) o a AM */
+#define DL_FILE_BUF (256 * 1024) /* (FileBufferSize de 3dsDL) */
+
+/* con una conexión, a la SD: la red no espera a la tarjeta. Lo que llega se junta en bloques de 256 KB (como 3dsDL) y
+ * cada bloque lleno pasa a una cola de SDW_N que escribe otro hilo; solo si la cola se llena (la SD va más lenta que la
+ * red durante más de un par de segundos) la conexión espera. Antes, cada parón de la SD (de 0,7 a casi 3 s en un CIA
+ * de 3 GB) paraba también la descarga. Al empezar, el hilo reserva el archivo entero, para que no se trocee */
+#define SDW_N 8
+typedef struct SdW {
+	Thread th;
+	LightLock lk;
+	CondVar cv;
+	u8 *buf[SDW_N];
+	size_t n[SDW_N];
+	u64 off[SDW_N];
+	int head, cnt;    /* los bloques en cola: de head, cnt seguidos (el de head, mientras se escribe, sigue contando) */
+	bool quit, err;
+	FILE *f;
+	u64 total, end;   /* el tamaño a reservar; hasta dónde se ha escrito de verdad */
+} SdW;
+
+static void sdw_thread(void *a)
+{
+	SdW *w = a;
+	if (w->total) {
+		u64 t0 = util_ms();
+		ftruncate(fileno(w->f), (off_t)w->total);
+		u64 ms = util_ms() - t0;
+		if (ms >= 200)
+			util_log("dl: reservar %llu KB en la SD tardó %llu ms (mientras ya bajaba)", (unsigned long long)(w->total >> 10), (unsigned long long)ms);
+	}
+	LightLock_Lock(&w->lk);
+	for (;;) {
+		while (!w->cnt && !w->quit)
+			CondVar_Wait(&w->cv, &w->lk);
+		if (!w->cnt)
+			break;
+		int h = w->head;
+		LightLock_Unlock(&w->lk);
+		u64 t0 = util_ms();
+		bool ok = !w->err && fseeko(w->f, (off_t)w->off[h], SEEK_SET) == 0 && fwrite(w->buf[h], 1, w->n[h], w->f) == w->n[h];
+		u64 ms = util_ms() - t0;
+		if (ms >= 500)
+			util_log("dl: escribir en la SD tardó %llu ms (la descarga sigue)", (unsigned long long)ms);
+		LightLock_Lock(&w->lk);
+		if (!ok)
+			w->err = true;
+		else if (w->off[h] + w->n[h] > w->end)
+			w->end = w->off[h] + w->n[h];
+		w->head = (h + 1) % SDW_N, w->cnt--;
+		CondVar_Broadcast(&w->cv);
+	}
+	LightLock_Unlock(&w->lk);
+}
+
+static s32 sdw_prio(void); /* (la del hilo de la SD de varias conexiones) */
+
+/* el hilo y sus bloques; NULL si no hay memoria (entonces se escribe como antes, en la misma conexión) */
+static SdW *sdw_start(FILE *f, u64 total, u64 from)
+{
+	SdW *w = calloc(1, sizeof *w);
+	if (!w)
+		return NULL;
+	for (int i = 0; i < SDW_N; i++)
+		if (!(w->buf[i] = malloc(DL_FILE_BUF))) {
+			for (int k = 0; k < i; k++)
+				free(w->buf[k]);
+			free(w);
+			return NULL;
+		}
+	LightLock_Init(&w->lk);
+	CondVar_Init(&w->cv);
+	w->f = f, w->total = total, w->end = from; // (al reanudar, lo de antes ya estaba)
+	w->th = threadCreate(sdw_thread, w, 16 * 1024, sdw_prio(), -2, false);
+	if (!w->th) {
+		for (int i = 0; i < SDW_N; i++)
+			free(w->buf[i]);
+		free(w);
+		return NULL;
+	}
+	return w;
+}
+
+/* lo que queda, a la SD; el archivo, recortado a lo escrito (si se cortó a medias, para reanudar desde ahí) */
+static bool sdw_stop(SdW *w)
+{
+	LightLock_Lock(&w->lk);
+	w->quit = true;
+	CondVar_Broadcast(&w->cv);
+	LightLock_Unlock(&w->lk);
+	threadJoin(w->th, U64_MAX);
+	threadFree(w->th);
+	bool ok = !w->err;
+	if (w->total && w->end < w->total)
+		ftruncate(fileno(w->f), (off_t)w->end);
+	for (int i = 0; i < SDW_N; i++)
+		free(w->buf[i]);
+	free(w);
+	return ok;
+}
+
+static bool job_flush(Job *j)
+{
+	if (!j->wn)
+		return true;
+	if (j->sw) { // a la cola del hilo de la SD; se sigue llenando el bloque siguiente en cuanto esté libre
+		SdW *w = j->sw;
+		size_t n = j->wn;
+		j->wn = 0;
+		LightLock_Lock(&w->lk);
+		int t = (w->head + w->cnt) % SDW_N;
+		w->n[t] = n, w->off[t] = j->wpos, w->cnt++;
+		CondVar_Broadcast(&w->cv);
+		while (w->cnt == SDW_N && !w->err) // (la cola llena: la SD va por detrás; se espera a que libere uno)
+			CondVar_Wait(&w->cv, &w->lk);
+		bool ok = !w->err;
+		j->wb = w->buf[(w->head + w->cnt) % SDW_N];
+		LightLock_Unlock(&w->lk);
+		j->wpos += n;
+		return ok;
+	}
+	size_t n = j->wn;
+	j->wn = 0;
+	if (j->smode == SM_STREAM) {
+		if (!ins_stream_write(j->is, j->wb, n, j->serr, sizeof j->serr))
+			return false;
+		j->sdone += n;
+		return true;
+	}
+	if (!j->f)
+		return false;
+	u64 t0 = util_ms();
+	size_t w = fseeko(j->f, (off_t)j->wpos, SEEK_SET) == 0 ? fwrite(j->wb, 1, n, j->f) : 0;
+	if (util_ms() - t0 >= 500) // (en el registro: escribir en la SD tardó)
+		util_log("dl: escribir en la SD tardó %llu ms", (unsigned long long)(util_ms() - t0));
+	if (w != n)
+		return false;
+	j->wpos += n;
+	return true;
+}
+
+static size_t job_store(Job *j, const char *d, size_t k)
+{
+	if (!j->wb && !(j->wb = malloc(DL_FILE_BUF)))
+		return 0;
+	size_t left = k;
+	while (left) {
+		size_t c = DL_FILE_BUF - j->wn < left ? DL_FILE_BUF - j->wn : left;
+		memcpy(j->wb + j->wn, d, c);
+		j->wn += c, d += c, left -= c;
+		if (j->wn == DL_FILE_BUF && !job_flush(j))
+			return 0;
+	}
+	return k;
+}
+
 static size_t file_write(Job *j, const char *d, size_t k)
 {
 	if (!j->f) { // primeros datos: 206 sigue donde se quedó; 200 empieza de cero
@@ -1098,12 +1327,18 @@ static size_t file_write(Job *j, const char *d, size_t k)
 		j->ranged = j->status == 206 && j->base > 0;
 		if (!j->ranged)
 			j->base = 0;
-		j->f = fopen(sp, j->ranged ? "ab" : "wb");
+		j->f = fopen(sp, j->ranged ? "r+b" : "w+b");
 		if (!j->f)
 			return 0;
-		setvbuf(j->f, NULL, _IOFBF, 256 * 1024); // a la SD en bloques grandes
+		setvbuf(j->f, NULL, _IONBF, 0); // (como 3dsDL: ya se escribe en bloques de 256 KB, el de stdio solo añadiría una copia)
+		j->wpos = j->base;
+		u64 tot = j->snap->total > j->base && j->snap->total <= DL_MAX_FILE ? j->snap->total : 0;
+		if (!j->wn && (j->sw = sdw_start(j->f, tot, j->base))) { // (a la SD en otro hilo; el búfer, el primero de su cola)
+			free(j->wb);
+			j->wb = j->sw->buf[0];
+		}
 	}
-	return fwrite(d, 1, k, j->f) == k ? k : 0;
+	return job_store(j, d, k);
 }
 
 static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un)
@@ -1120,6 +1355,10 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 				x->total = total;
 			state_unlock();
 			u64 fr = 0, tot = 0, have = (j->status == 206 ? j->base : 0) + (u64)dn;
+			if (total > DL_MAX_FILE && j->smode == SM_FILE) { // como 3dsDL: se avisa enseguida, no al llegar a los 4 GB
+				j->too_big = true;
+				return 1;
+			}
 			if (fsx_space(&fr, &tot) && fr < total - have + 512 * 1024) {
 				j->no_space = true;
 				return 1;
@@ -1133,10 +1372,11 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 		u64 sp = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
 		j->speed = j->speed ? (j->speed * 3 + sp) / 4 : sp;
 		j->t_last = now, j->d_last = done;
+		dl_log_rate(j, now, done, 1);
 		lock();
 		DlItem *it = find(j->snap->id);
 		if (it) {
-			it->done = done, it->total = j->snap->total, it->speed = j->speed;
+			it->done = done, it->total = j->snap->total, it->speed = j->speed, it->conns = 1;
 			D.rev++;
 		}
 		unlock();
@@ -1145,60 +1385,6 @@ static int prog_cb(void *u, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_of
 		state_unlock();
 	}
 	return D.quit || D.pause || D.cancel;
-}
-
-/* la descarga con httpc: cabeceras como head_cb y el cuerpo por body_cb y prog_cb */
-static int hc_body(Job *j, const char *url0, bool verify, long *code_out, char *eff, size_t en)
-{
-	char url[2048];
-	util_strlcpy(url, url0, sizeof url);
-	httpcContext ctx;
-	u32 code = 0;
-	int e = hc_open(&ctx, url, sizeof url, verify, j->base, NULL, &code);
-	if (e != HC_OK)
-		return e;
-	*code_out = code;
-	j->status = code;
-	util_strlcpy(eff, url, en);
-	char v[512];
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Content-Disposition", v, sizeof v)) && v[0])
-		cd_filename(v, j->cd_name, sizeof j->cd_name);
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Accept-Ranges", v, sizeof v)) && ci_find(v, "bytes"))
-		j->accept_ranges = true;
-	if (R_SUCCEEDED(httpcGetResponseHeader(&ctx, "Content-Range", v, sizeof v)) && v[0])
-		j->accept_ranges = true;
-	if (code >= 400) {
-		httpcCloseContext(&ctx);
-		return HC_HTTP;
-	}
-	u8 *buf = malloc(HC_BUF);
-	if (!buf) {
-		httpcCloseContext(&ctx);
-		return HC_NET;
-	}
-	u32 dl = 0, tot = 0, before;
-	Result r;
-	int out = HC_OK;
-	do {
-		before = dl;
-		r = httpcReceiveDataTimeout(&ctx, buf, HC_BUF, 30ull * 1000000000ull);
-		httpcGetDownloadSizeState(&ctx, &dl, &tot);
-		if (dl > before && body_cb((char *)buf, 1, dl - before, j) != dl - before) {
-			out = HC_WRITE;
-			break;
-		}
-		if (prog_cb(j, tot, dl, 0, 0)) {
-			out = HC_ABORT;
-			break;
-		}
-	} while (r == (Result)HTTPC_RESULTCODE_DOWNLOADPENDING);
-	if (out == HC_OK && R_FAILED(r)) {
-		util_log("dl: httpc recibir 0x%08lX tras %lu bytes", (unsigned long)r, (unsigned long)dl);
-		out = HC_NET;
-	}
-	free(buf);
-	httpcCloseContext(&ctx);
-	return out;
 }
 
 static void dl_mark(u32 id, bool installing)
@@ -1255,7 +1441,7 @@ static void set_state(u32 id, int st, const char *err, const DlItem *snap)
 		it->st = st;
 		util_strlcpy(it->err, err ? err : "", sizeof it->err);
 		if (snap) {
-			it->done = snap->done, it->total = snap->total, it->speed = 0, it->resumable = snap->resumable;
+			it->done = snap->done, it->total = snap->total, it->speed = 0, it->conns = 0, it->resumable = snap->resumable;
 			util_strlcpy(it->name, snap->name, sizeof it->name);
 			util_strlcpy(it->path, snap->path, sizeof it->path);
 			it->hash_ok = snap->hash_ok;
@@ -1302,6 +1488,8 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
 		event_add(EV_FETCH, nm, s->host, j->sdone);
 		event_add(EV_INSTALL, nm, s->device[0] ? s->device : s->host, j->sdone);
 		state_unlock();
+		if (!s->fixed_name) // (los enlaces de la Nube caducan: no se guardan)
+			hist_add(s->url, nm, s->host, j->sdone, true);
 		set_state(s->id, DL_DONE, NULL, s);
 	}
 	lock();
@@ -1322,58 +1510,299 @@ static void stream_done(DlItem *s, Job *j, CURLcode r, long code, const char *gn
  * conexión (la CPU de la 3DS hace el TLS de una a la vez, pero mientras una espera a la red otra descifra). Cada
  * trozo junta 256 KB y los escribe en su sitio del archivo, que se reserva entero al principio. No vale para instalar
  * mientras baja (AM necesita los datos en orden). Si algo no cuadra, se baja como siempre, con una sola conexión */
-#define PAR_N 4
+#define PAR_N 4           /* Old 3DS */
+#define PAR_N_NEW 6       /* New 3DS: 6, todas en un solo hilo (en el tercer núcleo). Antes de sockwait.c, 6 en dos hilos
+                             no pasaban de 550 KB/s, pero era por el poll que bloqueaba soc:U, no por las conexiones */
+#define PAR_MAX 6
 #define PAR_MIN (4u << 20)     /* desde 4 MB */
 #define PAR_BUF (256 * 1024)
+#define PAR_STEAL (2u << 20)   /* una conexión que acaba antes ayuda con lo que le queda a la más atrasada, si son 2 MB o más */
 
-typedef struct {
+/* En la New 3DS, lo que frena una descarga por HTTPS es descifrar: un solo núcleo lo hace todo. Ahí las conexiones se
+ * reparten entre dos hilos: el de las descargas (núcleo 2) y otro en el núcleo de la app, por detrás de la interfaz
+ * (que casi todo el fotograma espera a la pantalla y le deja la CPU libre) */
+static bool PAR_N3DS;
+static s32 PAR_PRIO = 0x30; /* la de la interfaz */
+static s32 sdw_prio(void) { return PAR_PRIO - 2; }
+
+/* En el núcleo de la app (Old 3DS, o si no se pudo el 2), el hilo de las descargas va por delante de la interfaz, y
+ * mientras conecta (el TLS es casi todo cálculo) la dejaba sin CPU casi un segundo: al empezar una descarga o al mirar un
+ * enlace de GitHub. Mientras conecta va por detrás; con los datos ya llegando, otra vez por delante */
+static bool D_core0;
+
+static void dl_lowprio(bool low)
+{
+	if (D_core0)
+		svcSetThreadPriority(CUR_THREAD_HANDLE, low ? PAR_PRIO + 1 : PAR_PRIO - 1);
+}
+
+
+typedef struct ParConn {
 	CURL *c;
 	u64 at, end;   /* lo que falta: [at, end] (at: lo próximo que llega) */
+	u64 got;       /* lo que ha traído en total (para el progreso) */
 	u64 bstart;    /* dónde va lo que hay en buf */
-	u8 *buf;
+	u8 *buf;       /* el que se está llenando: uno de los dos de bufs */
+	u8 *bufs[2];   /* mientras uno se escribe en la SD (en el hilo que escribe), el otro sigue recibiendo */
+	volatile bool pend[2]; /* ese búfer está en la cola o escribiéndose */
 	size_t bn;
 	int tries;
-	bool done, bad;
+	int w;         /* el hilo que la lleva */
+	bool done, bad, live;
+	bool orphan;   /* no pudo seguir (p. ej. no conectó): lo suyo lo termina la próxima que acabe */
 	struct ParCtx *p;
 } ParConn;
 
 typedef struct ParCtx {
 	FILE *f;
-	bool io_err;
+	volatile bool io_err, stop;
+	CiaPeek *pk;   /* un CIA: su icono y su nombre, en cuanto pasan */
+	LightLock lk;  /* at, end, got, done y live de todas (otro hilo puede quedarse con el final de una) */
+	LightLock io;  /* el archivo y el vistazo al CIA */
+	ParConn *k;
+	int nk;
+	const char *url;
+	CURLSH *psh;
+	volatile CURLcode res;
+	/* la escritura en la SD va en su propio hilo: las conexiones no esperan a la tarjeta (ni unas a otras por ella) */
+	LightLock wlk;
+	CondVar wcv;
+	struct { u8 *buf; u64 off; size_t n; struct ParConn *k; int bi; } wq[2 * PAR_MAX];
+	int wh, wn;
+	bool wbusy, wquit;
+	Thread wth;
+	u64 w_ms, w_bytes; /* lo que tardó la SD y cuánto escribió (para el registro) */
+	/* la velocidad, sumando todas las conexiones: cada medio segundo, desde el hilo que pase por ahí */
+	u64 ui_t, smp_t[8], smp_d[8];
+	int smp_n;
+	bool tls_logged;
+	bool lowp; // con la prioridad bajada mientras se conectan (ver dl_lowprio)
+	volatile bool rsv; /* ya se reservó el archivo: hasta entonces, nada de util_log desde las conexiones (escribe en la
+	                    * SD y se queda esperando detrás de la reserva, con todas las conexiones paradas) */
+	Job *j;
+	u64 total;
 } ParCtx;
 
-static bool par_flush(ParConn *k)
+static void par_fail(ParCtx *p, CURLcode r)
 {
-	if (!k->bn)
-		return true;
-	if (fseeko(k->p->f, (off_t)k->bstart, SEEK_SET) != 0 || fwrite(k->buf, 1, k->bn, k->p->f) != k->bn) {
-		k->p->io_err = true;
+	LightLock_Lock(&p->lk);
+	if (p->res == CURLE_OK)
+		p->res = r;
+	LightLock_Unlock(&p->lk);
+}
+
+static bool par_write_now(ParConn *k)
+{
+	ParCtx *p = k->p;
+	u64 t0 = util_ms();
+	LightLock_Lock(&p->io);
+	u64 t1 = util_ms();
+	bool ok = fseeko(p->f, (off_t)k->bstart, SEEK_SET) == 0 && fwrite(k->buf, 1, k->bn, p->f) == k->bn;
+	LightLock_Unlock(&p->io);
+	u64 t2 = util_ms();
+	if (t2 - t0 >= 500) // (en el registro: escribir en la SD tardó; con la espera por el cerrojo aparte)
+		util_log("dl: escribir %u KB en %llu MB tardó %llu ms (%llu esperando a otra conexión)", (unsigned)(k->bn / 1024),
+		         (unsigned long long)(k->bstart >> 20), (unsigned long long)(t2 - t1), (unsigned long long)(t1 - t0));
+	if (!ok) {
+		p->io_err = true;
 		return false;
 	}
 	k->bstart += k->bn, k->bn = 0;
 	return true;
 }
 
+static void par_trunc(ParCtx *p)
+{
+	u64 t0 = util_ms();
+	LightLock_Lock(&p->io);
+	ftruncate(fileno(p->f), (off_t)p->total);
+	LightLock_Unlock(&p->io);
+	p->rsv = true;
+	u64 ms = util_ms() - t0;
+	if (ms >= 200)
+		util_log("dl: reservar %llu KB en la SD tardó %llu ms (mientras ya bajaba)", (unsigned long long)(p->total >> 10), (unsigned long long)ms);
+}
+
+static void par_writer(void *a)
+{
+	ParCtx *p = a;
+	/* el archivo entero, de una vez (para que no se trocee en la SD): aquí y no antes de empezar, porque con uno grande
+	 * la tarjeta tarda segundos en reservarlo (721 MB: ~3 s) y las conexiones esperaban; ahora ya están bajando */
+	par_trunc(p);
+	LightLock_Lock(&p->wlk);
+	for (;;) {
+		while (!p->wn && !p->wquit)
+			CondVar_Wait(&p->wcv, &p->wlk);
+		if (!p->wn)
+			break;
+		int h = p->wh;
+		u8 *buf = p->wq[h].buf;
+		u64 off = p->wq[h].off;
+		size_t n = p->wq[h].n;
+		ParConn *k = p->wq[h].k;
+		int bi = p->wq[h].bi;
+		p->wh = (h + 1) % (2 * PAR_MAX), p->wn--, p->wbusy = true;
+		LightLock_Unlock(&p->wlk);
+		u64 t0 = util_ms();
+		LightLock_Lock(&p->io);
+		bool ok = !p->io_err && fseeko(p->f, (off_t)off, SEEK_SET) == 0 && fwrite(buf, 1, n, p->f) == n;
+		LightLock_Unlock(&p->io);
+		u64 t1 = util_ms();
+		if (t1 - t0 >= 500)
+			util_log("dl: escribir %u KB en %llu MB tardó %llu ms", (unsigned)(n / 1024), (unsigned long long)(off >> 20), (unsigned long long)(t1 - t0));
+		LightLock_Lock(&p->wlk);
+		if (!ok)
+			p->io_err = true;
+		k->pend[bi] = false;
+		p->wbusy = false;
+		p->w_ms += t1 - t0, p->w_bytes += n;
+		CondVar_Broadcast(&p->wcv);
+	}
+	LightLock_Unlock(&p->wlk);
+}
+
+/* lo que hay en el búfer, a la cola de la SD; se sigue con el otro búfer en cuanto esté libre */
+static bool par_flush(ParConn *k)
+{
+	if (!k->bn)
+		return true;
+	ParCtx *p = k->p;
+	if (!p->wth || !k->bufs[1])
+		return par_write_now(k);
+	LightLock_Lock(&p->wlk);
+	int bi = k->buf == k->bufs[0] ? 0 : 1, o = bi ^ 1;
+	int t = (p->wh + p->wn) % (2 * PAR_MAX);
+	p->wq[t].buf = k->buf, p->wq[t].off = k->bstart, p->wq[t].n = k->bn, p->wq[t].k = k, p->wq[t].bi = bi;
+	p->wn++;
+	k->pend[bi] = true;
+	CondVar_Broadcast(&p->wcv);
+	while (k->pend[o] && !p->io_err) // (los dos llenos: espera a que la SD termine el otro)
+		CondVar_Wait(&p->wcv, &p->wlk);
+	bool ok = !p->io_err;
+	LightLock_Unlock(&p->wlk);
+	k->buf = k->bufs[o];
+	k->bstart += k->bn, k->bn = 0;
+	return ok;
+}
+
+/* hasta que la SD haya escrito todo lo que hay en la cola */
+static void par_drain(ParCtx *p)
+{
+	if (!p->wth)
+		return;
+	LightLock_Lock(&p->wlk);
+	while (p->wn || p->wbusy)
+		CondVar_Wait(&p->wcv, &p->wlk);
+	LightLock_Unlock(&p->wlk);
+}
+
+/* la velocidad que se ve: lo que llegó en los últimos 3 s, entre todas las conexiones, medido cada medio segundo */
+static LightLock RATE_LK = 1;
+static void par_rate(ParCtx *p, u64 now, u64 done)
+{
+	Job *j = p->j;
+	LightLock_Lock(&RATE_LK);
+	int n = p->smp_n < 7 ? p->smp_n : 7;
+	for (int i = n; i > 0; i--)
+		p->smp_t[i] = p->smp_t[i - 1], p->smp_d[i] = p->smp_d[i - 1];
+	p->smp_t[0] = now, p->smp_d[0] = done;
+	if (p->smp_n < 8)
+		p->smp_n++;
+	int o = p->smp_n - 1 < 6 ? p->smp_n - 1 : 6; // (la de hace ~3 s, o la más vieja que haya)
+	if (o > 0 && now > p->smp_t[o])
+		j->speed = (done - p->smp_d[o]) * 1000 / (now - p->smp_t[o]);
+	if (p->rsv && j->t_log && now - j->t_log >= 5000) {
+		LightLock_Lock(&p->wlk);
+		u64 wm = p->w_ms, wb = p->w_bytes;
+		p->w_ms = p->w_bytes = 0;
+		LightLock_Unlock(&p->wlk);
+		util_log("dl: la SD tardó %llu ms en escribir %llu KB de esos %llu ms", (unsigned long long)wm, (unsigned long long)(wb / 1024),
+		         (unsigned long long)(now - j->t_log));
+	}
+	if (p->rsv)
+		dl_log_rate(j, now, done, p->nk);
+	LightLock_Unlock(&RATE_LK);
+	lock();
+	DlItem *it = find(j->snap->id);
+	if (it) {
+		it->done = done, it->total = p->total, it->speed = j->speed, it->conns = (u8)p->nk;
+		D.rev++;
+	}
+	unlock();
+	state_lock();
+	xfer_progress(j->xid, done);
+	Xfer *x = xfer_get(j->xid);
+	if (x) // (la misma cifra en todas partes)
+		x->speed = j->speed;
+	state_unlock();
+}
+
 static size_t par_body(char *d, size_t sz, size_t nm, void *u)
 {
 	ParConn *k = u;
-	size_t n = sz * nm;
+	ParCtx *p = k->p;
+	size_t all = sz * nm, n = all;
 	long code = 0;
 	curl_easy_getinfo(k->c, CURLINFO_RESPONSE_CODE, &code);
 	if (code != 206) { // (el servidor no respetó el rango: este trozo no vale)
 		k->bad = true;
 		return 0;
 	}
-	if (k->at + n > k->end + 1) // (más de lo pedido: lo de sobra, fuera)
-		n = k->at > k->end ? 0 : (size_t)(k->end + 1 - k->at);
+	LightLock_Lock(&p->lk); // (lo que llega se aparta ya: otra conexión solo puede quedarse con lo que venga detrás)
+	if (k->at > k->end) // (más de lo pedido, o el final se lo quedó otra: lo de sobra, fuera)
+		n = 0;
+	else if (k->at + n > k->end + 1)
+		n = (size_t)(k->end + 1 - k->at);
+	u64 at = k->at;
+	k->at += n, k->got += n;
+	u64 now = util_ms(), done = 0;
+	bool rate = p->j && now - p->ui_t >= 500;
+	if (rate) {
+		p->ui_t = now;
+		for (int i = 0; i < p->nk; i++)
+			done += p->k[i].got;
+	}
+	bool tls = !p->tls_logged && p->rsv;
+	if (tls)
+		p->tls_logged = true;
+	bool up = false;
+	if (p->lowp && rate) { // todas ya bajando: otra vez por delante de la interfaz
+		up = true;
+		for (int i = 0; i < p->nk; i++)
+			if (p->k[i].live && !p->k[i].got)
+				up = false;
+		if (up)
+			p->lowp = false;
+	}
+	LightLock_Unlock(&p->lk);
+	if (up)
+		dl_lowprio(false);
+	if (tls) { // (una vez por descarga: con qué cifrado va, que en la CPU de la 3DS no da igual)
+		struct curl_tlssessioninfo *ti = NULL;
+		if (curl_easy_getinfo(k->c, CURLINFO_TLS_SSL_PTR, &ti) == CURLE_OK && ti && ti->backend == CURLSSLBACKEND_MBEDTLS && ti->internals)
+			util_log("dl: %s, %s", mbedtls_ssl_get_version(ti->internals), mbedtls_ssl_get_ciphersuite(ti->internals));
+	}
+	if (rate)
+		par_rate(p, now, done);
+	if (D.quit || D.pause || D.cancel) { // (sin esperar a que el hilo 0 salga de curl, que puede tardar segundos)
+		p->stop = true;
+		par_fail(p, CURLE_ABORTED_BY_CALLBACK);
+		return 0;
+	}
+	if (p->pk && n) {
+		LightLock_Lock(&p->io);
+		ins_peek_feed(p->pk, at, d, n);
+		LightLock_Unlock(&p->io);
+	}
 	for (size_t o = 0; o < n;) {
 		size_t c = PAR_BUF - k->bn < n - o ? PAR_BUF - k->bn : n - o;
 		memcpy(k->buf + k->bn, d + o, c);
-		k->bn += c, o += c, k->at += c;
+		k->bn += c, o += c;
 		if (k->bn == PAR_BUF && !par_flush(k))
 			return 0;
 	}
-	return sz * nm;
+	// otra conexión se quedó con el final de este trozo: lo suyo ya está, se corta aquí (si no, bajaría lo mismo dos veces)
+	return n < all ? 0 : all;
 }
 
 static size_t par_probe_hdr(char *d, size_t s, size_t m, void *u)
@@ -1401,34 +1830,290 @@ static size_t par_sink(char *d, size_t s, size_t m, void *u)
 	return ((Job *)u)->status == 206 ? s * m : 0; // (si no respeta el rango mandaría el archivo entero: se corta ya)
 }
 
-static CURL *par_easy(ParConn *k, const char *url, char *eb)
+static CURL *par_easy(ParConn *k, char *eb)
 {
 	CURL *c = curl_easy_init();
 	if (!c)
 		return NULL;
 	common_opts(c, eb);
+	if (k->p->psh) // (la sesión TLS de la primera: las demás se ahorran el saludo entero, que en la 3DS son segundos)
+		curl_easy_setopt(c, CURLOPT_SHARE, k->p->psh);
 	curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
 	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);
-	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_URL, k->p->url);
 	char rg[64];
+	LightLock_Lock(&k->p->lk);
 	snprintf(rg, sizeof rg, "%llu-%llu", (unsigned long long)k->at, (unsigned long long)k->end);
+	k->bstart = k->at, k->bn = 0, k->bad = false;
+	LightLock_Unlock(&k->p->lk);
 	curl_easy_setopt(c, CURLOPT_RANGE, rg);
 	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, par_body);
 	curl_easy_setopt(c, CURLOPT_WRITEDATA, k);
-	k->c = c, k->bstart = k->at, k->bn = 0, k->bad = false;
+	k->c = c;
 	return c;
 }
 
-/* devuelve true si se encargó (r y code dicen cómo acabó); false: no se puede partir, se baja como siempre */
+/* un hilo: sus conexiones en su propio curl_multi. El 0 (el de las descargas) también lleva el progreso y mira si se
+ * canceló; sigue hasta que acaba el otro */
+typedef struct ParW {
+	ParCtx *p;
+	int w;
+	CURLM *mh;
+	Thread th;
+	volatile bool alive;
+	char eb[CURL_ERROR_SIZE];
+	Job *j; /* solo el 0 */
+	u64 total;
+} ParW;
+
+static ParW *PAR_OTHER; /* el hilo 1, si lo hay (para que el 0 sepa si sigue) */
+
+static bool par_add(ParW *W, ParConn *kc)
+{
+	if (!par_easy(kc, W->eb))
+		return false;
+	if (curl_multi_add_handle(W->mh, kc->c) != CURLM_OK) {
+		curl_easy_cleanup(kc->c);
+		kc->c = NULL;
+		return false;
+	}
+	return true;
+}
+
+static void par_work(ParW *W)
+{
+	ParCtx *p = W->p;
+	ParConn *k = p->k;
+	int running = 1;
+	for (;;) {
+		bool other = false;
+		if (W->w == 0 && PAR_OTHER) {
+			LightLock_Lock(&p->lk);
+			other = PAR_OTHER->alive;
+			LightLock_Unlock(&p->lk);
+		}
+		if (p->res != CURLE_OK || p->stop || (!running && !other))
+			break;
+		u64 tp0 = util_ms();
+		if (curl_multi_perform(W->mh, &running) != CURLM_OK) {
+			par_fail(p, CURLE_RECV_ERROR);
+			break;
+		}
+		u64 tp1 = util_ms();
+		if (tp1 - tp0 >= 700 && W->p->rsv) // (en el registro: un parón dentro de curl, p. ej. un saludo TLS o la SD)
+			util_log("dl: hilo %d, %llu ms seguidos dentro de curl (%d conexiones vivas)", W->w, (unsigned long long)(tp1 - tp0), running);
+		CURLMsg *msg;
+		int left;
+		while ((msg = curl_multi_info_read(W->mh, &left))) {
+			if (msg->msg != CURLMSG_DONE)
+				continue;
+			ParConn *kc = NULL;
+			for (int i = 0; i < p->nk; i++)
+				if (k[i].w == W->w && k[i].c == msg->easy_handle) // (solo las suyas: las del otro hilo, ni mirarlas)
+					kc = &k[i];
+			if (!kc)
+				continue;
+			CURLcode cr = msg->data.result;
+			curl_multi_remove_handle(W->mh, kc->c);
+			curl_easy_cleanup(kc->c);
+			kc->c = NULL;
+			if (!par_flush(kc)) {
+				par_fail(p, CURLE_WRITE_ERROR);
+				break;
+			}
+			bool steal = false, fin;
+			LightLock_Lock(&p->lk);
+			kc->live = false;
+			fin = kc->at > kc->end; // (lo suyo, entero; o cortado a propósito porque otra se quedó con el final)
+			if (fin) {
+				kc->done = true;
+				// primero, lo de una que no pudo seguir (si la hay): se queda con ello entero
+				for (int i = 0; i < p->nk && !steal; i++)
+					if (k[i].orphan) {
+						kc->at = k[i].at, kc->end = k[i].end, kc->tries = 0, kc->done = false, kc->live = true;
+						k[i].orphan = false, k[i].done = true;
+						steal = true;
+					}
+			}
+			if (fin && !steal) {
+				// ayuda a la que más le falte, sea de este hilo o del otro: se queda con la segunda mitad (alineada a 64 KB)
+				ParConn *m = NULL;
+				for (int i = 0; i < p->nk; i++)
+					if (k[i].live && !k[i].done && k[i].end >= k[i].at && (!m || k[i].end - k[i].at > m->end - m->at))
+						m = &k[i];
+				if (m && m->end + 1 - m->at >= PAR_STEAL) {
+					u64 mid = (m->at + (m->end + 1 - m->at) / 2 + 0xFFFF) & ~(u64)0xFFFF;
+					if (mid > m->at && mid <= m->end) {
+						kc->at = mid, kc->end = m->end, kc->tries = 0, kc->done = false, kc->live = true;
+						m->end = mid - 1;
+						steal = true;
+					}
+				}
+			} else if (!kc->bad && kc->tries < 3)
+				kc->live = true; // (otra vez, desde donde se quedó)
+			else if (!kc->bad) { // no hay manera (p. ej. la consola no da para otra conexión): si otras siguen, lo suyo queda para ellas
+				for (int i = 0; i < p->nk && !kc->orphan; i++)
+					if (&k[i] != kc && k[i].live)
+						kc->orphan = true;
+				if (kc->orphan)
+					util_log("dl: trozo %d (%llu-%llu) no pudo seguir (%s); lo termina otra conexión", (int)(kc - k),
+					         (unsigned long long)kc->at, (unsigned long long)kc->end, curl_easy_strerror(cr));
+			}
+			LightLock_Unlock(&p->lk);
+			if (kc->orphan)
+				continue;
+			if (fin && !steal)
+				continue;
+			if (!fin && !kc->live) {
+				CURLcode e = kc->bad ? CURLE_RANGE_ERROR : cr != CURLE_OK ? cr : CURLE_PARTIAL_FILE;
+				util_log("dl: trozo %d (%llu-%llu) falló: %s", (int)(kc - k), (unsigned long long)kc->at, (unsigned long long)kc->end,
+				         curl_easy_strerror(e));
+				par_fail(p, e);
+				break;
+			}
+			if (!fin)
+				kc->tries++;
+			if (par_add(W, kc))
+				running = 1;
+			else {
+				LightLock_Lock(&p->lk);
+				kc->live = false;
+				LightLock_Unlock(&p->lk);
+				par_fail(p, CURLE_OUT_OF_MEMORY);
+			}
+		}
+		if (p->io_err)
+			par_fail(p, CURLE_WRITE_ERROR);
+		if (W->w == 0) { // el progreso y la velocidad ya los lleva par_body (cada medio segundo, venga de la conexión que venga)
+			if (D.quit || D.pause || D.cancel || t_stopped()) {
+				p->stop = true;
+				par_fail(p, CURLE_ABORTED_BY_CALLBACK);
+				break;
+			}
+		}
+		if (running)
+			curl_multi_poll(W->mh, NULL, 0, 100, NULL);
+		else
+			svcSleepThread(50 * 1000000ll); // (las suyas ya acabaron: espera al otro hilo)
+	}
+	// lo que quede en marcha, fuera (aquí, en su hilo: cada curl_multi solo lo toca el suyo)
+	for (int i = 0; i < p->nk; i++)
+		if (k[i].w == W->w && k[i].c) {
+			curl_multi_remove_handle(W->mh, k[i].c);
+			if (p->res == CURLE_OK)
+				par_flush(&k[i]);
+			curl_easy_cleanup(k[i].c);
+			k[i].c = NULL;
+		}
+}
+
+static void par_thread(void *a)
+{
+	ParW *W = a;
+	par_work(W);
+	LightLock_Lock(&W->p->lk);
+	W->alive = false;
+	LightLock_Unlock(&W->p->lk);
+}
+
+static LightLock PSH_LOCK[CURL_LOCK_DATA_LAST];
+static void psh_lock(CURL *h, curl_lock_data d, curl_lock_access a, void *u)
+{
+	(void)h, (void)a, (void)u;
+	LightLock_Lock(&PSH_LOCK[d]);
+}
+static void psh_unlock(CURL *h, curl_lock_data d, void *u)
+{
+	(void)h, (void)u;
+	LightLock_Unlock(&PSH_LOCK[d]);
+}
+
+static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh);
+
+/* devuelve true si se encargó (r y code dicen cómo acabó); false: no se puede partir, se baja como siempre.
+ * La conexión y la sesión TLS de la primera pregunta se quedan en psh: el primer trozo sigue por la misma conexión y
+ * los demás reanudan la sesión en vez de negociarla desde cero */
 static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb)
+{
+	static bool locks;
+	if (!locks) {
+		for (int i = 0; i < CURL_LOCK_DATA_LAST; i++)
+			LightLock_Init(&PSH_LOCK[i]);
+		locks = true;
+	}
+	CURLSH *psh = curl_share_init();
+	if (psh) {
+		curl_share_setopt(psh, CURLSHOPT_LOCKFUNC, psh_lock); // (en la New 3DS la usan dos hilos)
+		curl_share_setopt(psh, CURLSHOPT_UNLOCKFUNC, psh_unlock);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+		curl_share_setopt(psh, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT); // (todas van en un solo hilo)
+	}
+	bool r = par_download_in(j, url0, r_out, code_out, eff, en, eb, psh);
+	if (psh)
+		curl_share_cleanup(psh);
+	return r;
+}
+
+/* el icono de un CIA, al empezar: va tras el código (o al final, en su «meta»), y con varias conexiones llegaba casi al
+ * acabar. Se piden aparte esos pocos KB (la cabecera, la de la NCCH, la del ExeFS y el SMDH) */
+typedef struct {
+	CiaPeek *pk;
+	u64 at;
+} PeekRd;
+
+static size_t peek_wr(char *d, size_t s, size_t m, void *u)
+{
+	PeekRd *r = u;
+	size_t n = s * m;
+	ins_peek_feed(r->pk, r->at, d, n);
+	r->at += n;
+	return n;
+}
+
+static void par_peek_early(CiaPeek *pk, const char *url, u64 total, CURLSH *psh, char *eb)
+{
+	u64 at;
+	u32 len;
+	for (int i = 0; i < 5 && ins_peek_want(pk, &at, &len) && !D.quit && !D.cancel; i++) {
+		if (!len || at + len > total)
+			break;
+		CURL *c = curl_easy_init();
+		if (!c)
+			break;
+		char rg[48];
+		snprintf(rg, sizeof rg, "%llu-%llu", (unsigned long long)at, (unsigned long long)(at + len - 1));
+		PeekRd r = {pk, at};
+		common_opts(c, eb);
+		if (psh)
+			curl_easy_setopt(c, CURLOPT_SHARE, psh);
+		curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+		curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+		curl_easy_setopt(c, CURLOPT_URL, url);
+		curl_easy_setopt(c, CURLOPT_RANGE, rg);
+		curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, peek_wr);
+		curl_easy_setopt(c, CURLOPT_WRITEDATA, &r);
+		CURLcode e = curl_easy_perform(c);
+		long code = 0;
+		curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+		curl_easy_cleanup(c);
+		if (e != CURLE_OK || code != 206)
+			break;
+	}
+}
+
+static bool par_download_in(Job *j, const char *url0, CURLcode *r_out, long *code_out, char *eff, size_t en, char *eb, CURLSH *psh)
 {
 	// 1. ¿acepta rangos y cuánto ocupa? (un byte, siguiendo las redirecciones: la dirección final es la que se usa)
 	CURL *c = curl_easy_init();
 	if (!c)
 		return false;
 	common_opts(c, eb);
+	if (psh)
+		curl_easy_setopt(c, CURLOPT_SHARE, psh);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
 	curl_easy_setopt(c, CURLOPT_URL, url0);
@@ -1446,16 +2131,17 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	util_strlcpy(url, ce ? ce : url0, sizeof url);
 	curl_easy_cleanup(c);
 	u64 total = j->snap->total;
-	if (j->smode == SM_PROBE) { // (pedido desde la consola: un CIA se instala mientras baja, en orden; lo demás, partido)
+	if (j->smode == SM_PROBE) { // (pedido desde la consola: lo que puede ser un CIA se mira al acabar, por si se instala)
 		char nm[256];
 		util_strlcpy(nm, j->cd_name, sizeof nm);
 		if (!nm[0])
 			name_from_url(url, nm, sizeof nm);
 		const char *dot = strrchr(nm, '.');
 		if (!dot || !strcasecmp(dot, ".cia") || strlen(dot) > 6) {
-			util_log("dl: «%s» puede ser un CIA: una conexión, instalándolo mientras baja", nm);
-			j->status = 0, j->snap->total = 0;
-			return false;
+			/* Como 3dsDL: primero se descarga, sea lo que sea (en varias conexiones si se puede), y al acabar, si es
+			 * un CIA, la consola pregunta si instalarlo. Ya no se instala mientras baja: no se sabía aún si era una app */
+			util_log("dl: «%s» puede ser un CIA: a la SD, y al acabar se pregunta", nm);
+			j->autoins = true;
 		}
 	}
 	if (pr != CURLE_OK || j->status != 206 || total < PAR_MIN) {
@@ -1466,6 +2152,11 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	}
 	util_strlcpy(eff, url, en);
 	j->smode = SM_FILE;
+	if (total > DL_MAX_FILE) {
+		j->too_big = true;
+		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
+		return true;
+	}
 	u64 fr = 0, tot = 0;
 	if (fsx_space(&fr, &tot) && fr < total + 512 * 1024) {
 		j->no_space = true;
@@ -1475,113 +2166,108 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 	// 2. el archivo, entero desde ya; y los trozos (alineados a 64 KB)
 	char sp[720];
 	snprintf(sp, sizeof sp, "sdmc:%s", j->part);
-	ParCtx pc = {fopen(sp, "wb"), false};
+	ParConn k[PAR_MAX];
+	memset(k, 0, sizeof k);
+	ParCtx pc;
+	memset(&pc, 0, sizeof pc);
+	pc.f = fopen(sp, "wb");
+	pc.pk = j->autoins ? ins_peek_new() : NULL;
+	if (pc.pk)
+		par_peek_early(pc.pk, url, total, psh, eb);
+	LightLock_Init(&pc.lk);
+	LightLock_Init(&pc.io);
+	LightLock_Init(&pc.wlk);
+	CondVar_Init(&pc.wcv);
+	pc.k = k, pc.url = url, pc.psh = psh, pc.res = CURLE_OK, pc.j = j, pc.total = total, pc.lowp = D_core0;
 	if (!pc.f) {
+		ins_peek_free(pc.pk);
 		*r_out = CURLE_WRITE_ERROR, *code_out = 206;
 		return true;
 	}
 	setvbuf(pc.f, NULL, _IONBF, 0); // (ya se escribe en bloques de 256 KB)
-	ftruncate(fileno(pc.f), (off_t)total);
+	// (el tamaño se reserva en el hilo de la SD, ya con las conexiones bajando: par_writer)
 	state_lock();
 	Xfer *x = xfer_get(j->xid);
 	if (x)
 		x->total = total;
 	state_unlock();
-	ParConn k[PAR_N];
-	memset(k, 0, sizeof k);
-	CURLM *mh = curl_multi_init();
-	u64 piece = (total / PAR_N + 0xFFFF) & ~(u64)0xFFFF;
+	int want = PAR_N3DS ? PAR_N_NEW : PAR_N, nw = 1; // (todas en el hilo de las descargas, como 3dsDL)
+	ParW W[2];
+	memset(W, 0, sizeof W);
+	bool ok = true;
+	for (int w = 0; w < nw; w++) {
+		W[w].p = &pc, W[w].w = w, W[w].j = j, W[w].total = total, W[w].alive = true;
+		if (!(W[w].mh = curl_multi_init()))
+			ok = w > 0, nw = w; // (sin el segundo, todo en uno)
+	}
+	u64 piece = (total / want + 0xFFFF) & ~(u64)0xFFFF;
 	int nk = 0;
-	bool ok = mh != NULL;
-	for (int i = 0; i < PAR_N && ok; i++) {
+	for (int i = 0; i < want && ok; i++) {
 		u64 a = (u64)i * piece;
 		if (a >= total)
 			break;
-		k[i].p = &pc, k[i].at = a, k[i].end = (i == PAR_N - 1 || a + piece >= total ? total : a + piece) - 1;
-		if (!(k[i].buf = malloc(PAR_BUF)) || !par_easy(&k[i], url, eb) || curl_multi_add_handle(mh, k[i].c) != CURLM_OK)
-			ok = false;
-		nk++;
+		k[i].p = &pc, k[i].w = i % nw, k[i].at = a, k[i].end = (i == want - 1 || a + piece >= total ? total : a + piece) - 1;
+		k[i].live = true;
+		nk = pc.nk = i + 1;
+		k[i].bufs[1] = malloc(PAR_BUF); // (sin el segundo, esa conexión escribe ella misma, como antes)
+		if (!(k[i].buf = k[i].bufs[0] = malloc(PAR_BUF)) || !par_add(&W[k[i].w], &k[i]))
+			k[i].live = false, ok = false;
 	}
 	j->conns = nk;
+	if (!ok)
+		pc.res = CURLE_OUT_OF_MEMORY;
 	// 3. todos a la vez; el progreso es la suma; un trozo que se corta, se vuelve a pedir desde donde iba (3 veces)
-	CURLcode res = ok ? CURLE_OK : CURLE_OUT_OF_MEMORY;
-	int running = ok ? 1 : 0;
-	while (running && res == CURLE_OK) {
-		if (curl_multi_perform(mh, &running) != CURLM_OK) {
-			res = CURLE_RECV_ERROR;
-			break;
-		}
-		CURLMsg *msg;
-		int left;
-		while ((msg = curl_multi_info_read(mh, &left))) {
-			if (msg->msg != CURLMSG_DONE)
-				continue;
-			ParConn *kc = NULL;
+	if (ok) // (antes de que el hilo de la SD empiece a reservar: luego el registro tendría que esperarle)
+		util_log("dl: %d conexiones en %d hilo%s", nk, nw, nw > 1 ? "s" : "");
+	if (ok) // (la SD, en su hilo: por delante de la interfaz, que casi todo el rato está esperando a la tarjeta)
+		pc.wth = threadCreate(par_writer, &pc, 16 * 1024, PAR_PRIO - 2, -2, false);
+	if (ok && !pc.wth)
+		par_trunc(&pc); // (sin ese hilo, aquí mismo, como antes)
+	PAR_OTHER = NULL;
+	if (ok && nw == 2) {
+		W[1].th = threadCreate(par_thread, &W[1], 64 * 1024, PAR_PRIO + 1, 0, false);
+		if (W[1].th)
+			PAR_OTHER = &W[1];
+		else { // (no se pudo: sus conexiones pasan al hilo 0)
 			for (int i = 0; i < nk; i++)
-				if (k[i].c == msg->easy_handle)
-					kc = &k[i];
-			if (!kc)
-				continue;
-			CURLcode cr = msg->data.result;
-			curl_multi_remove_handle(mh, kc->c);
-			curl_easy_cleanup(kc->c);
-			kc->c = NULL;
-			if (!par_flush(kc)) {
-				res = CURLE_WRITE_ERROR;
-				break;
-			}
-			if (cr == CURLE_OK && kc->at > kc->end)
-				kc->done = true;
-			else if (kc->bad || ++kc->tries > 3) {
-				res = kc->bad ? CURLE_RANGE_ERROR : cr != CURLE_OK ? cr : CURLE_PARTIAL_FILE;
-				util_log("dl: trozo %d (%llu-%llu) falló: %s", (int)(kc - k), (unsigned long long)kc->at, (unsigned long long)kc->end,
-				         curl_easy_strerror(res));
-			} else if (par_easy(kc, url, eb) && curl_multi_add_handle(mh, kc->c) == CURLM_OK)
-				running = 1; // (otra vez, desde donde se quedó)
-			else
-				res = CURLE_OUT_OF_MEMORY;
+				if (k[i].w == 1 && k[i].c) {
+					curl_multi_remove_handle(W[1].mh, k[i].c);
+					k[i].w = 0;
+					curl_multi_add_handle(W[0].mh, k[i].c);
+				}
+			W[1].alive = false;
 		}
-		if (pc.io_err)
-			res = CURLE_WRITE_ERROR;
-		// el progreso y la velocidad, como con una conexión
-		u64 done = 0, now = util_ms();
-		for (int i = 0; i < nk; i++) {
-			u64 start = (u64)i * piece;
-			done += k[i].at - start;
-		}
-		if (now - j->t_last >= 500) {
-			u64 dd = done > j->d_last ? done - j->d_last : 0, spd = dd * 1000 / (now - j->t_last ? now - j->t_last : 1);
-			j->speed = j->speed ? (j->speed * 3 + spd) / 4 : spd;
-			j->t_last = now, j->d_last = done;
-			lock();
-			DlItem *it = find(j->snap->id);
-			if (it) {
-				it->done = done, it->total = total, it->speed = j->speed;
-				D.rev++;
-			}
-			unlock();
-			state_lock();
-			xfer_progress(j->xid, done);
-			state_unlock();
-		}
-		if (D.quit || D.pause || D.cancel || t_stopped()) {
-			res = CURLE_ABORTED_BY_CALLBACK;
-			break;
-		}
-		if (running)
-			curl_multi_poll(mh, NULL, 0, 100, NULL);
 	}
-	for (int i = 0; i < nk; i++) {
+	par_work(&W[0]);
+	if (PAR_OTHER) {
+		threadJoin(W[1].th, U64_MAX);
+		threadFree(W[1].th);
+		PAR_OTHER = NULL;
+	}
+	for (int i = 0; i < nk; i++) // (las que no llegaron a un hilo, por un fallo al empezar)
 		if (k[i].c) {
-			curl_multi_remove_handle(mh, k[i].c);
-			if (res == CURLE_OK)
-				par_flush(&k[i]);
+			curl_multi_remove_handle(W[k[i].w].mh, k[i].c);
 			curl_easy_cleanup(k[i].c);
+			k[i].c = NULL;
 		}
-		free(k[i].buf);
+	for (int w = 0; w < 2; w++)
+		if (W[w].mh)
+			curl_multi_cleanup(W[w].mh);
+	if (pc.wth) { // lo que quede en la cola, a la SD; y el hilo, fuera
+		par_drain(&pc);
+		LightLock_Lock(&pc.wlk);
+		pc.wquit = true;
+		CondVar_Broadcast(&pc.wcv);
+		LightLock_Unlock(&pc.wlk);
+		threadJoin(pc.wth, U64_MAX);
+		threadFree(pc.wth);
+		pc.wth = NULL;
 	}
-	if (mh)
-		curl_multi_cleanup(mh);
+	for (int i = 0; i < nk; i++)
+		free(k[i].bufs[0]), free(k[i].bufs[1]);
+	CURLcode res = pc.res;
+	if (pc.io_err && res == CURLE_OK)
+		res = CURLE_WRITE_ERROR;
 	bool all = res == CURLE_OK;
 	for (int i = 0; i < nk && all; i++)
 		all = k[i].done;
@@ -1589,12 +2275,77 @@ static bool par_download(Job *j, const char *url0, CURLcode *r_out, long *code_o
 		res = CURLE_PARTIAL_FILE;
 	if (fclose(pc.f) != 0 && res == CURLE_OK)
 		res = CURLE_WRITE_ERROR;
+	ins_peek_free(pc.pk);
 	if (res != CURLE_OK) // (partido no se puede seguir luego: al pausar o fallar, se empieza de nuevo)
 		remove(sp);
 	j->accept_ranges = false; // (que no se intente reanudar sobre un archivo reservado entero)
 	j->status = 200, j->snap->total = total;
 	*r_out = res, *code_out = res == CURLE_OK ? 206 : 0;
 	return true;
+}
+
+/* con una conexión, el motor de descarga de 3dsDL tal cual (download_engine.cpp: configure y el bucle de download):
+ * libcurl con curl_multi, que cada 100 ms como mucho mira lo que llegó, si se canceló y cuánto va, con sus mismas
+ * opciones; lo que llega va a la SD en bloques de 256 KB (job_store). Solo cambia la interfaz */
+static CURLcode dl_single(Job *j, const char *url, long *code_out, char *eff, size_t en, char *eb)
+{
+	CURL *c = curl_easy_init();
+	if (!c)
+		return CURLE_FAILED_INIT;
+	common_opts(c, eb);
+	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);  // (connectTimeoutSeconds de 3dsDL)
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);  // se rinde si en 60 s no llega ni un byte por segundo
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);  // (stallTimeoutSeconds)
+	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);       // (3dsDL no usa la función de progreso: lo mira en el bucle)
+	curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1); // socket de 48 KB, como 3dsDL (SocketBufferSize)
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);   // (las descargas, como en FBI: sin comprobar el certificado)
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+	curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, head_cb);
+	curl_easy_setopt(c, CURLOPT_HEADERDATA, j);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, body_cb);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, j);
+	if (j->base)
+		curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)j->base);
+	CURLcode r = CURLE_FAILED_INIT;
+	CURLM *m = curl_multi_init();
+	if (m && curl_multi_add_handle(m, c) == CURLM_OK) {
+		r = CURLE_OK;
+		for (bool done = false; !done;) {
+			int running = 0;
+			curl_multi_perform(m, &running);
+			CURLMsg *msg;
+			int left;
+			while ((msg = curl_multi_info_read(m, &left)))
+				if (msg->msg == CURLMSG_DONE)
+					r = msg->data.result, done = true;
+			if (done)
+				break;
+			curl_off_t dt = -1, dn = 0;
+			curl_easy_getinfo(c, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &dt);
+			curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &dn);
+			if (prog_cb(j, dt > 0 ? dt : 0, dn, 0, 0)) {
+				r = CURLE_ABORTED_BY_CALLBACK;
+				break;
+			}
+			if (!running)
+				break;
+			curl_multi_poll(m, NULL, 0, 100, NULL); // (PollMilliseconds)
+		}
+		curl_multi_remove_handle(m, c);
+	}
+	if (m)
+		curl_multi_cleanup(m);
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, code_out);
+	char *ce = NULL;
+	curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &ce);
+	if (ce)
+		util_strlcpy(eff, ce, en);
+	curl_easy_cleanup(c);
+	return r;
 }
 
 static void run(DlItem *s)
@@ -1604,6 +2355,7 @@ static void run(DlItem *s)
 	part_path(s->id, s->dir, j.part, sizeof j.part);
 	char url[2048], gname[256] = "";
 	util_strlcpy(url, s->url, sizeof url);
+	dl_lowprio(true);
 	const char *e = github_resolve(s, url, sizeof url, gname, sizeof gname);
 	if (e) {
 		set_state(s->id, DL_FAIL, e, NULL);
@@ -1624,6 +2376,8 @@ static void run(DlItem *s)
 	// pedido desde la consola, sin suma que comprobar y desde el principio: un .cia se instala mientras baja
 	if ((s->after & DLA_STREAM) && (s->after & DLA_INSTALL) && !s->hash[0] && !j.base)
 		j.smode = SM_PROBE;
+	if (s->after & DLA_STREAM) // (su nombre y su icono, si es un CIA, para la pantalla de descarga)
+		ins_info_reset();
 	state_lock();
 	j.xid = xfer_begin(XF_FETCH, s->name[0] ? s->name : s->host, s->host, s->total);
 	state_unlock();
@@ -1635,51 +2389,16 @@ static void run(DlItem *s)
 	long code = 0;
 	char eff[1024] = "";
 	// grande, desde el principio y para guardar (no para instalar mientras baja): en varias conexiones si se puede
-	bool par = !j.base && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
-	// las descargas, como en FBI: sin comprobar el certificado (muchas consolas no aceptan los de algunos servidores y
-	// la descarga no empezaba). Las peticiones con la sesión de OneDrive (dl_request) sí lo comprueban
-	int hr = par ? HC_OK : hc_ready ? hc_body(&j, url, false, &code, eff, sizeof eff) : HC_NOCONN;
-	const char *engine = par ? "curl, en varias conexiones" : "httpc";
-	if (par)
-		; // (ya está: r y code los dejó par_download)
-	else if (hr == HC_OK)
-		r = CURLE_OK;
-	else if (hr == HC_HTTP)
-		r = CURLE_HTTP_RETURNED_ERROR;
-	else if (hr == HC_ABORT)
-		r = CURLE_ABORTED_BY_CALLBACK;
-	else if (hr == HC_WRITE)
-		r = CURLE_WRITE_ERROR;
-	else if (hr == HC_NET)
-		r = CURLE_RECV_ERROR;
-	if (hr == HC_NOCONN && !j.f) { // httpc no pudo conectar: con libcurl y las raíces de Mozilla
-		engine = "curl";
+	// (si ya falló una vez, el reintento va con una conexión, como 3dsDL: hay redes y consolas que no dan para varias)
+	bool par = !j.base && !s->tries && (j.smode == SM_FILE || j.smode == SM_PROBE) && par_download(&j, url, &r, &code, eff, sizeof eff, eb);
+	dl_lowprio(false);
+	if (!par && j.smode == SM_PROBE) // (con una conexión, igual: a la SD, y al acabar se mira si es un CIA)
+		j.smode = SM_FILE, j.autoins = true;
+	const char *engine = "curl, en varias conexiones";
+	if (!par) { // con una conexión: el motor de 3dsDL
+		engine = "curl, como 3dsDL";
 		j.status = 0, j.accept_ranges = false, j.cd_name[0] = 0;
-		CURL *c = curl_easy_init();
-		if (c) {
-			common_opts(c, eb);
-			curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)1); // descarga grande: búfer de socket grande
-			curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L); // (como con httpc: sin comprobar el certificado)
-			curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
-			curl_easy_setopt(c, CURLOPT_URL, url);
-			curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, head_cb);
-			curl_easy_setopt(c, CURLOPT_HEADERDATA, &j);
-			curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, body_cb);
-			curl_easy_setopt(c, CURLOPT_WRITEDATA, &j);
-			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, prog_cb);
-			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &j);
-			curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
-			if (j.base)
-				curl_easy_setopt(c, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)j.base);
-			r = curl_easy_perform(c);
-			curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
-			char *ce = NULL;
-			curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &ce);
-			if (ce)
-				util_strlcpy(eff, ce, sizeof eff);
-			curl_easy_cleanup(c);
-		}
+		r = dl_single(&j, url, &code, eff, sizeof eff, eb);
 	}
 	if (!j.cd_name[0] && eff[0] && !gname[0]) // el nombre del enlace final (tras las redirecciones)
 		name_from_url(eff, j.cd_name, sizeof j.cd_name);
@@ -1690,6 +2409,15 @@ static void run(DlItem *s)
 	}
 	free(j.hb);
 	j.hb = NULL;
+	if (!job_flush(&j) && r == CURLE_OK) // lo que quedaba en el búfer (como 3dsDL al cerrar la conexión)
+		r = CURLE_WRITE_ERROR;
+	if (j.sw) { // (los bloques son del hilo de la SD: se liberan con él)
+		if (!sdw_stop(j.sw) && r == CURLE_OK)
+			r = CURLE_WRITE_ERROR;
+		j.sw = NULL;
+	} else
+		free(j.wb);
+	j.wb = NULL;
 	if (j.smode == SM_STREAM || j.blocked) {
 		stream_done(s, &j, r, code, gname, url);
 		return;
@@ -1721,9 +2449,9 @@ static void run(DlItem *s)
 	} else if (D.pause) {
 		set_state(s->id, DL_PAUSED, NULL, s);
 		xs = XS_PAUSED;
-	} else if (j.no_space) {
+	} else if (j.no_space || j.too_big) {
 		remove(sp);
-		set_state(s->id, DL_FAIL, "no_space", s);
+		set_state(s->id, DL_FAIL, j.too_big ? "too_big" : "no_space", s);
 	} else if (r != CURLE_OK || !wrote_ok || (code && (code < 200 || code >= 300))) {
 		const char *er = !wrote_ok || r == CURLE_WRITE_ERROR ? "io" : curl_err(r == CURLE_HTTP_RETURNED_ERROR ? CURLE_OK : r, code);
 		if (!s->resumable)
@@ -1735,6 +2463,21 @@ static void run(DlItem *s)
 		util_strlcpy(nm, s->fixed_name ? s->name : gname[0] ? gname : j.cd_name[0] ? j.cd_name : s->name[0] ? s->name : "descarga", sizeof nm);
 		if (!fsx_name_ok(nm))
 			util_strlcpy(nm, "descarga", sizeof nm);
+		if (j.autoins) { // se bajó a la SD «por si era un CIA»: se mira la cabecera (0x2020) y, si lo es, que se llame .cia
+			FILE *hf = fopen(sp, "rb");
+			u32 hs = 0;
+			if (hf) {
+				if (fread(&hs, 4, 1, hf) != 1)
+					hs = 0;
+				fclose(hf);
+			}
+			size_t ln = strlen(nm);
+			bool named = (ln > 4 && !strcasecmp(nm + ln - 4, ".cia")) || (ln > 5 && !strcasecmp(nm + ln - 5, ".zcia"));
+			if (hs != 0x2020 && !named)
+				j.autoins = false;
+			else if (!named && ln + 4 < sizeof nm)
+				strcat(nm, ".cia");
+		}
 		util_strlcpy(s->name, nm, sizeof s->name);
 		ops_free_name(s->path, sizeof s->path, s->dir, nm);
 		char fp[720];
@@ -1749,13 +2492,20 @@ static void run(DlItem *s)
 			xs = XS_DONE;
 			state_lock();
 			event_add(EV_FETCH, nm, s->host, got);
+			event_set_path(s->path);
 			state_unlock();
+			if (!s->fixed_name) // el historial de descargas (los enlaces de la Nube caducan: no se guardan)
+				hist_add(s->url, nm, s->host, got, false);
 			size_t l = strlen(nm);
-			bool cia = l > 4 && !strcasecmp(nm + l - 4, ".cia"), zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
+			bool cia = (l > 4 && !strcasecmp(nm + l - 4, ".cia")) || (l > 5 && !strcasecmp(nm + l - 5, ".zcia")), /* (.zcia: se descomprime al instalarlo) */
+			     zip = l > 4 && !strcasecmp(nm + l - 4, ".zip");
 			if (s->hash_ok != 0 && (s->after & DLA_INSTALL) && cia && strlen(s->path) < 256) {
 				char err[24] = "";
-				if (ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err) < 0)
+				int iid = ins_request(s->path, s->device[0] ? s->device : s->host, true, err, sizeof err);
+				if (iid < 0) // (si no, queda pendiente: la consola pregunta si instalarlo, como 3dsDL)
 					util_strlcpy(s->err, err, sizeof s->err);
+				else
+					ins_mark_fetched(iid);
 				s->after_done = true;
 			} else if (s->hash_ok != 0 && (s->after & DLA_UNZIP) && zip) {
 				for (int k = 0; k < 600 && !D.quit; k++) { // si hay otro ZIP en marcha, se espera a que acabe
@@ -1778,15 +2528,43 @@ static void run(DlItem *s)
 	state_unlock();
 }
 
+/* un corte de la red (el Wi-Fi que se va un momento, un servidor que no contesta) no la da por perdida: vuelve a la cola
+ * y lo intenta sola, cada vez un poco más tarde, siguiendo donde iba si el servidor lo permite (3dsDL la deja fallida
+ * hasta que se reintenta a mano) */
+static bool dl_transient(const char *e)
+{
+	return !strcmp(e, "offline") || !strcmp(e, "net");
+}
+
+static void dl_retry_later(u32 id)
+{
+	static const int WAIT_S[DL_RETRIES] = {3, 10, 30};
+	lock();
+	DlItem *it = find(id);
+	if (it && it->st == DL_FAIL && !D.quit && it->tries < DL_RETRIES && dl_transient(it->err)) {
+		it->retry_at = util_ms() + WAIT_S[it->tries] * 1000ull;
+		it->tries++;
+		it->st = DL_QUEUED; // (err se queda: la consola y la web dicen por qué se reintenta)
+		D.rev++;
+		util_log("dl %lu: %s; reintento %d de %d en %d s", (unsigned long)id, it->err, it->tries, DL_RETRIES, WAIT_S[it->tries - 1]);
+	}
+	unlock();
+}
+
 static void dl_thread(void *arg)
 {
 	(void)arg;
+	int core = svcGetProcessorID();
+	D_core0 = core == 0;
+	util_log("dl: el hilo de las descargas va en el núcleo %d", core);
 	while (!D.quit) {
 		DlItem s;
 		bool have = false;
 		lock();
+		u64 now = util_ms();
 		for (int i = 0; i < D.n; i++)
-			if (D.it[i].st == DL_QUEUED) {
+			if (D.it[i].st == DL_QUEUED && D.it[i].retry_at <= now) {
+				D.it[i].retry_at = 0;
 				D.it[i].st = DL_RUN;
 				D.it[i].err[0] = 0;
 				s = D.it[i];
@@ -1809,7 +2587,13 @@ static void dl_thread(void *arg)
 			set_state(s.id, DL_FAIL, "offline", NULL);
 		else
 			run(&s);
+		dl_lowprio(false);
+		ins_fetch_set(false);
+		lock();
 		D.cur = 0;
+		D.pause = D.cancel = false; // (si no, una descarga cancelada cortaba todo lo demás que va por internet: Música, la tienda…)
+		unlock();
+		dl_retry_later(s.id);
 	}
 }
 
@@ -1817,6 +2601,7 @@ void dl_init(void)
 {
 	hc_init();
 	sh_init();
+	(void)suites_init; // (ya no se cambia el orden de los cifrados)
 	LightLock_Init(&NOHC_L);
 	NOHC_OK = true;
 	LightLock_Init(&D.lock);
@@ -1828,6 +2613,7 @@ void dl_init(void)
 	// (casi siempre espera datos de la red; con menos prioridad, cada fotograma le quitaba la CPU y el TLS iba a sorbos)
 	bool n3ds = false;
 	APT_CheckNew3DS(&n3ds);
+	PAR_N3DS = n3ds, PAR_PRIO = prio;
 	D.thr = n3ds ? threadCreate(dl_thread, NULL, 64 * 1024, prio - 1, 2, false) : NULL;
 	if (!D.thr)
 		D.thr = threadCreate(dl_thread, NULL, 64 * 1024, prio - 1, 0, false);

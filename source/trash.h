@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -10,11 +10,11 @@
 #include "app.h"
 
 /* Papelera: borrar mueve el archivo o la carpeta (renombrar: instantáneo) a
- * /3ds/Cloud3DS/trash/<id>/ y apunta de dónde venía en trash/index.json. Se
+ * /3ds/i3DS/trash/<id>/ y apunta de dónde venía en trash/index.json. Se
  * recupera a su sitio o se borra del todo; lo que lleva más de TRASH_DAYS días
  * se borra solo. Se puede usar desde cualquier hilo. */
 
-#define TRASH_DIR "/3ds/Cloud3DS/trash"
+#define TRASH_DIR "/3ds/i3DS/trash"
 #define TRASH_DAYS 7
 #define TRASH_MAX 256
 

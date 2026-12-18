@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -431,15 +431,26 @@ static void do_search(const char *q, bool ver)
 			break;
 	}
 	if (!err[0] || nt) {
-		snprintf(path, sizeof path, "/search/playlists_without_albums?q=%s&limit=%d", e, ver ? 50 : 15);
+		// los álbumes primero (la búsqueda de playlists los deja fuera), luego las playlists
 		char err2[32] = "";
-		j = api(path, err2, sizeof err2);
-		cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "collection"))
-		{
-			if (nl < SC_MAX && parse_list(it, &l[nl]) && (!ver || l[nl].verified))
-				nl++;
+		for (int kind = 0; kind < 2; kind++) {
+			if (kind == 0)
+				snprintf(path, sizeof path, "/search/albums?q=%s&limit=%d", e, ver ? 30 : 10);
+			else
+				snprintf(path, sizeof path, "/search/playlists_without_albums?q=%s&limit=%d", e, ver ? 50 : 15);
+			j = api(path, err2, sizeof err2);
+			cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "collection"))
+			{
+				if (nl < SC_MAX && parse_list(it, &l[nl]) && (!ver || l[nl].verified)) {
+					bool dup = false;
+					for (int k = 0; k < nl && !dup; k++)
+						dup = !strcmp(l[k].id, l[nl].id);
+					if (!dup)
+						nl++;
+				}
+			}
+			cJSON_Delete(j);
 		}
-		cJSON_Delete(j);
 		// los artistas (los que tienen canciones)
 		snprintf(path, sizeof path, "/search/users?q=%s&limit=20", e);
 		j = api(path, err2, sizeof err2);
@@ -610,14 +621,22 @@ static void do_artist(const char *id)
 			reg_put(&t[nt]), nt++;
 	}
 	cJSON_Delete(j);
-	snprintf(path, sizeof path, "/users/%s/playlists?limit=20", id);
-	j = api(path, e2, sizeof e2);
-	cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "collection"))
-	{
-		if (nl < SC_MAX && parse_list(it, &l[nl]) && l[nl].count > 0)
-			nl++;
+	// sus álbumes primero y luego sus playlists (sin repetir)
+	for (int kind = 0; kind < 2; kind++) {
+		snprintf(path, sizeof path, kind ? "/users/%s/playlists?limit=20" : "/users/%s/albums?limit=20", id);
+		j = api(path, e2, sizeof e2);
+		cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "collection"))
+		{
+			if (nl < SC_MAX && parse_list(it, &l[nl]) && l[nl].count > 0) {
+				bool dup = false;
+				for (int k = 0; k < nl && !dup; k++)
+					dup = !strcmp(l[k].id, l[nl].id);
+				if (!dup)
+					nl++;
+			}
+		}
+		cJSON_Delete(j);
 	}
-	cJSON_Delete(j);
 	LightLock_Lock(&CL);
 	if (!Q.quit && Q.run_seq == Q.seq) {
 		memcpy(Q.t, t, sizeof t[0] * nt);

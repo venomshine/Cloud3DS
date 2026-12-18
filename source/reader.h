@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -69,5 +69,10 @@ void rd_prefetch(const RdReq *r); /* prepararla sin esperarla */
 
 /* portada (página 1, dentro de tw×th) de un documento cualquiera, para la biblioteca: igual que rd_get */
 bool rd_cover(const char *path, int tw, int th, u16 **px, int *w, int *h);
+
+/* la web (Archivos → Leer): su propio documento en el mismo hilo; esperan a que esté (como mucho 20 s) */
+bool rd_web_info(const char *path, int *pages, char *title, size_t tn);
+bool rd_web_page(const char *path, int page, int w, u8 **png, size_t *n, int *pages); /* PNG (malloc) */
+bool rd_web_find(const char *path, const char *q, int from, int *hit, int *next, int *pages); /* hit -1: no en este tramo */
 
 void rd_exit(void);

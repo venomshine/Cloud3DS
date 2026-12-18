@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -37,12 +37,23 @@
 #endif
 #define OD_SCOPE  "Files.ReadWrite User.Read offline_access"
 #define OD_FILE   APP_DIR "/onedrive.json"
-#define OD_FOLDER "Cloud3DS"
+#define OD_FOLDER "i3DS"         /* la carpeta de la app en OneDrive */
+#define OD_FOLDER_OLD "Cloud3DS" /* como se llamaba antes: la primera vez se le cambia el nombre (los datos no se mueven) */
 #define MAX_ITEMS 400
-#define CHUNK     (640 * 1024) /* múltiplo de 320 KiB, como pide OneDrive */
+#define CHUNK     (1600 * 1024) /* múltiplo de 320 KiB, como pide OneDrive (menos peticiones: sube más rápido) */
+#define CHUNK_TRIES 4         /* un trozo que falla (la Wi-Fi de la 3DS se corta a ratos) se repite antes de rendirse */
 #define DEPTH     16
 
-enum { J_NONE, J_CONNECT, J_LIST, J_DOWNLOAD, J_UPLOAD, J_DELETE, J_ME, J_CAPS, J_MKDIR, J_RENAME, J_MOVE, J_COPY, J_DLTO, J_OPEN, J_STREAM };
+enum { J_NONE, J_CONNECT, J_LIST, J_DOWNLOAD, J_UPLOAD, J_DELETE, J_ME, J_CAPS, J_MKDIR, J_RENAME, J_MOVE, J_COPY, J_DLTO, J_OPEN, J_STREAM, J_SAVES, J_RESOLVE };
+/* lo que sube va en su propio hilo (como iCloud: se sigue navegando mientras tanto) */
+#define J_IS_UP(t) ((t) == J_UPLOAD || (t) == J_CAPS || (t) == J_SAVES)
+/* las copias de partidas que hacen Checkpoint y JKSM, a /i3DS/Partidas (la SD: de dónde; la nube: dentro de Partidas) */
+static const char *const SAVE_SRC[][2] = {
+	{"/3ds/Checkpoint/saves", "Checkpoint/saves"},
+	{"/3ds/Checkpoint/extdata", "Checkpoint/extdata"},
+	{"/JKSV/Saves", "JKSM/Saves"},
+	{"/JKSV/ExtData", "JKSM/ExtData"},
+};
 #define SHOTS "/luma/screenshots"
 typedef struct {
 	int type;
@@ -67,6 +78,17 @@ static struct {
 	u64 next_watch;
 	Job q[64];
 	int nq;
+	/* el hilo de las subidas, con su cola */
+	LightEvent evu;
+	Thread thu;
+	Job qu[64];
+	int nqu;
+	RecursiveLock tk;  // el token (lo renuevan los dos hilos)
+	RecursiveLock fl;  // las carpetas de la app y onedrive.json
+	bool tok_dirty;
+	/* «solo lo que cambió» (delta de OneDrive) en vez de volver a pedir la carpeta entera cada pocos segundos */
+	char delta[2048], delta_for[64];
+	bool delta_has, delta_bad;
 	/* carpeta que se ve */
 	struct {
 		char id[64], name[160];
@@ -75,12 +97,19 @@ static struct {
 	CloudItem *items;
 	int nitems;
 	bool loading;
-	char folder_id[64]; /* la carpeta Cloud3DS, cuando ya se sabe (por su id: aunque se le cambie el nombre) */
+	char folder_id[64]; /* la carpeta i3DS (antes Cloud3DS), cuando ya se sabe (por su id: aunque se le cambie el nombre) */
 	char caps_id[64];   /* y su carpeta Capturas */
 	bool folder_ok, caps_ok; /* comprobado en esta sesión que siguen ahí */
 	volatile bool open_cancel;
+	volatile int res_st;  /* la música de una carpeta de la nube: 0 nada, 1 esperando, 2 lista, 3 falló */
+	u32 res_seq;          /* a qué petición corresponde */
+	char res_path[300];
 	cJSON *shots;       /* capturas ya subidas */
 	u64 next_caps;      /* ms: próxima mirada a las capturas */
+	char saves_id[64];  /* la carpeta Partidas */
+	bool saves_ok;
+	cJSON *saves;       /* copias de partidas ya subidas: ruta -> "tamaño:fecha" */
+	u64 next_saves;
 } C;
 
 static void lock(void) { LightLock_Lock(&C.lock); }
@@ -151,19 +180,28 @@ static cJSON *form_post(const char *path, const char *body, long *code)
 
 static void save_tokens(void)
 {
+	RecursiveLock_Lock(&C.fl);
 	cJSON *j = cJSON_CreateObject();
+	RecursiveLock_Lock(&C.tk);
 	cJSON_AddStringToObject(j, "refresh", C.refresh);
+	RecursiveLock_Unlock(&C.tk);
 	cJSON_AddStringToObject(j, "name", C.info.name);
 	cJSON_AddStringToObject(j, "email", C.info.email);
 	cJSON_AddBoolToObject(j, "caps", C.info.caps);
 	cJSON_AddStringToObject(j, "folder_id", C.folder_id);
 	cJSON_AddStringToObject(j, "caps_id", C.caps_id);
+	cJSON_AddBoolToObject(j, "saves_on", C.info.saves);
+	cJSON_AddStringToObject(j, "saves_id", C.saves_id);
 	if (C.shots)
 		cJSON_AddItemToObject(j, "shots", cJSON_Duplicate(C.shots, true));
+	if (C.saves)
+		cJSON_AddItemToObject(j, "saves", cJSON_Duplicate(C.saves, true));
 	char *s = cJSON_PrintUnformatted(j);
 	cJSON_Delete(j);
-	if (!s)
+	if (!s) {
+		RecursiveLock_Unlock(&C.fl);
 		return;
+	}
 	FILE *f = fopen(OD_FILE ".tmp", "wb");
 	if (f) {
 		bool ok = fwrite(s, 1, strlen(s), f) == strlen(s);
@@ -174,6 +212,7 @@ static void save_tokens(void)
 		}
 	}
 	free(s);
+	RecursiveLock_Unlock(&C.fl);
 }
 
 static void forget(void)
@@ -187,8 +226,9 @@ static void forget(void)
 	C.info.st = CLS_OFF;
 	C.nitems = 0;
 	C.depth = 0;
-	C.folder_id[0] = C.caps_id[0] = 0;
-	C.folder_ok = C.caps_ok = false;
+	C.folder_id[0] = C.caps_id[0] = C.saves_id[0] = 0;
+	C.folder_ok = C.caps_ok = C.saves_ok = false;
+	C.delta_has = false;
 	bump();
 	unlock();
 }
@@ -209,7 +249,7 @@ static bool take_tokens(cJSON *j)
 }
 
 /* un access token válido; lo renueva con el refresh token si hace falta */
-static bool token(bool force)
+static bool token_inner(bool force)
 {
 	if (!force && C.access[0] && util_ms() + 60000 < C.access_until)
 		return true;
@@ -232,7 +272,17 @@ static bool token(bool force)
 		}
 	}
 	cJSON_Delete(j);
-	if (ok)
+	C.tok_dirty |= ok;
+	return ok;
+}
+
+static bool token(bool force)
+{
+	RecursiveLock_Lock(&C.tk);
+	bool ok = token_inner(force), sv = C.tok_dirty;
+	C.tok_dirty = false;
+	RecursiveLock_Unlock(&C.tk);
+	if (sv) // (fuera del candado del token: guardar coge el de las carpetas)
 		save_tokens();
 	return ok;
 }
@@ -249,12 +299,22 @@ static int graph(int method, const char *path_or_url, const char *ctype, const v
 		if (!token(t > 0))
 			return DLF_FAIL;
 		char auth[4200], ct[96];
+		RecursiveLock_Lock(&C.tk);
 		snprintf(auth, sizeof auth, "Authorization: Bearer %s", C.access);
+		RecursiveLock_Unlock(&C.tk);
 		snprintf(ct, sizeof ct, "Content-Type: %s", ctype ? ctype : "application/json");
 		const char *H[] = {auth, "Accept: application/json", ctype || body ? ct : NULL, NULL};
 		if (out)
 			free(out->p), out->p = NULL, out->n = 0;
 		int r = dl_request(method, url, H, body, blen, out ? mem_cb : NULL, out, code);
+		// OneDrive ocupado o limitando (429, 5xx): se espera un poco y se repite, hasta dos veces
+		for (int b = 0; r == DLF_OK && (*code == 429 || *code == 502 || *code == 503 || *code == 504) && b < 2 && !C.quit; b++) {
+			util_log("nube: %s -> HTTP %ld, se repite", path_or_url, *code);
+			svcSleepThread((b ? 5 : 2) * 1000000000ll);
+			if (out)
+				free(out->p), out->p = NULL, out->n = 0;
+			r = dl_request(method, url, H, body, blen, out ? mem_cb : NULL, out, code);
+		}
 		if (r != DLF_OK || *code != 401)
 			return r;
 	}
@@ -299,7 +359,7 @@ static void do_me(void)
 	cJSON_Delete(dr);
 	if (me)
 		save_tokens();
-	// la carpeta Cloud3DS, para reconocerla por su id (sin crearla: solo si ya existe)
+	// la carpeta i3DS (o la Cloud3DS de antes), para reconocerla por su id (sin crearla: solo si ya existe)
 	static bool looked;
 	if (me && !C.folder_id[0] && !looked) {
 		looked = true;
@@ -487,33 +547,68 @@ static bool item_alive(const char *id)
 	return code == 200;
 }
 
-/* la carpeta Cloud3DS de OneDrive: la que se conoce por su id (aunque se le haya cambiado el nombre); si ya no
+/* la carpeta i3DS de OneDrive (antes Cloud3DS): la que se conoce por su id (aunque se le haya cambiado el nombre); si ya no
  * está, la que se llame así; si tampoco, se crea (con create) */
-static bool app_folder_ex(char *id, size_t n, bool create)
+/* la carpeta se llamaba i3DS: se le pone el nombre nuevo sin mover nada. Si ya hay otra i3DS (o falla), se sigue
+ * usando la vieja tal cual: nunca se mezclan ni se borran */
+static void migrate_name(const char *id)
+{
+	static const char body[] = "{\"name\":\"" OD_FOLDER "\",\"@microsoft.graph.conflictBehavior\":\"fail\"}";
+	char path[200];
+	snprintf(path, sizeof path, "/me/drive/items/%s", id);
+	long code = 0;
+	int r = graph(DL_METHOD_PATCH, path, "application/json", body, sizeof body - 1, NULL, &code);
+	util_log("nube: renombrar la carpeta " OD_FOLDER_OLD " a " OD_FOLDER " -> %s (HTTP %ld)", r == DLF_OK && code < 300 ? "bien" : "se queda como está", code);
+}
+
+static bool app_folder_ex_inner(char *id, size_t n, bool create)
 {
 	if (C.folder_id[0]) {
-		if (C.folder_ok || item_alive(C.folder_id)) {
+		if (C.folder_ok) {
+			util_strlcpy(id, C.folder_id, n);
+			return true;
+		}
+		char path[200];
+		snprintf(path, sizeof path, "/me/drive/items/%s?$select=id,name", C.folder_id);
+		long code = 0;
+		cJSON *j = graph_json(path, &code);
+		const cJSON *nm = cJSON_GetObjectItemCaseSensitive(j, "name");
+		bool old = code == 200 && cJSON_IsString(nm) && !strcmp(nm->valuestring, OD_FOLDER_OLD);
+		cJSON_Delete(j);
+		if (code == 200) {
+			if (old)
+				migrate_name(C.folder_id);
 			C.folder_ok = true;
 			util_strlcpy(id, C.folder_id, n);
 			return true;
 		}
-		C.folder_id[0] = C.caps_id[0] = 0; // se borró: se busca o se crea otra
-		C.caps_ok = false;
+		if (code != 404) // sin conexión u OneDrive ocupado: no se busca otra (se perderían las que ya se conocen)
+			return false;
+		C.folder_id[0] = C.caps_id[0] = C.saves_id[0] = 0; // se borró: se busca o se crea otra
+		C.caps_ok = C.saves_ok = false;
 	}
-	long code;
+	// por su nombre: primero la vieja (es la que tiene los datos), luego la nueva; si no hay ninguna, se crea la nueva
+	static const char *const NAMES[] = {"/me/drive/root:/" OD_FOLDER_OLD "?$select=id", "/me/drive/root:/" OD_FOLDER "?$select=id"};
+	long code = 0;
 	for (int t = 0; t < 2; t++) {
-		cJSON *j = graph_json("/me/drive/root:/" OD_FOLDER "?$select=id", &code);
-		const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
-		if (cJSON_IsString(i)) {
-			util_strlcpy(C.folder_id, i->valuestring, sizeof C.folder_id);
-			util_strlcpy(id, i->valuestring, n);
-			C.folder_ok = true;
+		for (int k = 0; k < 2; k++) {
+			cJSON *j = graph_json(NAMES[k], &code);
+			const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
+			if (code == 200 && cJSON_IsString(i)) {
+				util_strlcpy(C.folder_id, i->valuestring, sizeof C.folder_id);
+				util_strlcpy(id, i->valuestring, n);
+				cJSON_Delete(j);
+				if (k == 0)
+					migrate_name(C.folder_id);
+				C.folder_ok = true;
+				save_tokens();
+				return true;
+			}
 			cJSON_Delete(j);
-			save_tokens();
-			return true;
+			if (code != 404)
+				return false;
 		}
-		cJSON_Delete(j);
-		if (code != 404 || t || !create)
+		if (t || !create)
 			return false;
 		static const char body[] = "{\"name\":\"" OD_FOLDER "\",\"folder\":{},\"@microsoft.graph.conflictBehavior\":\"fail\"}";
 		Mem m = {NULL, 0, 64 * 1024};
@@ -523,6 +618,14 @@ static bool app_folder_ex(char *id, size_t n, bool create)
 	return false;
 }
 
+static bool app_folder_ex(char *id, size_t n, bool create)
+{
+	RecursiveLock_Lock(&C.fl); // (los dos hilos la buscan: que no se cree dos veces)
+	bool ok = app_folder_ex_inner(id, n, create);
+	RecursiveLock_Unlock(&C.fl);
+	return ok;
+}
+
 static bool app_folder(char *id, size_t n)
 {
 	return app_folder_ex(id, n, true);
@@ -530,20 +633,22 @@ static bool app_folder(char *id, size_t n)
 
 /* sube un archivo de la SD a la carpeta parent de OneDrive; xid >= 0: suma su progreso a esa
  * transferencia a partir de base. Devuelve si salió bien */
-static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base, bool replace)
+static bool upload_file_to(const char *sd, const char *parent, const char *dst, int xid, u64 base, bool replace)
 {
 	const char *nm = strrchr(sd, '/');
 	nm = nm ? nm + 1 : sd;
+	if (dst)
+		nm = dst; // con su ruta dentro de parent (a/b/c.sav)
 	char sp[720];
 	snprintf(sp, sizeof sp, "sdmc:%s", sd);
 	FILE *f = fopen(sp, "rb");
 	if (!f)
 		return false;
-	fseek(f, 0, SEEK_END);
-	u64 size = (u64)ftell(f);
-	fseek(f, 0, SEEK_SET);
+	bool isdir = false;
+	u64 size = 0;
+	fsx_stat(sd, &isdir, &size); // (64 bits: ftell se queda en 2 GB)
 	char enc[500], path[700];
-	url_enc(nm, enc, sizeof enc, false);
+	url_enc(nm, enc, sizeof enc, dst != NULL);
 	u8 *buf = malloc(size < CHUNK ? (size ? size : 1) : CHUNK);
 	bool ok = buf != NULL;
 	long code = 0;
@@ -573,9 +678,18 @@ static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base
 			snprintf(cr, sizeof cr, "Content-Range: bytes %llu-%llu/%llu", (unsigned long long)off, (unsigned long long)(off + got - 1),
 			         (unsigned long long)size);
 			const char *H[] = {cr, "Content-Type: application/octet-stream", NULL}; // la sesión ya autoriza: sin token
-			free(m.p), m.p = NULL, m.n = 0;
-			int r = dl_request(HTTPC_METHOD_PUT, upurl, H, buf, got, mem_cb, &m, &code);
-			ok = r == DLF_OK && (code == 200 || code == 201 || code == 202);
+			for (int t = 0; t < CHUNK_TRIES && !C.quit; t++) {
+				if (t) { // un corte o OneDrive ocupado: se espera un poco y se manda el mismo trozo otra vez
+					static const int WAIT[] = {0, 2, 5, 12};
+					util_log("nube: subir %s: el trozo %llu falló (HTTP %ld), reintento %d", sd, (unsigned long long)off, code, t);
+					svcSleepThread((s64)WAIT[t] * 1000000000ll);
+				}
+				free(m.p), m.p = NULL, m.n = 0;
+				int r = dl_request(HTTPC_METHOD_PUT, upurl, H, buf, got, mem_cb, &m, &code);
+				ok = r == DLF_OK && (code == 200 || code == 201 || code == 202);
+				if (ok || (r == DLF_OK && code >= 400 && code < 500 && code != 408 && code != 429))
+					break; // (bien, o un error que no se arregla repitiendo)
+			}
 			off += got;
 			if (xid >= 0) {
 				state_lock();
@@ -596,6 +710,11 @@ static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base
 	return ok;
 }
 
+static bool upload_file_ex(const char *sd, const char *parent, int xid, u64 base, bool replace)
+{
+	return upload_file_to(sd, parent, NULL, xid, base, replace);
+}
+
 static bool upload_file(const char *sd, const char *parent, int xid, u64 base)
 {
 	return upload_file_ex(sd, parent, xid, base, false);
@@ -614,14 +733,14 @@ static void refresh_current(void)
 	do_list(cur);
 }
 
-static void do_upload(const char *sd, const char *parent0, bool replace)
+static bool do_upload(const char *sd, const char *parent0, bool replace)
 {
 	char parent[64];
 	if (parent0[0])
 		util_strlcpy(parent, parent0, sizeof parent);
 	else if (!app_folder(parent, sizeof parent)) {
 		set_err("upload");
-		return;
+		return false;
 	}
 	const char *nm = strrchr(sd, '/');
 	nm = nm ? nm + 1 : sd;
@@ -647,6 +766,7 @@ static void do_upload(const char *sd, const char *parent0, bool replace)
 		set_err("upload");
 	refresh_current();
 	do_me();
+	return ok;
 }
 
 /* lo que hay en una carpeta de la SD, sin límite fijo */
@@ -654,6 +774,7 @@ typedef struct {
 	char (*name)[256];
 	bool *dir;
 	u64 *size;
+	u64 *mtime;
 	int n, cap;
 } DirList;
 
@@ -671,20 +792,24 @@ static bool dirlist_cb(const FsxEntry *e, void *u)
 		u64 *ns = realloc(l->size, nc * sizeof *ns);
 		if (ns)
 			l->size = ns;
-		if (!nn || !nd || !ns)
+		u64 *nt = realloc(l->mtime, nc * sizeof *nt);
+		if (nt)
+			l->mtime = nt;
+		if (!nn || !nd || !ns || !nt)
 			return false;
 		l->cap = nc;
 	}
 	util_strlcpy(l->name[l->n], e->name, sizeof l->name[0]);
 	l->dir[l->n] = e->dir;
 	l->size[l->n] = e->size;
+	l->mtime[l->n] = e->mtime;
 	l->n++;
 	return true;
 }
 
 static void dirlist_free(DirList *l)
 {
-	free(l->name), free(l->dir), free(l->size);
+	free(l->name), free(l->dir), free(l->size), free(l->mtime);
 	memset(l, 0, sizeof *l);
 }
 
@@ -767,33 +892,47 @@ static bool upload_dir(const char *dir, const char *parent, int xid, u64 *done, 
 	return ok;
 }
 
-/* la carpeta Capturas, dentro de Cloud3DS: por su id; si ya no está, la que se llame así; si no, se crea */
+/* la carpeta Capturas, dentro de i3DS: por su id; si ya no está, la que se llame así; si no, se crea */
+/* una carpeta de la app (Capturas, Partidas) por su id; si ya no está, la que se llame así; si no, se crea */
+static bool app_sub(const char *name, char *slot, size_t sn, bool *okf, char *id, size_t n)
+{
+	RecursiveLock_Lock(&C.fl);
+	bool ok = false;
+	if (slot[0] && (*okf || item_alive(slot)))
+		ok = true;
+	else {
+		char app[64], path[200];
+		if (app_folder(app, sizeof app)) {
+			snprintf(path, sizeof path, "/me/drive/items/%s:/%s?$select=id", app, name);
+			long code = 0;
+			cJSON *j = graph_json(path, &code);
+			const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
+			ok = code == 200 && cJSON_IsString(i);
+			if (ok)
+				util_strlcpy(slot, i->valuestring, sn);
+			cJSON_Delete(j);
+			if (!ok && code == 404)
+				ok = mkdir_in(app, name, slot, sn);
+			if (ok)
+				save_tokens();
+		}
+	}
+	if (ok) {
+		*okf = true;
+		util_strlcpy(id, slot, n);
+	}
+	RecursiveLock_Unlock(&C.fl);
+	return ok;
+}
+
 static bool caps_folder(char *id, size_t n)
 {
-	if (C.caps_id[0] && (C.caps_ok || item_alive(C.caps_id))) {
-		C.caps_ok = true;
-		util_strlcpy(id, C.caps_id, n);
-		return true;
-	}
-	char app[64], path[200];
-	if (!app_folder(app, sizeof app))
-		return false;
-	snprintf(path, sizeof path, "/me/drive/items/%s:/Capturas?$select=id", app);
-	long code = 0;
-	cJSON *j = graph_json(path, &code);
-	const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
-	bool ok = cJSON_IsString(i);
-	if (ok)
-		util_strlcpy(C.caps_id, i->valuestring, sizeof C.caps_id);
-	cJSON_Delete(j);
-	if (!ok && code == 404)
-		ok = mkdir_in(app, "Capturas", C.caps_id, sizeof C.caps_id);
-	if (ok) {
-		C.caps_ok = true;
-		util_strlcpy(id, C.caps_id, n);
-		save_tokens();
-	}
-	return ok;
+	return app_sub("Capturas", C.caps_id, sizeof C.caps_id, &C.caps_ok, id, n);
+}
+
+static bool saves_folder(char *id, size_t n)
+{
+	return app_sub("Partidas", C.saves_id, sizeof C.saves_id, &C.saves_ok, id, n);
 }
 
 static bool shot_cb(const FsxEntry *e, void *u)
@@ -813,13 +952,16 @@ static bool shot_done(const char *name)
 	return false;
 }
 
-/* las capturas nuevas de Rosalina, a /Cloud3DS/Capturas */
-static void do_caps(void)
+/* las capturas nuevas de Rosalina, a /i3DS/Capturas */
+static bool do_caps(void)
 {
+	bool ok = true;
 	DirList t = {0};
 	fsx_list(SHOTS, false, shot_cb, &t);
+	RecursiveLock_Lock(&C.fl);
 	if (!C.shots)
 		C.shots = cJSON_CreateArray();
+	RecursiveLock_Unlock(&C.fl);
 	char id[64] = "";
 	int up = 0, todo = 0;
 	for (int i = 0; i < t.n; i++)
@@ -831,21 +973,43 @@ static void do_caps(void)
 	for (int i = 0; i < t.n && !C.quit; i++) {
 		if (shot_done(t.name[i]))
 			continue;
-		if (!id[0] && !caps_folder(id, sizeof id))
+		if (!id[0] && !caps_folder(id, sizeof id)) {
+			ok = false;
 			break;
+		}
 		char p[400];
 		snprintf(p, sizeof p, SHOTS "/%s", t.name[i]);
-		if (!upload_file(p, id, -1, 0))
+		lock();
+		util_strlcpy(C.info.sync_name, t.name[i], sizeof C.info.sync_name);
+		bump();
+		unlock();
+		if (!upload_file(p, id, -1, 0)) {
+			ok = false;
 			break;
+		}
+		RecursiveLock_Lock(&C.fl);
 		cJSON_AddItemToArray(C.shots, cJSON_CreateString(t.name[i]));
-		while (cJSON_GetArraySize(C.shots) > 1000) // las más antiguas se olvidan
-			cJSON_DeleteItemFromArray(C.shots, 0);
+		RecursiveLock_Unlock(&C.fl);
 		up++;
 		lock();
 		C.info.caps_queue = todo - up;
 		bump();
 		unlock();
 	}
+	// se olvidan solo las que ya no están en la SD (antes se olvidaban las más antiguas pasadas 1000, y con más de
+	// 1000 capturas en la SD esas se volvían a subir, duplicadas, una y otra vez)
+	RecursiveLock_Lock(&C.fl);
+	if (t.n && cJSON_GetArraySize(C.shots) > t.n) {
+		for (int k = cJSON_GetArraySize(C.shots) - 1; k >= 0; k--) {
+			const cJSON *e = cJSON_GetArrayItem(C.shots, k);
+			bool here = false;
+			for (int i = 0; i < t.n && !here; i++)
+				here = cJSON_IsString(e) && !strcmp(e->valuestring, t.name[i]);
+			if (!here)
+				cJSON_DeleteItemFromArray(C.shots, k), up += !up; // (que se guarde la lista)
+		}
+	}
+	RecursiveLock_Unlock(&C.fl);
 	dirlist_free(&t);
 	lock();
 	C.info.caps_queue = 0;
@@ -855,6 +1019,148 @@ static void do_caps(void)
 		util_log("nube: %d capturas subidas", up);
 		save_tokens();
 	}
+	return ok;
+}
+
+/* ------------------------------------------------------------ copia de partidas */
+/* la carpeta name dentro de parent: la que ya hay o una nueva */
+static bool sub_folder(const char *parent, const char *name, char *out, size_t n)
+{
+	char enc[400], path[600];
+	url_enc(name, enc, sizeof enc, false);
+	snprintf(path, sizeof path, "/me/drive/items/%s:/%s?$select=id", parent, enc);
+	long code = 0;
+	cJSON *j = graph_json(path, &code);
+	const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
+	bool ok = code == 200 && cJSON_IsString(i);
+	if (ok)
+		util_strlcpy(out, i->valuestring, n);
+	cJSON_Delete(j);
+	if (!ok && code == 404)
+		ok = mkdir_in(parent, name, out, n);
+	return ok;
+}
+
+/* la carpeta rel («Checkpoint/saves/Pokémon X/2026-12-15») dentro de Partidas; se crea lo que falte */
+static bool ensure_path(const char *base, const char *rel, char *out, size_t n)
+{
+	char enc[600], path[800];
+	url_enc(rel, enc, sizeof enc, true);
+	snprintf(path, sizeof path, "/me/drive/items/%s:/%s?$select=id", base, enc);
+	long code = 0;
+	cJSON *j = graph_json(path, &code);
+	const cJSON *i = cJSON_GetObjectItemCaseSensitive(j, "id");
+	bool ok = code == 200 && cJSON_IsString(i);
+	if (ok)
+		util_strlcpy(out, i->valuestring, n);
+	cJSON_Delete(j);
+	if (ok || code != 404)
+		return ok;
+	char cur[64], buf[512], *sv = NULL;
+	util_strlcpy(cur, base, sizeof cur);
+	util_strlcpy(buf, rel, sizeof buf);
+	for (char *t = strtok_r(buf, "/", &sv); t; t = strtok_r(NULL, "/", &sv)) {
+		char next[64];
+		if (!sub_folder(cur, t, next, sizeof next))
+			return false;
+		util_strlcpy(cur, next, sizeof cur);
+	}
+	util_strlcpy(out, cur, n);
+	return true;
+}
+
+/* recorre una carpeta de copias: con count, solo cuenta lo nuevo; si no, lo sube (y lo apunta) */
+static bool saves_walk(const char *dir, const char *rel, const char *base, int depth, bool count, int *todo)
+{
+	DirList l = {0};
+	if (fsx_list(dir, true, dirlist_cb, &l) < 0)
+		return true; // (no está: nada que copiar)
+	char cid[64] = "";
+	bool ok = true;
+	for (int i = 0; i < l.n && ok && !C.quit && C.info.saves; i++) {
+		char p[700], r[700];
+		snprintf(p, sizeof p, "%s/%s", dir, l.name[i]);
+		snprintf(r, sizeof r, "%s/%s", rel, l.name[i]);
+		if (l.dir[i]) {
+			if (depth < 8)
+				ok = saves_walk(p, r, base, depth + 1, count, todo);
+			continue;
+		}
+		char v[48];
+		snprintf(v, sizeof v, "%llu:%llu", (unsigned long long)l.size[i], (unsigned long long)l.mtime[i]);
+		RecursiveLock_Lock(&C.fl);
+		const cJSON *e = cJSON_GetObjectItemCaseSensitive(C.saves, r);
+		bool done = cJSON_IsString(e) && !strcmp(e->valuestring, v);
+		RecursiveLock_Unlock(&C.fl);
+		if (done)
+			continue;
+		if (count) {
+			(*todo)++;
+			continue;
+		}
+		if (!cid[0] && !ensure_path(base, rel, cid, sizeof cid)) {
+			ok = false;
+			break;
+		}
+		lock();
+		util_strlcpy(C.info.sync_name, l.name[i], sizeof C.info.sync_name);
+		bump();
+		unlock();
+		if (!upload_file_ex(p, cid, -1, 0, true)) { // (la misma copia, más nueva: se sustituye)
+			ok = false;
+			break;
+		}
+		RecursiveLock_Lock(&C.fl);
+		cJSON_DeleteItemFromObjectCaseSensitive(C.saves, r);
+		cJSON_AddStringToObject(C.saves, r, v);
+		RecursiveLock_Unlock(&C.fl);
+		(*todo)++; // (aquí cuenta las subidas)
+		lock();
+		if (C.info.saves_queue > 0)
+			C.info.saves_queue--;
+		bump();
+		unlock();
+	}
+	dirlist_free(&l);
+	return ok;
+}
+
+/* las copias de partidas de Checkpoint y JKSM, a /i3DS/Partidas (solo lo nuevo o lo que cambió) */
+static bool do_saves(void)
+{
+	RecursiveLock_Lock(&C.fl);
+	if (!C.saves)
+		C.saves = cJSON_CreateObject();
+	RecursiveLock_Unlock(&C.fl);
+	int todo = 0, up = 0;
+	for (size_t k = 0; k < sizeof SAVE_SRC / sizeof SAVE_SRC[0]; k++)
+		saves_walk(SAVE_SRC[k][0], SAVE_SRC[k][1], NULL, 0, true, &todo);
+	lock();
+	C.info.saves_queue = todo;
+	C.info.saves_found = false;
+	for (size_t k = 0; k < sizeof SAVE_SRC / sizeof SAVE_SRC[0]; k++) {
+		bool d = false;
+		u64 sz;
+		C.info.saves_found |= fsx_stat(SAVE_SRC[k][0], &d, &sz) == 0 && d;
+	}
+	bump();
+	unlock();
+	bool ok = true;
+	if (todo) {
+		char base[64];
+		ok = saves_folder(base, sizeof base);
+		for (size_t k = 0; ok && k < sizeof SAVE_SRC / sizeof SAVE_SRC[0]; k++)
+			ok = saves_walk(SAVE_SRC[k][0], SAVE_SRC[k][1], base, 0, false, &up);
+	}
+	lock();
+	C.info.saves_queue = 0;
+	bump();
+	unlock();
+	if (up) {
+		util_log("nube: %d archivos de partidas subidos", up);
+		save_tokens();
+	}
+	return ok;
 }
 
 // el enlace de descarga (ya autorizado, para el gestor de descargas) de un archivo; si no viene, se apunta por qué
@@ -1195,26 +1501,120 @@ static void do_stream(const char *id, const char *name, bool wait)
 	unlock();
 }
 
+/* la siguiente canción de una carpeta de la nube: su enlace y, en memoria, su ruta «nube:» (sin tarjeta de «Abriendo») */
+static void do_resolve(const char *id, const char *name, u32 seq)
+{
+	char path[300];
+	snprintf(path, sizeof path, "/me/drive/items/%s", id);
+	long code = 0;
+	cJSON *j = graph_json(path, &code);
+	const cJSON *u = item_dl_url(j, id), *sz = cJSON_GetObjectItemCaseSensitive(j, "size");
+	char np[300] = "";
+	bool ok = cJSON_IsString(u) && cJSON_IsNumber(sz) && nf_open_url(u->valuestring, (u64)sz->valuedouble, name, np, sizeof np);
+	cJSON_Delete(j);
+	util_log("nube: siguiente canción %s -> %s", name, ok ? np : "mal");
+	lock();
+	if (C.res_seq == seq) {
+		util_strlcpy(C.res_path, ok ? np : "", sizeof C.res_path);
+		C.res_st = ok ? 2 : 3;
+	}
+	unlock();
+}
+
 static bool push_full(int type, const char *a, const char *b, const char *c, bool dir)
 {
+	bool up = J_IS_UP(type);
 	lock();
-	bool ok = C.nq < (int)(sizeof C.q / sizeof C.q[0]);
+	Job *q = up ? C.qu : C.q;
+	int *nq = up ? &C.nqu : &C.nq;
+	bool ok = *nq < 64;
 	if (ok) {
-		Job *j = &C.q[C.nq++];
+		Job *j = &q[(*nq)++];
 		j->type = type;
 		util_strlcpy(j->a, a ? a : "", sizeof j->a);
 		util_strlcpy(j->b, b ? b : "", sizeof j->b);
 		util_strlcpy(j->c, c ? c : "", sizeof j->c);
 		j->dir = dir;
+		if (up) {
+			C.info.sync_left = C.nqu;
+			bump();
+		}
 	}
 	unlock();
-	LightEvent_Signal(&C.ev);
+	if (!ok) { // (antes se perdía sin decir nada)
+		util_log("nube: la cola está llena (trabajo %d)", type);
+		set_err("full");
+	}
+	LightEvent_Signal(up ? &C.evu : &C.ev);
 	return ok;
 }
 
 static void push(int type, const char *a, const char *b)
 {
 	push_full(type, a, b, NULL, false);
+}
+
+static bool queued_up(int type)
+{
+	bool q = false;
+	lock();
+	for (int k = 0; k < C.nqu; k++)
+		q |= C.qu[k].type == type;
+	unlock();
+	return q;
+}
+
+/* la carpeta que se ve, al día: se pregunta a OneDrive solo qué cambió (delta), y se vuelve a pedir entera
+ * únicamente si algo cambió. Donde delta no vale (algunas cuentas de empresa), como antes */
+static void watch_tick(void)
+{
+	lock();
+	char cur[64];
+	util_strlcpy(cur, C.depth ? C.path[C.depth - 1].id : "", sizeof cur);
+	bool loading = C.loading;
+	unlock();
+	if (loading)
+		return;
+	if (C.delta_bad) {
+		refresh_current();
+		return;
+	}
+	long code = 0;
+	if (!C.delta_has || strcmp(C.delta_for, cur)) {
+		char path[200];
+		items_path(cur, "/delta?token=latest", path, sizeof path);
+		cJSON *j = graph_json(path, &code);
+		const cJSON *dl = cJSON_GetObjectItemCaseSensitive(j, "@odata.deltaLink");
+		if (code == 200 && cJSON_IsString(dl)) {
+			util_strlcpy(C.delta, dl->valuestring, sizeof C.delta);
+			util_strlcpy(C.delta_for, cur, sizeof C.delta_for);
+			C.delta_has = true;
+		} else if (code >= 400 && code < 500 && code != 401 && code != 429) {
+			util_log("nube: delta no disponible aquí (HTTP %ld), se mira la carpeta entera", code);
+			C.delta_bad = true;
+		}
+		cJSON_Delete(j);
+		return;
+	}
+	cJSON *j = graph_json(C.delta, &code);
+	if (code != 200 || !j) {
+		cJSON_Delete(j);
+		if (code >= 400 && code != 429 && code < 500) { // (410: hay que empezar de nuevo)
+			C.delta_has = false;
+			refresh_current();
+		}
+		return;
+	}
+	int n = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(j, "value"));
+	const cJSON *dl = cJSON_GetObjectItemCaseSensitive(j, "@odata.deltaLink");
+	bool more = !cJSON_IsString(dl); // (más páginas: muchos cambios; se vuelve a empezar)
+	if (more)
+		C.delta_has = false;
+	else
+		util_strlcpy(C.delta, dl->valuestring, sizeof C.delta);
+	cJSON_Delete(j);
+	if (n > 0 || more)
+		refresh_current();
 }
 
 static void thread_main(void *arg)
@@ -1228,23 +1628,10 @@ static void thread_main(void *arg)
 			continue;
 		if (C.info.st == CLS_CODE)
 			poll_code();
-		if (C.info.st == CLS_ON && util_ms() > C.next_caps) {
-			C.next_caps = util_ms() + 60000;
-			bool queued = false;
-			lock();
-			for (int k = 0; k < C.nq; k++)
-				queued |= C.q[k].type == J_CAPS;
-			unlock();
-			if (!queued && C.info.caps)
-				push(J_CAPS, NULL, NULL);
-		}
 		if (C.info.st == CLS_ON && C.watch && !C.nq && !C.info.opening && util_ms() > C.next_watch) {
-			C.next_watch = util_ms() + 4000; // (lo subido o borrado desde el móvil o el PC aparece en unos segundos)
-			lock();
-			bool loading = C.loading;
-			unlock();
-			if (!loading)
-				refresh_current();
+			// (lo subido o borrado desde el móvil o el PC aparece en unos segundos)
+			C.next_watch = util_ms() + (C.delta_bad ? 8000 : 5000);
+			watch_tick();
 		}
 		Job j;
 		lock();
@@ -1262,9 +1649,7 @@ static void thread_main(void *arg)
 		case J_ME: do_me(); break;
 		case J_LIST: do_list(j.a); break;
 		case J_DOWNLOAD: do_download(j.a, j.b); break;
-		case J_UPLOAD: do_upload(j.a, j.b, j.dir); break;
 		case J_DELETE: do_delete(j.a); break;
-		case J_CAPS: do_caps(); break;
 		case J_MKDIR: do_mkdir(j.a, j.b); break;
 		case J_RENAME: do_rename(j.a, j.b); break;
 		case J_MOVE: do_move(j.a, j.b); break;
@@ -1272,9 +1657,64 @@ static void thread_main(void *arg)
 		case J_DLTO: do_download_to(j.a, j.b, j.c, j.dir); break;
 		case J_OPEN: do_open(j.a, j.b, j.c); break;
 		case J_STREAM: do_stream(j.a, j.b, j.dir); break;
+		case J_RESOLVE: do_resolve(j.a, j.b, (u32)strtoul(j.c, NULL, 10)); break;
 		}
 		lock();
 		C.info.busy = C.nq > 0;
+		bump();
+		unlock();
+	}
+}
+
+/* el hilo de las subidas: lo que se manda a la nube, las capturas y las copias de partidas, sin parar lo demás */
+static void thread_up(void *arg)
+{
+	(void)arg;
+	while (!C.quit) {
+		LightEvent_WaitTimeout(&C.evu, 1000 * 1000000ll);
+		if (C.quit)
+			break;
+		if (!util_ip() || C.info.st != CLS_ON)
+			continue;
+		u64 now = util_ms();
+		if (now > C.next_caps) {
+			C.next_caps = now + 60000;
+			if (C.info.caps && !queued_up(J_CAPS))
+				push(J_CAPS, NULL, NULL);
+		}
+		if (now > C.next_saves) {
+			C.next_saves = now + 10 * 60000; // (las copias de partidas cambian poco)
+			if (C.info.saves && !queued_up(J_SAVES))
+				push(J_SAVES, NULL, NULL);
+		}
+		Job j;
+		lock();
+		bool have = C.nqu > 0;
+		if (have) {
+			j = C.qu[0];
+			memmove(C.qu, C.qu + 1, sizeof C.qu[0] * --C.nqu);
+			C.info.syncing = true;
+			C.info.sync_left = C.nqu;
+			C.info.sync_kind = j.type == J_CAPS ? 1 : j.type == J_SAVES ? 2 : 0;
+			const char *nm = strrchr(j.a, '/');
+			util_strlcpy(C.info.sync_name, j.type == J_UPLOAD ? (nm ? nm + 1 : j.a) : "", sizeof C.info.sync_name);
+			bump();
+		}
+		unlock();
+		if (!have)
+			continue;
+		bool ok = true;
+		switch (j.type) {
+		case J_UPLOAD: ok = do_upload(j.a, j.b, j.dir); break;
+		case J_CAPS: ok = do_caps(); break;
+		case J_SAVES: ok = do_saves(); break;
+		}
+		lock();
+		C.info.syncing = C.nqu > 0;
+		C.info.sync_left = C.nqu;
+		C.info.sync_fail = !ok;
+		if (ok)
+			C.info.sync_at = util_ms();
 		bump();
 		unlock();
 	}
@@ -1287,6 +1727,9 @@ void cloud_init(void)
 	fsx_rmrf(CLOUD_CACHE); // lo abierto la vez anterior
 	LightLock_Init(&C.lock);
 	LightEvent_Init(&C.ev, RESET_ONESHOT);
+	LightEvent_Init(&C.evu, RESET_ONESHOT);
+	RecursiveLock_Init(&C.tk);
+	RecursiveLock_Init(&C.fl);
 	C.info.st = OD_CLIENT_ID[0] ? CLS_OFF : CLS_NOCFG;
 	FILE *f = fopen(OD_FILE, "rb");
 	if (f && C.info.st == CLS_OFF) {
@@ -1303,8 +1746,17 @@ void cloud_init(void)
 		const cJSON *r = cJSON_GetObjectItemCaseSensitive(j, "refresh"), *nm = cJSON_GetObjectItemCaseSensitive(j, "name"),
 		            *em = cJSON_GetObjectItemCaseSensitive(j, "email");
 		const cJSON *cp = cJSON_GetObjectItemCaseSensitive(j, "caps"), *fi = cJSON_GetObjectItemCaseSensitive(j, "folder_id"),
-		            *ki = cJSON_GetObjectItemCaseSensitive(j, "caps_id");
+		            *ki = cJSON_GetObjectItemCaseSensitive(j, "caps_id"), *so = cJSON_GetObjectItemCaseSensitive(j, "saves_on"),
+		            *si = cJSON_GetObjectItemCaseSensitive(j, "saves_id");
 		C.info.caps = cJSON_IsBool(cp) ? cJSON_IsTrue(cp) : true;
+		C.info.saves = cJSON_IsTrue(so); // (la copia de partidas, solo si se activa)
+		if (cJSON_IsString(si))
+			util_strlcpy(C.saves_id, si->valuestring, sizeof C.saves_id);
+		cJSON *sv = cJSON_DetachItemFromObjectCaseSensitive(j, "saves");
+		if (cJSON_IsObject(sv))
+			C.saves = sv;
+		else
+			cJSON_Delete(sv);
 		if (cJSON_IsString(fi))
 			util_strlcpy(C.folder_id, fi->valuestring, sizeof C.folder_id);
 		if (cJSON_IsString(ki))
@@ -1327,20 +1779,28 @@ void cloud_init(void)
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	C.thr = threadCreate(thread_main, NULL, 64 * 1024, prio + 1, -2, false);
+	C.thu = threadCreate(thread_up, NULL, 64 * 1024, prio + 2, -2, false);
 	if (C.info.st == CLS_ON) {
 		push(J_ME, NULL, NULL);
 	}
 	C.next_caps = util_ms() + 20000;
+	C.next_saves = util_ms() + 90000;
 }
 
 void cloud_exit(void)
 {
 	C.quit = true;
 	LightEvent_Signal(&C.ev);
+	LightEvent_Signal(&C.evu);
 	if (C.thr) {
 		threadJoin(C.thr, 5000000000ull);
 		threadFree(C.thr);
 		C.thr = NULL;
+	}
+	if (C.thu) {
+		threadJoin(C.thu, 5000000000ull);
+		threadFree(C.thu);
+		C.thu = NULL;
 	}
 	free(C.items);
 	C.items = NULL;
@@ -1471,7 +1931,21 @@ void cloud_set_caps(bool on)
 
 void cloud_backup_now(void)
 {
-	push(J_CAPS, NULL, NULL);
+	if (!queued_up(J_CAPS))
+		push(J_CAPS, NULL, NULL);
+	if (C.info.saves && !queued_up(J_SAVES))
+		push(J_SAVES, NULL, NULL);
+}
+
+void cloud_set_saves(bool on)
+{
+	lock();
+	C.info.saves = on;
+	bump();
+	unlock();
+	save_tokens();
+	if (on && !queued_up(J_SAVES))
+		push(J_SAVES, NULL, NULL); // (la primera copia, ya)
 }
 
 void cloud_mkdir(const char *parent_id, const char *name)
@@ -1527,6 +2001,32 @@ bool cloud_open_stream(const CloudItem *it, bool wait_full)
 	}
 	unlock();
 	return !busy && push_full(J_STREAM, it->id, it->name, NULL, wait_full);
+}
+
+int cloud_resolve(const char *id, const char *name)
+{
+	lock();
+	u32 seq = ++C.res_seq;
+	C.res_st = 1;
+	C.res_path[0] = 0;
+	unlock();
+	char c[16];
+	snprintf(c, sizeof c, "%lu", (unsigned long)seq);
+	if (!push_full(J_RESOLVE, id, name, c, false)) {
+		C.res_st = 3;
+		return -1;
+	}
+	return (int)seq;
+}
+
+int cloud_resolve_poll(int ticket, char *out, size_t n)
+{
+	lock();
+	int r = C.res_seq != (u32)ticket ? -1 : C.res_st == 2 ? 1 : C.res_st == 3 ? -1 : 0;
+	if (r == 1)
+		util_strlcpy(out, C.res_path, n);
+	unlock();
+	return r;
 }
 
 bool cloud_open(const CloudItem *it, const char *sd_dir)

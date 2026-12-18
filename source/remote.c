@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -95,7 +95,7 @@ void remote_open(u32 ip, int web_port, bool mdns, bool fbi, const char *name)
 	for (int i = 0; i < FBI_MAX; i++)
 		R.c[i].fd = -1;
 	R.ip = ip;
-	util_strlcpy(R.name, name && remote_name_ok(name) ? name : "cloud3ds", sizeof R.name);
+	util_strlcpy(R.name, name && remote_name_ok(name) ? name : "i3ds", sizeof R.name);
 	if (!ip)
 		return;
 	if (mdns) {

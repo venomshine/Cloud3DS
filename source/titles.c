@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -48,6 +48,34 @@ static void smdh_text(const u8 *smdh, int lang, int off, char *out, size_t n)
 	util_utf16_to_utf8(out, n, tmp, max);
 }
 
+static bool has_text(const char *s, const char *w)
+{
+	size_t n = strlen(w);
+	for (; *s; s++)
+		if (!strncasecmp(s, w, n))
+			return true;
+	return false;
+}
+
+/* ¿juego o app? Las apps oficiales que no son juegos (vídeo, Pokémon Bank…) van por su nombre; de lo demás,
+ * lo que tiene clasificación por edades es un juego y lo que no (casi todo el homebrew), una app */
+static u8 guess_cat(const TitleInfo *t, const u8 *smdh)
+{
+	static const char *const APPS[] = {"Netflix", "YouTube", "Hulu", "Pokémon Bank", "Poke Transporter", "Poké Transporter", "Pokemon Bank",
+	                                   "Nintendo Video", "Anime Channel", "Crunchyroll", "Amazon", "Flipnote", "Miiverse", "Swapnote",
+	                                   "Nintendo eShop", "Nintendo Network", "Nintendo 3DS Guide", "Nintendo Zone", "Netflix", "Theme Shop",
+	                                   "Nintendo Show", "Nintendo Direct", "SpotPass", "Photos with Mario", "Mii Maker"};
+	for (size_t i = 0; i < sizeof APPS / sizeof *APPS; i++)
+		if (has_text(t->short_en, APPS[i]) || has_text(t->title, APPS[i]))
+			return 1;
+	if (!smdh)
+		return 1;
+	for (int i = 0; i < 16; i++)
+		if (smdh[0x2008 + i] & 0x80) // una clasificación por edades activa
+			return 0;
+	return 1;
+}
+
 static int cmp_title(const void *a, const void *b)
 {
 	return strcasecmp(((const TitleInfo *)a)->title, ((const TitleInfo *)b)->title);
@@ -81,6 +109,7 @@ int titles_list(TitleInfo **out)
 					}
 					if (!x->title[0])
 						snprintf(x->title, sizeof x->title, "%016llX", (unsigned long long)x->tid);
+					x->cat = guess_cat(x, x->smdh ? smdh : NULL);
 				}
 			for (u32 i = 0; i < n; i++) { // y a cada uno, su actualización y sus DLC
 				u32 hi = (u32)(ids[i] >> 32), lo = (u32)ids[i];
@@ -104,6 +133,150 @@ int titles_list(TitleInfo **out)
 	free(info);
 	amExit();
 	return cnt;
+}
+
+bool title_smdh(u64 tid, u8 *smdh) { return read_smdh(tid, smdh); }
+
+/* ---------------------------------------------------------------- tiempo jugado
+ * La consola apunta cada vez que se abre, se cierra, se suspende o se vuelve a un juego, y cuándo se cierra la tapa
+ * (el registro del que sale el Registro de actividad). Se suman los ratos entre abrir y cerrar; con la tapa cerrada
+ * o en el menú HOME no cuenta. Guarda los últimos ~73 000 sucesos: en una consola muy usada, lo más viejo ya no está. */
+typedef struct {
+	u64 tid;
+	int idx;
+} TidIdx;
+
+static int cmp_tidx(const void *a, const void *b)
+{
+	u64 x = ((const TidIdx *)a)->tid, y = ((const TidIdx *)b)->tid;
+	return x < y ? -1 : x > y;
+}
+
+typedef struct {
+	TitleInfo *t;
+	TidIdx *map;
+	int n;
+	u32 week0; // el lunes de esta semana, en minutos desde 2000
+} PlayCtx;
+
+static TitleInfo *play_find(PlayCtx *c, u64 tid)
+{
+	TidIdx k = {tid, 0};
+	TidIdx *f = bsearch(&k, c->map, c->n, sizeof k, cmp_tidx);
+	return f ? &c->t[f->idx] : NULL;
+}
+
+static void play_add(PlayCtx *c, u64 tid, u32 from, u32 to)
+{
+	TitleInfo *t = tid ? play_find(c, tid) : NULL;
+	if (!t || to <= from || to - from > 24 * 60) // (más de un día seguido: el reloj cambió o falta un suceso)
+		return;
+	t->play_min += to - from;
+	for (u32 m = from > c->week0 ? from : c->week0; m < to;) { // lo de esta semana, repartido por días
+		u32 d = (m - c->week0) / 1440;
+		if (d >= 7)
+			break;
+		u32 end = c->week0 + (d + 1) * 1440;
+		if (end > to)
+			end = to;
+		u32 v = t->week[d] + (end - m);
+		t->week[d] = v > 0xFFFF ? 0xFFFF : v;
+		m = end;
+	}
+}
+
+bool titles_playtime(TitleInfo *t, int n)
+{
+	if (n <= 0 || R_FAILED(ptmPlaysInit()))
+		return false;
+	g_ptm_busy = true;
+	bool ok = false;
+	PlayCtx c = {t, malloc(n * sizeof(TidIdx)), n, 0};
+	enum { CH = 1024 };
+	PtmPlayEvent *ev = malloc(CH * sizeof *ev);
+	s32 start = 0, size = 0;
+	if (c.map && ev && R_SUCCEEDED(PTMPLAYS_GetPlayHistoryStart(&start)) && R_SUCCEEDED(PTMPLAYS_GetPlayHistorySize(&size)) && size > 0) {
+		for (int i = 0; i < n; i++)
+			c.map[i] = (TidIdx){t[i].tid, i};
+		qsort(c.map, n, sizeof *c.map, cmp_tidx);
+		time_t now = time(NULL); // (la hora de la consola ya es la local)
+		struct tm tm;
+		gmtime_r(&now, &tm);
+		u32 nowm = now > 946684800 ? (u32)((now - 946684800) / 60) : 0, today = nowm / 1440;
+		int wd = (tm.tm_wday + 6) % 7; // 0 = lunes
+		c.week0 = (today - (u32)wd) * 1440;
+		u64 cur = 0;     // lo que está abierto
+		s64 from = -1;   // desde cuándo cuenta (-1: suspendido, en HOME o con la tapa cerrada)
+		bool lid = false; // se cerró la tapa con un juego en marcha
+		bool clk = false; // se cambió la hora con un juego en marcha
+		s32 at = start, left = size;
+		ok = true;
+		while (left > 0) {
+			s32 k = left < CH ? left : CH, end = 0;
+			if (R_FAILED(PTMPLAYS_GetPlayHistory(&end, ev, at, k)))
+				break;
+			for (s32 i = 0; i < k; i++) {
+				const PtmPlayEvent *e = &ev[i];
+				u64 tid = ptmGetPlayEventTitleId(*e);
+				u32 m = e->minutesSince2000;
+				bool app = tid != PTM_INVALID_TITLE_ID && (u32)(tid >> 32) == 0x00040000u;
+				switch (e->type) {
+				case PTMPLAYEVENT_APPLICATION_LAUNCH:
+				case PTMPLAYEVENT_JUMP_TO_APPLICATION:
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					cur = app ? tid : 0, from = cur ? m : -1;
+					if (cur) {
+						TitleInfo *x = play_find(&c, cur);
+						if (x && m > (x->play_last ? (x->play_last - 946684800u) / 60 : 0))
+							x->play_last = 946684800u + m * 60;
+					}
+					break;
+				case PTMPLAYEVENT_LEAVE_APPLICATION: // al menú HOME: deja de contar, pero sigue abierto
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					from = -1;
+					break;
+				case PTMPLAYEVENT_APPLICATION_EXIT:
+				case PTMPLAYEVENT_SYSTEM_SHUTDOWN:
+					if (cur && from >= 0)
+						play_add(&c, cur, (u32)from, m);
+					cur = 0, from = -1, lid = clk = false;
+					break;
+				case PTMPLAYEVENT_SHELL_CLOSE:
+					lid = cur && from >= 0;
+					if (lid)
+						play_add(&c, cur, (u32)from, m), from = -1;
+					break;
+				case PTMPLAYEVENT_SHELL_OPEN:
+					if (lid && cur)
+						from = m;
+					lid = false;
+					break;
+				case PTMPLAYEVENT_USER_TIME_CHANGE_OLD_TIME:
+					clk = cur && from >= 0;
+					if (clk)
+						play_add(&c, cur, (u32)from, m), from = -1;
+					break;
+				case PTMPLAYEVENT_USER_TIME_CHANGE_NEW_TIME:
+					if (clk && cur)
+						from = m;
+					clk = false;
+					break;
+				default: break;
+				}
+			}
+			at = (at + k) % (s32)PTM_MAX_PLAY_EVENTS;
+			left -= k;
+		}
+		if (cur && from >= 0 && nowm > (u32)from) // lo que sigue abierto (suspendido detrás de i3DS no: está en HOME)
+			play_add(&c, cur, (u32)from, nowm);
+	}
+	free(ev);
+	free(c.map);
+	ptmPlaysExit();
+	g_ptm_busy = false;
+	return ok;
 }
 
 bool title_icon(u64 tid, u16 *px)
@@ -396,6 +569,170 @@ int save_backups_count(const TitleInfo *t, u64 *last)
 	if (last)
 		*last = c.last;
 	return c.n;
+}
+
+
+/* ---------------------------------------------------------------- restaurar una copia (como Checkpoint) */
+
+static int u8to16(u16 *out, int max, const char *s)
+{
+	int o = 0;
+	const u8 *p = (const u8 *)s;
+	while (*p && o < max - 2) {
+		u32 c;
+		if (*p < 0x80)
+			c = *p++;
+		else if ((*p & 0xE0) == 0xC0 && p[1]) {
+			c = (*p & 0x1F) << 6 | (p[1] & 0x3F);
+			p += 2;
+		} else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
+			c = (*p & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F);
+			p += 3;
+		} else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) {
+			c = (*p & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F);
+			p += 4;
+		} else
+			return -1;
+		if (c >= 0x10000) {
+			c -= 0x10000;
+			out[o++] = 0xD800 | (c >> 10);
+			out[o++] = 0xDC00 | (c & 0x3FF);
+		} else
+			out[o++] = c;
+	}
+	out[o] = 0;
+	return o;
+}
+
+typedef struct {
+	FsxEntry *e;
+	int n, cap;
+} EntList;
+
+/* lo que deja macOS (._algo, .DS_Store) no es de la partida: Checkpoint también lo salta */
+static bool junk_name(const char *nm)
+{
+	return !strncmp(nm, "._", 2) || !strcmp(nm, ".DS_Store") || !strcmp(nm, ".") || !strcmp(nm, "..");
+}
+
+static bool ent_cb(const FsxEntry *e, void *u)
+{
+	EntList *l = u;
+	if (junk_name(e->name))
+		return true;
+	if (l->n == l->cap) {
+		int nc = l->cap ? l->cap * 2 : 16;
+		FsxEntry *ne = realloc(l->e, nc * sizeof *ne);
+		if (!ne)
+			return false;
+		l->e = ne, l->cap = nc;
+	}
+	l->e[l->n++] = *e;
+	return true;
+}
+
+/* primero se mira la copia entera, sin tocar la partida: cuántos archivos tiene y si caben sus rutas */
+static bool vet_dir(const char *sd, const char *rel, int depth, int *files)
+{
+	if (depth > 16)
+		return false;
+	EntList l = {0};
+	if (fsx_list(sd, false, ent_cb, &l) < 0) {
+		free(l.e);
+		return false;
+	}
+	bool ok = true;
+	for (int i = 0; ok && i < l.n; i++) {
+		char s2[800], r2[600];
+		if (snprintf(r2, sizeof r2, "%s/%s", rel, l.e[i].name) >= 250) // la partida no admite rutas tan largas
+			ok = false;
+		else if (l.e[i].dir) {
+			snprintf(s2, sizeof s2, "%s/%s", sd, l.e[i].name);
+			ok = vet_dir(s2, r2, depth + 1, files);
+		} else
+			(*files)++;
+	}
+	free(l.e);
+	return ok;
+}
+
+static bool put_dir(FS_Archive a, const char *sd, const char *rel, u8 *buf)
+{
+	EntList l = {0};
+	if (fsx_list(sd, false, ent_cb, &l) < 0) {
+		free(l.e);
+		return false;
+	}
+	bool ok = true;
+	for (int i = 0; ok && i < l.n; i++) {
+		char s2[800], r2[600];
+		u16 p16[300];
+		snprintf(s2, sizeof s2, "%s/%s", sd, l.e[i].name);
+		snprintf(r2, sizeof r2, "%s/%s", rel, l.e[i].name);
+		int pl = u8to16(p16, 300, r2);
+		if (pl < 0) {
+			ok = false;
+			break;
+		}
+		FS_Path fp = {PATH_UTF16, (pl + 1) * 2, p16};
+		if (l.e[i].dir) {
+			ok = R_SUCCEEDED(FSUSER_CreateDirectory(a, fp, 0)) && put_dir(a, s2, r2, buf);
+			continue;
+		}
+		char sp[820];
+		snprintf(sp, sizeof sp, "sdmc:%s", s2);
+		FILE *in = fopen(sp, "rb");
+		Handle f;
+		u64 sz = l.e[i].size, off = 0;
+		if (!in || R_FAILED(FSUSER_CreateFile(a, fp, 0, sz)) || R_FAILED(FSUSER_OpenFile(&f, a, fp, FS_OPEN_WRITE, 0))) {
+			if (in)
+				fclose(in);
+			ok = false;
+			break;
+		}
+		while (off < sz) {
+			size_t rd = fread(buf, 1, sz - off > 64 * 1024 ? 64 * 1024 : (size_t)(sz - off), in);
+			u32 wr = 0;
+			if (!rd || R_FAILED(FSFILE_Write(f, &wr, off, buf, rd, 0)) || wr != rd)
+				break;
+			off += rd;
+		}
+		if (off != sz)
+			ok = false;
+		FSFILE_Close(f);
+		fclose(in);
+	}
+	free(l.e);
+	return ok;
+}
+
+int save_restore(const TitleInfo *t, const char *src)
+{
+	int files = 0;
+	if (!vet_dir(src, "", 0, &files))
+		return -3; // la copia no se puede leer o tiene rutas que no caben
+	if (!files)
+		return -4; // vacía: Checkpoint tampoco la pone (borraría la partida y no dejaría nada)
+	u32 path[3] = {MEDIATYPE_SD, (u32)t->tid, (u32)(t->tid >> 32)};
+	FS_Archive a;
+	if (R_FAILED(FSUSER_OpenArchive(&a, ARCHIVE_USER_SAVEDATA, (FS_Path){PATH_BINARY, sizeof path, path})))
+		return -1; // el juego aún no tiene partida: hay que abrirlo una vez
+	u8 *buf = malloc(64 * 1024);
+	bool ok = buf && R_SUCCEEDED(FSUSER_DeleteDirectoryRecursively(a, fsMakePath(PATH_ASCII, "/")));
+	if (ok)
+		ok = put_dir(a, src, "", buf);
+	free(buf);
+	if (ok)
+		ok = R_SUCCEEDED(FSUSER_ControlArchive(a, ARCHIVE_ACTION_COMMIT_SAVE_DATA, NULL, 0, NULL, 0));
+	FSUSER_CloseArchive(a);
+	if (ok) {
+		// como Checkpoint: se borra el «valor seguro» para que el juego acepte la partida de antes
+		u64 sv = ((u64)SECUREVALUE_SLOT_SD << 32) | ((((u32)t->tid >> 8) & 0xFFFFF) << 8);
+		u8 existed = 0;
+		FSUSER_ControlSecureSave(SECURESAVE_ACTION_DELETE, &sv, sizeof sv, &existed, 1);
+	}
+	util_log("restaurar la partida %016llX desde %s: %d archivos%s", (unsigned long long)t->tid, src, files, ok ? "" : " (error)");
+	return ok ? 0 : -2;
 }
 
 /* ---------------------------------------------------------------- liberar espacio: por partes y datos extra */

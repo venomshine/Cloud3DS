@@ -1,6 +1,6 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
@@ -35,6 +35,8 @@ typedef struct {
 } MusicState;
 
 bool music_is_audio(const char *name);
+/* enciende el audio (ndsp) si aún no lo está, con el mismo firmware que la música; desde el hilo principal */
+bool music_audio_up(void);
 /* empieza por start, con names (de dir) como lista. Con dir "", names son rutas enteras (de carpetas distintas) */
 bool music_play(const char *dir, char (*names)[256], int n, int start);
 /* añadir al final de la lista que suena, sin cortarla (las que ya estén, no); cuántas se añadieron */
@@ -49,6 +51,10 @@ void music_set_shuffle(bool on); /* para la próxima lista (music_play): sin reo
 void music_repeat(void);
 void music_get(MusicState *s);
 bool music_playing(void);  /* sonando (no en pausa) */
+/* la que sonará después (su nombre en la lista); false si no hay (la última, o repetir una) */
+bool music_next_name(char *out, size_t n);
+/* las que sonarán después, en orden (como mucho max); cuántas */
+int  music_queue(char (*out)[256], int max);
 /* la carátula de la canción actual, si la trae (RGBA, malloc); *track dice de cuál */
 bool music_cover(u8 **rgba, int *w, int *h, u32 *track);
 /* ecualizador: el preset (MU_EQ_*), guardado en la SD; se aplica desde el siguiente búfer */

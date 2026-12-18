@@ -1,11 +1,11 @@
 /*
- * Cloud3DS - tu nube local para Nintendo 3DS
- * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/Cloud3DS
+ * i3DS
+ * Copyright (C) 2026 VENOMSHiNE - https://github.com/venomshine/i3DS
  *
  * Software libre bajo la GNU General Public License v3 con términos adicionales
  * de atribución (sección 7). Consulta LICENSE y NOTICE.md.
  */
-// Cloud3DS - componentes de interfaz
+// i3DS - componentes de interfaz
 #pragma once
 #include "gfx.h"
 #include "icons.h"
@@ -74,13 +74,14 @@ void toast(const char *msg);
 void toast_icon(const char *msg, int ic, u32 col);   // con icono y color propios
 void toast_draw_top(void);
 void toast_draw_float(void);      // abajo, en una píldora (sobre páginas web)
-float toast_header_alpha(void);   // 1 sin aviso; baja mientras el aviso ocupa la cabecera
+float toast_header_alpha(void);
 
-typedef struct { bool open; float anim; char title[64]; char msg[300]; char ok[24]; int ctx; bool danger; } Dialog;
+typedef struct { bool open; float anim; char title[64]; char msg[300]; char ok[24]; int ctx; bool danger; int icon; } Dialog; // icon: 0, o un icono en un círculo arriba (dialog_icon)
 extern Dialog g_dialog;
 void dialog_open(int ctx, const char *title, const char *msg, const char *ok, bool danger);
 int  dialog_update(void);               // 1 aceptar, 0 cancelar, -1 nada
 void dialog_draw(void);
+void dialog_icon(int ic);              // tras dialog_open: el icono en un círculo de color arriba
 
 // ------------------------------------------------------------ teclado del sistema
 bool kb_input(const char *hint, const char *initial, char *out, int outsz, bool multiline, bool password);
@@ -88,6 +89,7 @@ bool kb_pin(const char *hint, char *out, int outsz);   // teclado numérico, exa
 
 // ------------------------------------------------------------ QR
 bool draw_qr(const char *text, float x, float y, float maxsize, float alpha);
+bool draw_qr_mark(const char *text, float x, float y, float size, float alpha); /* con el logo de i3DS en medio */
 int  qr_size_for(const char *text);
 
 // ------------------------------------------------------------ texto de botones (glifos del sistema)
