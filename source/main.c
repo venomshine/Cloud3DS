@@ -1659,6 +1659,7 @@ static void music_top(float a)
 
 // abajo, sobre las pestañas mientras suena: play/pausa, lo que suena y siguiente; tocarla abre el reproductor
 #define MU_BAR_H 30
+#define MN_ZONE 11 /* la franja de abajo donde empieza el gesto de minimizar (la barra de música queda encima) */
 static bool vw_is_open(void);
 static bool mu_bar_shown(void)
 {
@@ -1668,7 +1669,7 @@ static bool mu_bar_shown(void)
 // el hueco de la barrita al pie de las listas: aparece y se va con ella, sin saltos
 static void mu_inset_step(bool shown)
 {
-	float want = shown ? MU_BAR_H + 8 : 0;
+	float want = shown ? MU_BAR_H + 16 : 0;
 	g_mu_inset = g_a11y.reduce_motion ? want : approach(g_mu_inset, want, 16);
 	if (fabsf(g_mu_inset - want) < 0.5f)
 		g_mu_inset = want;
@@ -1679,7 +1680,7 @@ static void music_bar(void)
 	if (!mu_bar_shown())
 		return;
 	mu_sync_cover();
-	float y = SCR_H - TABBAR_H - MU_BAR_H - 4, x = 8, w = BOT_W - 16;
+	float y = SCR_H - TABBAR_H - MU_BAR_H - MN_ZONE - 1, x = 8, w = BOT_W - 16;
 	draw_shadow(x, y + 2, w, MU_BAR_H, 12, T.shadow);
 	draw_rrect(x, y, w, MU_BAR_H, 12, T.surface2);
 	float f = MU.s.dur_ms ? fminf(1, (float)mu_pos() / MU.s.dur_ms) : 0;
@@ -11677,7 +11678,7 @@ static void sc_home(bool sheet)
 		for (int i = 0; i < SCH.nq; i++)
 			it[n++] = (ScItem){8, y, BOT_W - 16, 28, 4, i, -1}, y += 28;
 	}
-	float total = y + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0); // (al final, lo que tapa el reproductor)
+	float total = y + 8 + (mu_bar_shown() ? MU_BAR_H + MN_ZONE + 3 : 0); // (al final, lo que tapa el reproductor)
 	// con la cruceta: al más cercano en esa dirección; los carruseles, hasta lo elegido
 	if (SCV.hsel >= n)
 		SCV.hsel = n - 1;
@@ -12071,7 +12072,7 @@ static void sc_bottom(void)
 		const int C = 3;
 		const float M = 12, G = 10, CW = (BOT_W - 2 * M - (C - 1) * G) / C, CH = CW + 32;
 		int rows = (cnt + C - 1) / C;
-		float total = rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0);
+		float total = rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + MN_ZONE + 3 : 0);
 		if (U.buttons && !sheet) {
 			u32 k = g_krepeat;
 			if ((k & KEY_RIGHT) && l->sel + 1 < cnt)
@@ -13061,7 +13062,7 @@ static void ml_bottom(void)
 		const int C = 3;
 		const float M = 12, G = 10, CW = (BOT_W - 2 * M - (C - 1) * G) / C, CH = CW + 32;
 		int rows = (cnt + C - 1) / C;
-		float total = rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0);
+		float total = rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + MN_ZONE + 3 : 0);
 		if (U.buttons && !sheet && !g_dialog.open) {
 			u32 k = g_krepeat;
 			if ((k & KEY_RIGHT) && l->sel + 1 < cnt)
@@ -20213,7 +20214,8 @@ static struct {
 	int lift;        // el hueco del icono que se lleva (-1 ninguno)
 	bool lift_key;   // …cogido con A (se mueve con la cruceta)
 	float edit_a;    // entrada del modo edición
-} HM = {.open = true, .lift = -1};
+	int mini;        // la app minimizada deslizando hacia arriba (-1 ninguna): al abrirla sigue donde estaba
+} HM = {.open = true, .lift = -1, .mini = -1};
 
 static int hm_app(int slot) { return HM.ord[slot]; }
 
@@ -22127,6 +22129,8 @@ static struct {
 	int app;
 	Spring p;
 	struct { float x, y, s, at; } r[AP_N]; // (dónde se dibujó cada icono la última vez)
+	bool from;             // al volver: desde dónde se encoge (minimizada con el dedo), no desde la pantalla entera
+	float fx, fy, fw, fh, fr;
 } ZM;
 
 static void zm_note(int app, float x, float y, float s)
@@ -22139,7 +22143,7 @@ static void zm_start(int app, bool open)
 {
 	if (g_a11y.reduce_motion || app < 0 || app >= AP_N || (open && g_time - ZM.r[app].at > 0.5f))
 		return; // (al volver, su sitio se apunta al dibujar el inicio en este mismo fotograma)
-	ZM.on = true, ZM.open = open, ZM.app = app;
+	ZM.on = true, ZM.open = open, ZM.app = app, ZM.from = false;
 	spring_set(&ZM.p, 0);
 }
 
@@ -22156,8 +22160,11 @@ static void zm_draw(void)
 	}
 	float f = ZM.open ? e : 1 - e; // (cuánto de la pantalla ocupa)
 	const float *t = &ZM.r[ZM.app].x;
-	float x = t[0] * (1 - f), y = t[1] * (1 - f), w = t[2] + (BOT_W - t[2]) * f, h = t[2] + (SCR_H - t[2]) * f;
-	float r = t[2] * 0.30f * (1 - f) + 12 * f;
+	float fx = 0, fy = 0, fw = BOT_W, fh = SCR_H, fr = 12;
+	if (!ZM.open && ZM.from)
+		fx = ZM.fx, fy = ZM.fy, fw = ZM.fw, fh = ZM.fh, fr = ZM.fr;
+	float x = t[0] + (fx - t[0]) * f, y = t[1] + (fy - t[1]) * f, w = t[2] + (fw - t[2]) * f, h = t[2] + (fh - t[2]) * f;
+	float r = t[2] * 0.30f * (1 - f) + fr * f;
 	u32 col = ap_col(ZM.app);
 	if (ZM.open) {
 		// fuera del hueco, aún el inicio; dentro, la app con su color encima que se va
@@ -22201,6 +22208,20 @@ static void hm_launch(int i)
 	if (HM.open)
 		zm_start(i, true); // (desde su icono)
 	hm_save();
+	if (HM.mini == i) { // minimizada: vuelve donde se dejó
+		HM.mini = -1;
+		if (i == AP_CLOUD) {
+			CLU.open = true;
+			return;
+		}
+		if (U.app == i) {
+			HM.open = false;
+			U.buttons = false;
+			U.nav_eat = true;
+			return;
+		}
+	}
+	HM.mini = -1; // (abrir otra: la minimizada empieza de cero la próxima vez)
 	if (U.app == AP_FILES && U.tab == TAB_FILES && (F.path[0] == '/' || F.trash))
 		util_strlcpy(FILES_LAST, F.path, sizeof FILES_LAST);
 	switch (i) {
@@ -22631,6 +22652,8 @@ static void hm_bottom(void)
 		float ss = up ? s * 1.12f : s, o = (ss - s) / 2;
 		hm_tile(hm_app(i), tx + jx - o, ty + jy - o, ss, i == HM.sel && !HM.strip, !HM.small, 1);
 		zm_note(hm_app(i), tx, ty, s);
+		if (hm_app(i) == HM.mini) // (minimizada: un puntito bajo su icono)
+			draw_circle(tx + s / 2, ty + s + (HM.small ? 5 : 7 + text_lineh(0.36f)), 2, col_alpha(T.text2, 0.75f));
 		if (!modal && !HM.edit && !g_touch.drag && tap(tx - 4, ty - 4, s + 8, s + (HM.small ? 8 : 22))) {
 			if (HM.sel == i || HM.small) // (como en el menú de la consola: tocar la elegida la abre)
 				hm_launch(hm_app(i));
@@ -23077,7 +23100,7 @@ static void rl_bottom(void)
 		const int C = 4;
 		const float M = 14, G = 12, CW = (BOT_W - 2 * M - (C - 1) * G) / C, CHC = CW * 1.42f, CH = CHC + 24, TOP = 22;
 		int rows = (cnt + C - 1) / C;
-		float total = TOP + rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + 6 : 0);
+		float total = TOP + rows * (CH + 8) + 8 + (mu_bar_shown() ? MU_BAR_H + MN_ZONE + 3 : 0);
 		if (U.buttons && !sheet && !g_dialog.open) {
 			u32 k = g_krepeat;
 			if ((k & KEY_RIGHT) && l->sel + 1 < cnt)
@@ -26049,6 +26072,128 @@ static void nt_poll(void)
 	}
 }
 
+// ---- minimizar deslizando hacia arriba desde el borde de abajo (como en iOS): la app se encoge siguiendo el dedo y, al
+// soltar, vuelve a su icono y sigue donde estaba (un puntito bajo el icono lo indica). Si el dedo no sube lo
+// suficiente, vuelve a ocupar la pantalla. La rayita de abajo está oculta: sale al tocar el borde y se va con la app
+static struct {
+	bool drag, moved;
+	float x0, y0, x, y, vy;
+	float dy, dx; // cuánto se ha subido (y de lado)
+	float bar;    // la rayita
+	float bar_until;
+	bool view;    // la app dibujada encogida en este fotograma
+	float rx, ry, rw, rh, rr;
+} MN;
+
+static void mn_rect(float dy, float dx, float *x, float *y, float *w, float *h, float *r)
+{
+	float d = clampf(dy / 200, 0, 1), s = 1 - 0.55f * d;
+	*w = BOT_W * s, *h = SCR_H * s;
+	*x = (BOT_W - *w) / 2 + dx * 0.35f * d;
+	*y = SCR_H - dy * 0.85f - *h;
+	*r = 6 + 16 * d;
+}
+
+static void mn_minimize(void)
+{
+	bool cl = CLU.open;
+	int app = cl ? AP_CLOUD : U.app;
+	if (cl)
+		CLU.open = false;
+	hm_show();
+	if (cl)
+		zm_start(AP_CLOUD, false);
+	HM.mini = app;
+	if (ZM.on && !ZM.open)
+		ZM.from = true, ZM.fx = MN.rx, ZM.fy = MN.ry, ZM.fw = MN.rw, ZM.fh = MN.rh, ZM.fr = MN.rr;
+	MN.drag = MN.moved = false, MN.dy = MN.dx = 0, MN.bar = 0, MN.bar_until = 0;
+}
+
+// antes de dibujar la app: el gesto (con el toque de verdad) y, si está encogida, el inicio detrás. true si el toque
+// es del gesto (la app no lo recibe)
+// recién minimizada: el inicio ya en este fotograma (sin el toque que soltó)
+static void mn_home_now(void)
+{
+	g_kdown = g_krepeat = 0;
+	memset(&g_touch, 0, sizeof g_touch);
+	hm_bottom();
+}
+
+static bool mn_begin(bool can)
+{
+	MN.view = false;
+	if (!can) {
+		MN.drag = MN.moved = false, MN.dy = MN.dx = 0, MN.bar = 0;
+		return false;
+	}
+	bool own = MN.drag;
+	if (g_touch.down && g_touch.sy >= SCR_H - MN_ZONE) {
+		MN.drag = own = true, MN.moved = false;
+		MN.x0 = MN.x = g_touch.x, MN.y0 = MN.y = g_touch.y, MN.vy = 0;
+		MN.bar_until = g_time + 1e6f;
+	}
+	if (MN.drag && g_touch.held) {
+		float ms = fmaxf(1, g_dt * 1000);
+		MN.vy = (MN.y - g_touch.y) / ms;
+		MN.x = g_touch.x, MN.y = g_touch.y;
+		MN.dy = fmaxf(0, MN.y0 - MN.y), MN.dx = MN.x - MN.x0;
+		if (MN.dy > 4)
+			MN.moved = true;
+	}
+	if (MN.drag && !g_touch.up && !g_touch.held) // (el dedo se fue sin pasar por aquí: nada)
+		MN.drag = MN.moved = false, MN.dy = MN.dx = 0;
+	if (MN.drag && g_touch.up) {
+		MN.drag = false;
+		own = true;
+		if (!MN.moved)
+			MN.bar_until = g_time + 1.2f;
+		else {
+			mn_rect(MN.dy, MN.dx, &MN.rx, &MN.ry, &MN.rw, &MN.rh, &MN.rr);
+			if (MN.dy > 60 || MN.vy > 0.6f) {
+				mn_minimize();
+				return true;
+			}
+			MN.bar_until = g_time + 0.25f;
+		}
+	}
+	if (!MN.drag && MN.dy > 0) { // (sin llegar: vuelve a ocupar la pantalla)
+		MN.dy = g_a11y.reduce_motion ? 0 : approach(MN.dy, 0, 14);
+		MN.dx = g_a11y.reduce_motion ? 0 : approach(MN.dx, 0, 14);
+		if (MN.dy < 0.5f)
+			MN.dy = MN.dx = 0;
+	}
+	MN.bar = approach(MN.bar, g_time < MN.bar_until ? 1 : 0, 14);
+	if (MN.dy > 0.01f) { // detrás, el inicio (sin tocarlo), que se acerca a medida que se encoge la app
+		float d = clampf(MN.dy / 200, 0, 1);
+		mn_rect(MN.dy, MN.dx, &MN.rx, &MN.ry, &MN.rw, &MN.rh, &MN.rr);
+		u32 kd = g_kdown, kr = g_krepeat;
+		Touch tc = g_touch;
+		g_kdown = g_krepeat = 0;
+		memset(&g_touch, 0, sizeof g_touch);
+		draw_screen_bg(BOT_W);
+		gfx_view_set(BOT_W / 2.0f, SCR_H / 2.0f, 0.94f + 0.06f * d, 0, 0);
+		hm_bottom();
+		gfx_view_end(0, 0);
+		draw_rect(0, 0, BOT_W, SCR_H, col_alpha(T.bg, 0.65f * (1 - d)));
+		g_kdown = kd, g_krepeat = kr, g_touch = tc;
+		draw_shadow(MN.rx, MN.ry + 4, MN.rw, MN.rh, MN.rr, T.shadow);
+		gfx_view_set(0, 0, MN.rw / BOT_W, MN.rx, MN.ry);
+		draw_screen_bg(BOT_W);
+		MN.view = true;
+	}
+	return own;
+}
+
+// después de la app: la rayita (es parte de la app: se encoge con ella) y, si estaba encogida, sus esquinas
+static void mn_end(void)
+{
+	if (MN.bar > 0.01f)
+		draw_rrect(BOT_W / 2 - 36, SCR_H - 8, 72, 4, 2, col_alpha(T.text, 0.45f * MN.bar));
+	if (MN.view)
+		gfx_view_end(MN.rr, T.bg);
+	MN.view = false;
+}
+
 static void draw_bottom(void)
 {
 	gfx_target(g_bot, T.bg);
@@ -26091,8 +26236,15 @@ static void draw_bottom(void)
 		cl_open_poll();
 		// encima de la nube: abriendo un archivo, la hoja del ZIP o el reproductor; lo de debajo no recibe nada
 		bool over = CLU.info.opening || ZS.open || MU.open || (VW.cloud && VW.kind && (CLU.om || g_dialog.open));
+		bool mn = mn_begin(!over && !CLU.om && !CLU.hm && !CLU.mo && !(VW.cloud && VW.kind) && !g_dialog.open);
+		if (!CLU.open) { // (minimizada: el inicio)
+			mn_home_now();
+			return;
+		}
 		u32 kd = g_kdown, kr = g_krepeat;
 		Touch tc = g_touch;
+		if (mn)
+			memset(&g_touch, 0, sizeof g_touch), tc = g_touch;
 		if (over) {
 			g_kdown = g_krepeat = 0;
 			memset(&g_touch, 0, sizeof g_touch);
@@ -26108,6 +26260,7 @@ static void draw_bottom(void)
 			if (over)
 				g_kdown = kd, g_krepeat = kr, g_touch = tc;
 		}
+		mn_end();
 		zs_draw();
 		music_sheet();
 		cl_open_overlay();
@@ -26130,10 +26283,17 @@ static void draw_bottom(void)
 	bool viewer = U.tab == TAB_FILES && VW.kind;
 	bool overlay = QA.open || DVS.open || UL.open || FM.open || PM.open || TY.open || VS.open || MA.open || MC.open || sx_is_open() || TS.open || HS.open || XS.open || ZS.open || DS.open || QRS.open || TT.open || TT.rs_open || MU.open || U.ins_pend || viewer;
 	mu_inset_step(!overlay && !g_dialog.open && mu_bar_shown());
+	bool mn = mn_begin(!overlay && !g_dialog.open && U.app >= 0 && U.app < AP_N);
+	if (hm_is_open()) { // (minimizada: el inicio)
+		mn_home_now();
+		return;
+	}
+	if (mn)
+		memset(&g_touch, 0, sizeof g_touch), tc = g_touch;
 	if (overlay) {
 		g_kdown = g_krepeat = 0;
 		memset(&g_touch, 0, sizeof g_touch);
-	} else if (mu_bar_shown() && tc.sy >= SCR_H - TABBAR_H - MU_BAR_H - 4 && tc.sy < SCR_H - TABBAR_H) // la barrita de la música: lo de debajo no se toca
+	} else if (mu_bar_shown() && tc.sy >= SCR_H - TABBAR_H - MU_BAR_H - MN_ZONE - 1 && tc.sy < SCR_H - TABBAR_H - MN_ZONE) // la barrita de la música: lo de debajo no se toca
 		memset(&g_touch, 0, sizeof g_touch);
 	hdr_frame(!overlay);
 	if (viewer) {
@@ -26174,6 +26334,7 @@ static void draw_bottom(void)
 	U.nav_eat = false;
 	if (!overlay && !g_dialog.open)
 		music_bar(); // con la entrada de verdad (lo de debajo no la recibió)
+	mn_end();
 	if (U.tab == TAB_FILES) {
 		f_menu();
 		pm_draw();

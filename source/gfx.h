@@ -91,6 +91,8 @@ void draw_screen_bg(float w);
 void gfx_sheet_note(float k);   // una hoja abierta en k (0..1) en este fotograma
 void gfx_sheet_frame(void);     // al empezar a dibujar la de abajo
 void gfx_view_unshrink(void);   // antes del velo de la hoja (y al terminar la pantalla)
+void gfx_view_set(float px, float py, float s, float tx, float ty); // dibujar encogido (minimizar)
+void gfx_view_end(float r, u32 col);
 void gfx_view_custom(bool on);  // hay otra transformación puesta (el lector girado)
 void draw_surface(float x, float y, float w, float h, float r, float a); // una tarjeta (T.surface) con volumen
 void draw_button_body(float x, float y, float w, float h, float r, u32 bg, bool pressed, float a);                                            // el fondo, con su degradado

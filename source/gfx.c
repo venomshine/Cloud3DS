@@ -242,9 +242,9 @@ void gfx_blur_end(GfxBlur *b, C3D_RenderTarget *screen, float amount) {
 // vuelve a la escala normal antes de dibujar su velo (gfx_view_unshrink)
 static float s_sk_prev, s_sk_now;
 static bool s_shrunk;
-static float s_vs = 1, s_vpx, s_vpy, s_vty;
+static float s_vs = 1, s_vpx, s_vpy, s_vty, s_vtx;
 static void vmap(float *x, float *y) {
-    *x = s_vpx + (*x - s_vpx) * s_vs;
+    *x = s_vpx + (*x - s_vpx) * s_vs + s_vtx;
     *y = s_vpy + (*y - s_vpy) * s_vs + s_vty;
 }
 void gfx_sheet_note(float k) {
@@ -259,7 +259,7 @@ void gfx_sheet_frame(void) {
     if (k < 0.002f || g_a11y.reduce_motion || s_redirected)
         return;
     draw_rect(0, 0, BOT_W, SCR_H, 0xFF000000);
-    s_vs = 1 - 0.075f * k, s_vpx = BOT_W / 2.0f, s_vpy = SCR_H / 2.0f, s_vty = 4 * k;
+    s_vs = 1 - 0.075f * k, s_vpx = BOT_W / 2.0f, s_vpy = SCR_H / 2.0f, s_vty = 4 * k, s_vtx = 0;
     C2D_Flush();
     C2D_ViewReset();
     C2D_ViewTranslate(s_vpx, s_vpy + s_vty), C2D_ViewScale(s_vs, s_vs), C2D_ViewTranslate(-s_vpx, -s_vpy);
@@ -296,6 +296,32 @@ void gfx_view_unshrink(void) {
 // el recorte que está puesto (para que un texto que se desplaza recorte dentro de él y luego lo devuelva)
 static struct { bool on; float x, y, w, h; } s_clipr;
 static void scissor(float x, float y, float w, float h);
+// la pantalla de abajo dibujada a otra escala y en otro sitio (minimizar una app): lo de después, y su recorte, también
+void gfx_view_set(float px, float py, float s, float tx, float ty) {
+    C2D_Flush();
+    s_vs = s, s_vpx = px, s_vpy = py, s_vtx = tx, s_vty = ty;
+    C2D_ViewReset();
+    C2D_ViewTranslate(px + tx, py + ty), C2D_ViewScale(s, s), C2D_ViewTranslate(-px, -py);
+    s_shrunk = true;
+    if (s_clipr.on) scissor(s_clipr.x, s_clipr.y, s_clipr.w, s_clipr.h);
+}
+// vuelve a la escala normal; r > 0: las esquinas de lo encogido, redondeadas sobre col
+void gfx_view_end(float r, u32 col) {
+    if (!s_shrunk) return;
+    s_shrunk = false;
+    C2D_Flush();
+    C2D_ViewReset();
+    if (s_clipr.on) scissor(s_clipr.x, s_clipr.y, s_clipr.w, s_clipr.h);
+    float x0 = 0, y0 = 0, x1 = BOT_W, y1 = SCR_H;
+    vmap(&x0, &y0), vmap(&x1, &y1);
+    if (r > 0.5f) {
+        corner_mask(x0, y0, 1, 1, r, col);
+        corner_mask(x1, y0, -1, 1, r, col);
+        corner_mask(x0, y1, 1, -1, r, col);
+        corner_mask(x1, y1, -1, -1, r, col);
+    }
+}
+
 void gfx_clip(float x, float y, float w, float h) {
     s_clipr.on = true, s_clipr.x = x, s_clipr.y = y, s_clipr.w = w, s_clipr.h = h;
     scissor(x, y, w, h);
