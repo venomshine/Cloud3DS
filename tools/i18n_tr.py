@@ -2007,5 +2007,8 @@ TR = {
     'Se liberarán %s': ('%s will be freed', '%sが空きます'),
     'DESINSTALANDO': ('UNINSTALLING', 'アンインストール中'),
     'BORRANDO LOS DATOS EXTRA': ('DELETING EXTRA DATA', '追加データを削除中'),
+    'Enviar a dispositivos': ('Send to devices', 'デバイスに送る'),
+    'Buscando tus dispositivos…': ('Looking for your devices…', 'デバイスを探しています…'),
+    'No hay ningún dispositivo vinculado': ('No devices linked', 'リンクされたデバイスはありません'),
 }
 

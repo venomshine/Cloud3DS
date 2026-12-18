@@ -7412,6 +7412,7 @@ static struct {
 } MA, MC;
 
 static void sx_open(void);
+static void sx_open_one(void);
 static void ms_do(int act)
 {
 	if (act == FA_SEND) {
@@ -8729,7 +8730,7 @@ static void ma_draw(void)
 		acts[n] = FA_COPY, ic[n] = IC_DUP, lab[n] = _("Copiar"), col[n++] = T.text;
 		if (!lock)
 			acts[n] = FA_MOVE, ic[n] = IC_FOLDER, lab[n] = _("Cortar"), col[n++] = T.text;
-		acts[n] = FA_SEND, ic[n] = IC_3DS, lab[n] = _("Enviar a otra 3DS"), col[n++] = T.accent;
+		acts[n] = FA_SEND, ic[n] = IC_SEND, lab[n] = _("Enviar a dispositivos"), col[n++] = T.accent;
 		acts[n] = FA_COLORS, ic[n] = IC_STAR, lab[n] = _("Destacar"), col[n++] = T.text;
 		if (!lock)
 			acts[n] = FA_DELETE, ic[n] = IC_TRASH, lab[n] = _("Eliminar"), col[n++] = T.danger;
@@ -14336,6 +14337,8 @@ static void f_menu_open(void)
 	FM.acts[FM.n++] = FA_COPY;
 	if (!locked)
 		FM.acts[FM.n++] = FA_DELETE;
+	if (!F.trash)
+		FM.acts[FM.n++] = FA_SEND;
 	if (!vw_is_open())
 		FM.acts[FM.n++] = FA_SELECT;
 	if (!e->dir)
@@ -14365,13 +14368,14 @@ static const char *fa_name(int a)
 	case FA_ZIP: return _("Comprimir en ZIP");
 	case FA_CLOUD: return _("Subir a OneDrive");
 	case FA_READ: return _("Abrir en Libros");
+	case FA_SEND: return _("Enviar a dispositivos");
 	default: return _("Destacar");
 	}
 }
 
 static IconId fa_icon(int a)
 {
-	static const IconId IC[13] = {IC_DOWNLOAD, IC_PEN, IC_FOLDER, IC_DUP, IC_TRASH, IC_STAR, IC_NOTE, IC_CODE, IC_CHECK, IC_SHIELD, IC_ARCHIVE, IC_CLOUD, IC_BOOK};
+	static const IconId IC[14] = {IC_DOWNLOAD, IC_PEN, IC_FOLDER, IC_DUP, IC_TRASH, IC_STAR, IC_NOTE, IC_CODE, IC_CHECK, IC_SHIELD, IC_ARCHIVE, IC_CLOUD, IC_BOOK, IC_SEND};
 	return IC[a];
 }
 
@@ -14521,6 +14525,12 @@ static void fa_run(int a)
 	if (a == FA_SELECT) {
 		ms_start(e->name);
 		f_build_view();
+		return;
+	}
+	if (a == FA_SEND) { // el mismo envío que con varios, con este solo
+		ms_start(e->name);
+		f_build_view();
+		sx_open_one();
 		return;
 	}
 	if (a == FA_ZIP) { // el nombre se pide con el teclado, fuera del dibujo
@@ -19984,8 +19994,8 @@ static void sh_bottom(void)
 	sh_options();
 }
 
-// ---- Archivos: «Enviar a otra 3DS». Busca las consolas vinculadas que están disponibles ahora y envía lo elegido a la
-// que se toque
+// ---- Archivos: «Enviar a dispositivos». Una sola lista, como «Enviar al móvil» de los QR: los móviles y PC vinculados y
+// las otras 3DS vinculadas que están disponibles ahora; los conectados primero
 static struct {
 	bool open, just;
 	float anim, t0;
@@ -20001,6 +20011,7 @@ static struct {
 	int sent;      // a cuál se está enviando (su sitio en peers) o -1
 	u32 sent_rev;  // (el envío que es)
 	float sent_t;  // desde cuándo se ve cómo acabó
+	bool single;   // abierta desde el menú de un archivo: al cerrar sin enviar, se deja de elegir
 } SXP = {.rev = ~0u, .sent = -1};
 
 static bool sx_is_open(void) { return SXP.open || SXP.anim > 0.01f; }
@@ -20018,46 +20029,50 @@ static void sx_open(void)
 	SXP.size = ms_size(&SXP.ndir);
 	share_discover(); // (comprueba también cuáles de las vinculadas responden ahora)
 	SXP.t0 = g_time, SXP.rev = ~0u, SXP.sel = 0;
-	SXP.all = false, SXP.sent = -1;
+	SXP.all = false, SXP.sent = -1, SXP.single = false;
 	SXP.open = SXP.just = true;
 }
 
-// una consola en el radar: el logo de i3DS en redondo, su nombre y por dónde llega; enviando, un aro con lo que va
-static void sx_avatar(const SharePeer *p, float cx, float cy, bool hl, bool ring, const ShareXfer *x, float a)
+// desde el menú de un archivo: con él solo elegido; si se cierra sin enviar, se deja de elegir
+static void sx_open_one(void)
 {
-	const float R = 22;
-	if (hl)
-		draw_circle(cx, cy, R + 5, col_alpha(T.accent, 0.25f * a)), draw_ring(cx, cy, R + 4, 1.5f, col_alpha(T.accent, a));
-	draw_circle(cx, cy, R + 1, col_alpha(T.surface2, a));
-	draw_mark(cx, cy, R * 1.55f, a);
-	if (ring && x) {
-		if (x->st == SF_RUN && x->total) {
-			float f = (float)((double)x->done / x->total);
-			draw_ring(cx, cy, R + 4, 3, col_alpha(T.text3, 0.25f * a));
-			draw_arc(cx, cy, R + 4, 3, -(float)M_PI / 2, -(float)M_PI / 2 + 2 * (float)M_PI * f, col_alpha(T.accent, a));
-		} else if (x->st == SF_PREP || x->st == SF_WAIT || x->st == SF_RUN) {
-			float a0 = g_a11y.reduce_motion ? 0 : g_time * 5;
-			draw_arc(cx, cy, R + 4, 3, a0, a0 + 1.6f, col_alpha(T.accent, a));
-		} else if (x->st == SF_DONE)
-			sh_badge(cx + R * 0.72f, cy + R * 0.72f, 8, IC_CHECK, T.ok, a);
-		else
-			sh_badge(cx + R * 0.72f, cy + R * 0.72f, 8, IC_CLOSE, T.danger, a);
-	} else if (p->trusted)
-		sh_badge(cx + R * 0.72f, cy + R * 0.72f, 7, IC_SHIELD, T.ok, a);
-	text_draw_center_clip(p->name[0] ? p->name : "3DS", cx, cy + R + 7, 96, TS_SUB, col_alpha(T.text, a));
-	const char *how = _("Wi-Fi");
-	if (ring && x)
-		how = x->st == SF_DONE ? _("Enviado") : x->st == SF_REFUSED ? _("Rechazado") : x->st == SF_NOSPACE ? _("Sin espacio")
-		    : x->st == SF_FAIL ? _("No se envió") : x->st == SF_CANCELED ? _("Cancelado") : x->st == SF_RUN ? _("Enviando…") : _("Esperando…");
-	text_draw_center_clip(how, cx, cy + R + 7 + text_lineh(TS_SUB), 96, TS_SUB,
-	                      col_alpha(ring && x && x->st == SF_DONE ? T.ok : ring && x && x->st >= SF_REFUSED ? T.danger : T.text3, a));
+	sx_open();
+	SXP.single = SXP.open;
+}
+
+// a un móvil o PC: la web de ese dispositivo lo verá (y ofrecerá descargarlo) en cuanto mire si hay novedades
+static void sx_to_dev(const Device *d)
+{
+	char *names = malloc(4000);
+	if (!names)
+		return;
+	size_t l = 0;
+	names[0] = 0;
+	for (int i = 0; i < MS.n; i++) {
+		size_t k = strlen(MS.nm[i]);
+		if (l + k + 2 > 4000)
+			break; // (la web los pide en un ZIP, con este límite)
+		memcpy(names + l, MS.nm[i], k);
+		l += k;
+		names[l++] = '\n';
+		names[l] = 0;
+	}
+	server_inbox_set(d->token, F.path, names);
+	free(names);
+	char m[160];
+	snprintf(m, sizeof m, dev_online(d) ? _("Enviado a %s") : _("%s lo recibirá al abrir la web"), d->name);
+	toast_icon(m, IC_CHECK, T.ok);
 }
 
 static void sx_draw(void)
 {
 	SXP.anim = approach(SXP.anim, SXP.open ? 1 : 0, 14);
-	if (SXP.anim < 0.01f)
+	if (SXP.anim < 0.01f) {
+		if (SXP.single && !SXP.open && MS.on && SXP.sent < 0)
+			ms_end();
+		SXP.single = false;
 		return;
+	}
 	g_sheets_now++;
 	if (share_rev() != SXP.rev) {
 		SXP.rev = share_rev();
@@ -20068,13 +20083,7 @@ static void sx_draw(void)
 			if (SXP.peers[i].paired && SXP.peers[i].online)
 				SXP.avail[SXP.na++] = i;
 		}
-		for (int i = 3; SXP.sent >= 0 && i < SXP.na; i++) // (a la que se envía, siempre entre las tres de delante)
-			if (SXP.avail[i] == SXP.sent) {
-				int t = SXP.avail[2];
-				SXP.avail[2] = SXP.sent, SXP.avail[i] = t;
-			}
 	}
-	// como AirDrop: hasta tres consolas en un radar y, si hay más, «Ver todo» con la lista entera
 	ShareXfer x;
 	share_send_state(&x);
 	bool sending = SXP.sent >= 0 && x.rev == SXP.sent_rev;
@@ -20082,151 +20091,143 @@ static void sx_draw(void)
 		SXP.sent_t = g_time;
 	if (sending && SXP.sent_t && g_time - SXP.sent_t > 1.6f && SXP.open) // (acabó: se ve un momento y se cierra)
 		SXP.open = false;
-	bool list = SXP.all && SXP.na > 3 && !sending;
-	const float RH = 36, top = 66, bot = 16, RAD = 104;
-	float body = !SXP.na ? 84 : list ? SXP.na * RH : RAD + (SXP.na > 3 ? 30 : 0);
-	if (list && top + body + bot > SCR_H - 8)
-		body = SCR_H - 8 - top - bot;
-	float y = f_sheet_bg(SXP.anim, top + body + bot);
+	// la lista: móviles y PC conectados, las 3DS disponibles y luego los móviles y PC sin conexión
+	int di[MAX_DEVICES], nd = device_order(di), ndon = 0;
+	while (ndon < nd && dev_online(&V.dev[di[ndon]]))
+		ndon++;
+	int kind[MAX_DEVICES + SHARE_PEERS], who[MAX_DEVICES + SHARE_PEERS], n = 0;
+	for (int i = 0; i < ndon; i++)
+		kind[n] = 0, who[n++] = di[i];
+	for (int i = 0; i < SXP.na; i++)
+		kind[n] = 1, who[n++] = SXP.avail[i];
+	for (int i = ndon; i < nd; i++)
+		kind[n] = 0, who[n++] = di[i];
+	const float PAD = 10, HH = 34, RH = 42, BH = 34;
+	int vis = n < 3 ? (n ? n : 1) : 3;
+	float h = 14 + HH + vis * RH + 10 + BH + 16;
+	float y = f_sheet_bg(SXP.anim, h);
 	bool fresh = SXP.just, live = SXP.open && !fresh;
 	SXP.just = false;
-	g_fa = ease_out_cubic(SXP.anim);
-	text_draw_clip(list ? _("Todas tus consolas") : _("Enviar a otra 3DS"), 20, y + 16, BOT_W - 40, 0.56f, FA(T.text));
-	char sub[96], sz[24];
-	snprintf(sub, sizeof sub, SXP.n == 1 ? _("1 elemento") : _("%d elementos"), SXP.n);
-	if (!SXP.ndir && SXP.size) {
-		util_fmt_size(sz, sizeof sz, SXP.size);
-		snprintf(sub + strlen(sub), sizeof sub - strlen(sub), " · %s", sz);
+	float sa = ease_out_cubic(SXP.anim);
+	g_fa = sa;
+	// el título y «B Cerrar»
+	float hy = y + 14;
+	char cl[48];
+	snprintf(cl, sizeof cl, "%s %s", GLYPH_B, _("Cerrar"));
+	float cw = text_width(cl, TS_SUB) + 18, cx = BOT_W - 6 - PAD - cw;
+	draw_rrect(cx, hy + 7, cw, 20, 10, FA(touch_in(cx, hy + 2, cw, 30) ? T.divider : T.surface2));
+	text_draw_center(cl, cx + cw / 2, hy + 17 - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.text2));
+	text_draw_clip(_("Enviar a dispositivos"), 6 + PAD + 6, hy + 17 - text_lineh(TS_BODY) / 2, cx - 26, TS_BODY, FA(T.text));
+	if (SXP.sel >= n)
+		SXP.sel = 0;
+	if (U.buttons && live && n && !sending) {
+		if (g_krepeat & KEY_DOWN) SXP.sel = (SXP.sel + 1) % n;
+		if (g_krepeat & KEY_UP) SXP.sel = (SXP.sel + n - 1) % n;
 	}
-	text_draw_clip(sub, 20, y + 36, BOT_W - 40, TS_SUB, FA(T.text3));
-	char cap[48];
-	util_strlcpy(cap, _("Disponibles"), sizeof cap);
-	f_upper(cap);
-	f_caps(cap, 24, y + top - 14, BOT_W - 48);
-	const float X = 14, W = BOT_W - 28;
-	float cy = y + top;
-	int pick = -1;
-	bool see_all = false;
-	if (!SXP.na) { // aún nada: buscando, o ninguna disponible
-		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
-		draw_surface(X, cy, W, body, 12, g_fa);
+	int first = SXP.sel >= vis ? SXP.sel - vis + 1 : 0;
+	if (sending) // (a la que se envía, a la vista)
+		for (int i = 0; i < n; i++)
+			if (kind[i] == 1 && who[i] == SXP.sent)
+				first = i >= vis ? i - vis + 1 : 0;
+	float rx = 6 + PAD, rw = BOT_W - 12 - 2 * PAD;
+	if (!n) { // aún nada: buscando las consolas, o ninguno vinculado
 		bool searching = g_time - SXP.t0 < 4;
-		if (searching) { // las ondas del radar, buscando
-			for (int k = 0; k < 3 && !g_a11y.reduce_motion; k++) {
-				float ph = fmodf(g_time * 0.7f + k / 3.0f, 1);
-				draw_ring(BOT_W / 2, cy + 24, 8 + 22 * ph, 1.2f, FA(col_alpha(T.accent, 0.5f * (1 - ph))));
-			}
-			draw_mark(BOT_W / 2, cy + 24, 20, g_fa);
-		} else
-			draw_icon(IC_3DS, BOT_W / 2, cy + 24, 18, FA(T.text3));
-		const char *t = searching ? _("Buscando tus consolas…") : SXP.npaired ? _("Ninguna está disponible ahora") : _("Aún no has vinculado ninguna consola");
-		const char *s = searching ? "" : SXP.npaired ? _("Abre i3DS en la otra consola, conectada a la misma red Wi-Fi.") : _("Vincúlala desde Compartir.");
-		text_draw_center_clip(t, BOT_W / 2, cy + 42, W - 20, TS_BODY, FA(T.text));
-		if (*s)
-			text_draw_center_clip(s, BOT_W / 2, cy + 60, W - 20, TS_SUB, FA(T.text2));
-	} else if (!list) {
-		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
-		draw_surface(X, cy, W, body, 12, g_fa);
-		int shown = SXP.na < 3 ? SXP.na : 3;
-		if (SXP.sel >= shown)
-			SXP.sel = 0;
-		if (U.buttons && live && !sending) {
-			if (g_krepeat & KEY_RIGHT) SXP.sel = (SXP.sel + 1) % shown;
-			if (g_krepeat & KEY_LEFT) SXP.sel = (SXP.sel + shown - 1) % shown;
-			if ((g_krepeat & KEY_DOWN) && SXP.na > 3) SXP.sel = 3;
-			if ((g_krepeat & KEY_UP) && SXP.sel == 3) SXP.sel = 0;
-		}
-		// las ondas detrás, que salen del centro
-		float rcy = cy + 34;
-		gfx_clip(X, cy, W, RAD);
-		for (int k = 0; k < 3 && !g_a11y.reduce_motion; k++) {
-			float ph = fmodf(g_time * 0.35f + k / 3.0f, 1);
-			draw_ring(BOT_W / 2, rcy, 20 + 120 * ph, 1, FA(col_alpha(T.accent, 0.22f * (1 - ph))));
-		}
-		gfx_clip_off();
-		float sa = g_fa, colw = W / shown;
-		for (int i = 0; i < shown; i++) {
-			int pi = SXP.avail[i];
-			const SharePeer *p = &SXP.peers[pi];
-			float k = f_stagger(SXP.anim, i + 1), ax = X + colw * (i + 0.5f), ay = rcy + (1 - k) * 8;
-			g_fa = sa * k;
-			bool me = sending && pi == SXP.sent;
-			bool hl = !sending && ((U.buttons && SXP.sel == i) || (live && touch_in(ax - colw / 2, cy, colw, RAD)));
-			sx_avatar(p, ax, ay, hl, me, me ? &x : NULL, g_fa * (sending && !me ? 0.4f : 1));
-			if (live && !sending && (tap(ax - colw / 2, cy, colw, RAD) || (U.buttons && SXP.sel == i && (g_kdown & KEY_A))))
-				pick = pi;
-		}
-		g_fa = sa;
-		if (SXP.na > 3) { // «Ver todo (N)»
-			char va[48];
-			snprintf(va, sizeof va, _("Ver todo (%d)"), SXP.na);
-			float vw = text_width(va, TS_SUB) + 24, vx = BOT_W / 2 - vw / 2, vy = cy + RAD + 2;
-			bool vh = (U.buttons && SXP.sel == 3) || (live && touch_in(vx, vy, vw, 24));
-			draw_rrect(vx, vy, vw, 22, 11, FA(vh ? col_alpha(T.accent, 0.25f) : T.surface2));
-			if (U.buttons && SXP.sel == 3)
-				draw_rrect_outline(vx, vy, vw, 22, 11, 1.5f, FA(T.accent));
-			text_draw_center(va, BOT_W / 2, vy + 11 - text_lineh(TS_SUB) / 2, TS_SUB, FA(T.accent));
-			see_all = live && !sending && (tap(vx, vy, vw, 24) || (U.buttons && SXP.sel == 3 && (g_kdown & KEY_A)));
-		}
-	} else { // la lista entera
-		draw_shadow(X, cy + 2, W, body, 12, FA(col_alpha(T.shadow, 0.6f)));
-		draw_surface(X, cy, W, body, 12, g_fa);
-		if (SXP.sel >= SXP.na)
-			SXP.sel = 0;
-		if (U.buttons && live) {
-			if (g_krepeat & KEY_DOWN) SXP.sel = (SXP.sel + 1) % SXP.na;
-			if (g_krepeat & KEY_UP) SXP.sel = (SXP.sel + SXP.na - 1) % SXP.na;
-		}
-		int fit = (int)(body / RH), first = SXP.sel >= fit ? SXP.sel - fit + 1 : 0;
-		float sa = g_fa;
-		for (int i = first; i < SXP.na && i < first + fit; i++) {
-			const SharePeer *p = &SXP.peers[SXP.avail[i]];
-			int v = i - first;
-			float k = f_stagger(SXP.anim, v + 1), ry = cy + v * RH + (1 - k) * 6;
-			g_fa = sa * k;
-			if (v)
-				draw_rect(X + 42, cy + v * RH, W - 48, 1, FA(T.divider));
-			bool hl = (U.buttons && SXP.sel == i) || (live && touch_in(X, ry, W, RH));
-			if (hl)
-				f_hl(X + 4, ry + 2, W - 8, RH - 4, 9, U.buttons && SXP.sel == i);
-			draw_circle(X + 22, ry + 18, 13, FA(T.surface2));
-			draw_mark(X + 22, ry + 18, 20, g_fa);
-			text_draw_clip(p->name[0] ? p->name : "3DS", X + 42, ry + 3, W - 70, TS_BODY, FA(T.text));
-			text_draw_clip(p->trusted ? _("Wi-Fi · De confianza") : _("Wi-Fi"), X + 42, ry + 19, W - 70, TS_SUB, FA(T.text3));
-			draw_icon(IC_SEND, X + W - 18, ry + RH / 2, 11, FA(T.accent));
-			if (live && (tap(X, ry, W, RH) || (U.buttons && SXP.sel == i && (g_kdown & KEY_A))))
-				pick = SXP.avail[i];
-		}
-		g_fa = sa;
+		const char *t = searching ? _("Buscando tus dispositivos…") : _("No hay ningún dispositivo vinculado");
+		const char *st = searching ? "" : _("Vincúlalo en Compartir escaneando el código QR.");
+		float ry = hy + HH;
+		text_draw_clip(t, rx + 6, ry + 5, rw - 12, TS_BODY, FA(T.text));
+		if (*st)
+			text_draw_clip(st, rx + 6, ry + 22, rw - 12, TS_SUB, FA(T.text3));
 	}
+	int pick = -1;
+	for (int v = 0; v < vis && first + v < n; v++) {
+		int i = first + v;
+		float ry = hy + HH + v * RH;
+		float k = f_stagger(SXP.anim, v + 1), dy = (1 - k) * 6;
+		bool me = sending && kind[i] == 1 && who[i] == SXP.sent;
+		g_fa = sa * k * (sending && !me ? 0.4f : 1);
+		if (i == SXP.sel || (live && !sending && touch_in(rx, ry, rw, RH)))
+			draw_rrect(rx, ry + 1, rw, RH - 2, 10, FA(T.surface2));
+		if (U.buttons && i == SXP.sel && !sending)
+			draw_rrect_outline(rx, ry + 1, rw, RH - 2, 10, 1.5f, FA(T.accent));
+		draw_rrect(rx + 6, ry + 6 + dy, 28, 28, 8, FA(T.dark ? T.surface : T.bg));
+		char v1[96], when[24];
+		const char *nm;
+		bool on;
+		u32 vc;
+		if (kind[i] == 0) {
+			const Device *d = &V.dev[who[i]];
+			nm = d->name;
+			draw_icon(dev_icon(d), rx + 20, ry + RH / 2 + dy, 14, FA(T.text2));
+			on = dev_online(d);
+			if (on)
+				util_strlcpy(v1, _("Conectado ahora"), sizeof v1);
+			else if (d->last_seen) {
+				util_fmt_when(when, sizeof when, d->last_seen);
+				snprintf(v1, sizeof v1, _("Última conexión: %s"), when);
+			} else
+				util_strlcpy(v1, _("Desconectado"), sizeof v1);
+			vc = on ? T.ok : T.text3;
+		} else {
+			const SharePeer *p = &SXP.peers[who[i]];
+			nm = p->name[0] ? p->name : "3DS";
+			draw_icon(IC_3DS, rx + 20, ry + RH / 2 + dy, 14, FA(T.text2));
+			on = !me;
+			util_strlcpy(v1, _("Conectado ahora"), sizeof v1);
+			vc = T.ok;
+			if (me) {
+				util_strlcpy(v1, x.st == SF_DONE ? _("Enviado") : x.st == SF_REFUSED ? _("Rechazado") : x.st == SF_NOSPACE ? _("Sin espacio")
+				                : x.st == SF_FAIL ? _("No se envió") : x.st == SF_CANCELED ? _("Cancelado") : x.st == SF_RUN ? _("Enviando…") : _("Esperando…"),
+				             sizeof v1);
+				if (x.st == SF_RUN && x.total) {
+					size_t l = strlen(v1);
+					snprintf(v1 + l, sizeof v1 - l, " %d %%", (int)((double)x.done * 100 / x.total));
+				}
+				vc = x.st == SF_DONE ? T.ok : x.st >= SF_REFUSED ? T.danger : T.text3;
+			}
+		}
+		text_draw_clip(nm, rx + 44, ry + 5 + dy, rw - 54, TS_BODY, FA(T.text));
+		float vx = rx + 44;
+		if (on) {
+			draw_circle(vx + 3.5f, ry + 28 + dy, 3.5f, FA(T.ok));
+			vx += 11;
+		}
+		text_draw_clip(v1, vx, ry + 22 + dy, rw - (vx - rx) - 10, TS_SUB, FA(vc));
+		if (live && !sending && tap(rx, ry, rw, RH)) {
+			if (SXP.sel == i)
+				pick = i; // (un segundo toque en el mismo, lo envía)
+			SXP.sel = i;
+		}
+	}
+	g_fa = sa * f_stagger(SXP.anim, vis + 1) * (sending || !n ? 0.4f : 1);
+	float by = hy + HH + vis * RH + 10;
+	char bl[96];
+	snprintf(bl, sizeof bl, _("Enviar a %s"), !n ? "" : kind[SXP.sel] == 0 ? V.dev[who[SXP.sel]].name
+	                                          : SXP.peers[who[SXP.sel]].name[0] ? SXP.peers[who[SXP.sel]].name : "3DS");
+	bool send = lb_btn(16, by + (1 - g_fa) * 6, BOT_W - 32, BH, GLYPH_A, bl, FA(T.on_fill), FA(T.fill));
 	g_fa = 1;
 	if (!live)
 		return;
-	if (see_all) {
-		SXP.all = true, SXP.sel = 0;
-	} else if (pick >= 0) {
-		const char *pp[F_MAX];
-		for (int i = 0; i < SXP.n; i++)
-			pp[i] = SXP.paths[i];
-		if (share_send_files(pick, pp, SXP.n)) {
-			share_send_state(&x);
-			SXP.sent = pick, SXP.sent_rev = x.rev, SXP.sent_t = 0;
-			SXP.all = false; // (se ve en el radar, con su aro)
-			for (int i = 0; i < SXP.na; i++) // (la elegida, entre las tres de delante)
-				if (SXP.avail[i] == pick && i >= 3) {
-					int t = SXP.avail[2];
-					SXP.avail[2] = pick, SXP.avail[i] = t;
-				}
+	if (n && !sending && (send || pick >= 0 || (g_kdown & KEY_A))) {
+		int i = SXP.sel;
+		if (kind[i] == 0) {
+			sx_to_dev(&V.dev[who[i]]);
+			SXP.open = false;
 			ms_end();
-		} else
-			toast_icon(_("Ya se está enviando algo. Espera a que termine."), IC_CLOSE, T.danger);
-	} else if ((g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y)) {
-		if (SXP.all && (g_kdown & KEY_B))
-			SXP.all = false, SXP.sel = 0;
-		else
-			SXP.open = false; // (lo que se envía sigue: se avisa al acabar)
-	}
-	g_kdown &= ~(KEY_A | KEY_B | KEY_Y);
+		} else {
+			const char *pp[F_MAX];
+			for (int j = 0; j < SXP.n; j++)
+				pp[j] = SXP.paths[j];
+			if (share_send_files(who[i], pp, SXP.n)) {
+				share_send_state(&x);
+				SXP.sent = who[i], SXP.sent_rev = x.rev, SXP.sent_t = 0;
+				ms_end();
+			} else
+				toast_icon(_("Ya se está enviando algo. Espera a que termine."), IC_CLOSE, T.danger);
+		}
+	} else if (tap(cx, hy + 2, cw, 30) || (g_kdown & (KEY_B | KEY_Y)) || (g_touch.up && !g_touch.drag && g_touch.sy < y))
+		SXP.open = false; // (lo que se envía a una 3DS sigue: se avisa al acabar)
+	g_kdown &= ~(KEY_A | KEY_B | KEY_X | KEY_Y);
 	g_touch.up = false;
 }
 

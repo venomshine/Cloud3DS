@@ -243,6 +243,12 @@ h1.big{font-size:32px;line-height:1.1;letter-spacing:-.4px;margin:14px 0 4px;wor
 .social .gh{color:var(--text)}.social .dc{color:#5865f2}.social .kf{color:#ff5e5b}
 
 /* barra de selección */
+.paste{display:flex;gap:8px;background:var(--card);border-radius:var(--r);padding:8px;margin-top:12px;align-items:center;animation:fin .3s both}
+.paste input{flex:1;min-width:0;height:40px;border:0;outline:0;background:var(--card2);border-radius:10px;padding:0 12px;font-size:16px}
+.paste input::placeholder{color:var(--muted)}
+.paste .btn{height:40px;border-radius:10px}
+.ibl{margin:4px 0 16px;max-height:40vh;overflow:auto;background:var(--card2)}
+.ibl .row{min-height:50px;cursor:default}
 .selbar{position:fixed;left:12px;right:12px;bottom:18px;z-index:40;background:var(--card);border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.22);padding:8px;display:flex;align-items:center;gap:2px;transform:translateY(160%);transition:transform .28s cubic-bezier(.2,.9,.3,1.1)}
 .selbar.show{transform:none}
 .selbar .n{flex:1;font-weight:600;padding:0 8px;white-space:nowrap}
@@ -615,7 +621,7 @@ es:{
  capFolders:"Carpetas",
  console:"La consola",
  details:"Detalles",
- dlClear:"Quitar las terminadas",
+ dlClear:"Quitar las terminadas",ibT1:"1 archivo de la consola",ibT:"%1 archivos de la consola",ibNo:"Ahora no",dlPaste:"Pega un enlace",dlSent1:"Enviado a la consola",
  dlD2:"La consola lo descarga de Internet. Puedes cerrar esta página y la descarga continuará.",
  dlDone:"Terminadas",
  dlFail:"Con errores",
@@ -814,7 +820,7 @@ en:{
  capFolders:"Folders",
  console:"The console",
  details:"Details",
- dlClear:"Clear finished",
+ dlClear:"Clear finished",ibT1:"1 file from the console",ibT:"%1 files from the console",ibNo:"Not now",dlPaste:"Paste a link",dlSent1:"Sent to the console",
  dlD2:"The console downloads it from the internet. You can close this page and the download will continue.",
  dlDone:"Finished",
  dlFail:"Failed",
@@ -1013,7 +1019,7 @@ ja:{
  capFolders:"フォルダ",
  console:"本体",
  details:"詳細",
- dlClear:"完了したものを消す",
+ dlClear:"完了したものを消す",ibT1:"本体からのファイル（1件）",ibT:"本体からのファイル（%1件）",ibNo:"今はしない",dlPaste:"リンクを貼り付け",dlSent1:"本体に送りました",
  dlD2:"本体がインターネットからダウンロードします。このページを閉じてもダウンロードは続行されます。",
  dlDone:"完了",
  dlFail:"エラー",
@@ -1435,13 +1441,14 @@ function startApp(){
  clearInterval(window._rev);window._rev=setInterval(pollRev,2000);
 }
 // cambios hechos desde la consola u otro dispositivo: lo abierto se actualiza solo
-let fsRev=null,shotRev=null,cardBusy=false,lnRev=null;
+let fsRev=null,shotRev=null,cardBusy=false,lnRev=null,ibBusy=false;
 async function pollRev(){
  if(document.hidden||$("#app").classList.contains("hide"))return;
  let r;try{r=await api("GET","rev")}catch(e){return}
  if(shotRev!==null&&r.shot&&r.shot!==shotRev)showShot();
  shotRev=r.shot;
  if(r.card&&!cardBusy){let seen="";try{seen=localStorage.getItem("c3d_card")||""}catch(e){}if(String(r.card)!==seen)showCard()}
+ if(r.ib&&!ibBusy){let seen="";try{seen=localStorage.getItem("c3d_ib")||""}catch(e){}if(String(r.ib)!==seen)showInbox()}
  if(r.nt!==undefined&&r.nt!==NT.rev)loadNotifs();
  if(r.ln!==undefined&&r.ln!==lnRev){lnRev=r.ln;loadLinks()}
  if(fsRev!==null&&r.fs!==fsRev&&!await softReload())return; // ocupado (un menú abierto…): se intenta luego
@@ -2142,10 +2149,20 @@ function renderDls(){
  const L=$("#list"),a=DL.items.slice().reverse(),ro=S.info.readonly;
  const run=a.filter(i=>i.st==="run"||i.st==="paused"),q=a.filter(i=>i.st==="queued"),done=a.filter(i=>i.st==="done"||i.st==="canceled"),fail=a.filter(i=>i.st==="fail");
  const grp=(c,l)=>l.length?`<div class="cap">${c}<span class="r" style="color:var(--muted)">${l.length}</span></div><div class="list">${l.map(i=>dlRow(i,1)).join("")}</div>`:"";
- L.innerHTML=`<div class="tools">${ro?"":`<button class="btn pri keep" id="tDl">${svg("globe")}<span class="lbl">${t("dlNet")}</span></button>`}<div class="grow"></div>${done.length||fail.length?`<button class="btn keep" id="dlClr"><span class="lbl">${t("dlClear")}</span></button>`:""}</div>`+
+ const form=ro?"":`<form class="paste" id="dlPF"><input id="dlPU" type="url" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="${t("dlPaste")}" aria-label="${t("dlPaste")}"><button class="btn pri" type="submit">${svg("down")}${t("download")}</button></form>`;
+ if(!L.querySelector("#dlsBody")||!!L.querySelector("#dlPF")===ro)L.innerHTML=form+`<div id="dlsBody"></div>`; // (el campo no se vuelve a dibujar: no pierde lo escrito)
+ L.querySelector("#dlsBody").innerHTML=(done.length||fail.length?`<div class="tools"><div class="grow"></div><button class="btn keep" id="dlClr"><span class="lbl">${t("dlClear")}</span></button></div>`:"")+
   (a.length?grp(t("dlRun"),run)+grp(t("dlQueue"),q)+grp(t("dlFail"),fail)+grp(t("dlDone"),done):`<div class="empty"><div class="big">${svg("down")}</div><b>${t("dlNoneT")}</b>${t("dlNoneD")}</div>`)+
   `<p class="sub2">${t("dlsNote")}</p>`;
 }
+$("#list").addEventListener("submit",async e=>{
+ if(e.target.id!=="dlPF")return;
+ e.preventDefault();
+ const u=$("#dlPU"),url=u.value.trim();
+ if(!/^https?:\/\/\S+$/i.test(url)){toast(t("dlBad"));return}
+ try{await api("POST","dl",{d:"/",hash:"",after:"install"},"url="+encodeURIComponent(url))}catch(err){toast(errText(err));return}
+ u.value="";toast(t("dlSent1"));DL.min=false;pollDl();
+});
 async function dlOp(id,op){
  if(op==="insecure"&&!await ask({title:t("dlInsecureQ"),text:t("dlInsecureD"),ok:t("dlInsecureGo"),danger:true}))return;
  try{await api("POST","dl_op",{id,op})}catch(err){toast(errText(err))}pollDl();
@@ -2934,6 +2951,27 @@ $("#cardc").addEventListener("click",async e=>{
   try{if(navigator.canShare&&!navigator.canShare({files:[f]}))throw 0;await navigator.share({files:[f]})}catch(err){if(err&&err.name==="AbortError")return;toast(t("shotNoShare"))}}
  else{const a=document.createElement("a");a.href=URL.createObjectURL(CD.blob);a.download=CD.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 });
+/* ---------- Archivos → «Enviar a dispositivos» en la consola: lo que le mandaron a este dispositivo ---------- */
+async function showInbox(){
+ ibBusy=true;
+ try{
+  const r=await api("GET","inbox");
+  if(!r.rev)return;
+  try{localStorage.setItem("c3d_ib",String(r.rev))}catch(e){}
+  const it=r.items.filter(i=>!i.gone);if(!it.length)return;
+  const tot=it.reduce((a,i)=>a+i.s,0),dirs=it.some(i=>i.d);
+  const row=i=>{const k=kind(i);return`<div class="row">${badge(KIC[k]||"file",KCOL[k])}<div class="meta"><b>${esc(i.n)}</b>${i.d?"":`<span>${fsize(i.s)}</span>`}</div></div>`};
+  const m=modal(`<div class="dlg"><h3>${it.length===1?t("ibT1"):t("ibT",it.length)}</h3>${dirs?"":`<p style="margin-bottom:10px">${fsize(tot)}</p>`}
+   <div class="list ibl">${it.map(row).join("")}</div>
+   <div class="btns"><button class="btn" data-r="0">${t("ibNo")}</button><button class="btn pri" data-r="1">${t("download")}</button></div></div>`,true);
+  await new Promise(res=>{
+   m.el.addEventListener("click",e=>{const b=e.target.closest("[data-r]");if(!b)return;m.close();
+    if(b.dataset.r==="1"){if(it.length===1&&!it[0].d)download(join(r.dir,it[0].n));else zipDownload(r.dir,it.map(i=>i.n))}
+    res()});
+   new MutationObserver((_,o)=>{if(!document.body.contains(m.el)){o.disconnect();res()}}).observe(document.body,{childList:true});
+  });
+ }catch(e){}finally{ibBusy=false}
+}
 /* ---------- MD5 y SHA-256 (los calcula la consola) ---------- */
 async function hashDlg(p){
  const m=modal(`<div class="dlg hash"><h3>${t("hashA")}</h3><p class="hn">${esc(base(p))}</p><div class="hb"><div class="loading" style="padding:10px"><span class="spin"></span></div></div>

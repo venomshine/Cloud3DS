@@ -803,17 +803,69 @@ static void shots_tick(void)
 	util_log("captura nueva: %s %s", s.top, s.bot);
 }
 
+/* Archivos → «Enviar a dispositivos»: lo último que se le mandó a cada dispositivo (hasta 8) */
+#define IB_N 8
+static struct {
+	char tok[33];
+	u32 rev;
+	char dir[256];
+	char names[4000]; /* uno por línea (lo mismo que acepta zip_prep) */
+} IB[IB_N];
+
+void server_inbox_set(const char *tok, const char *dir, const char *names)
+{
+	if (!tok || !*tok)
+		return;
+	state_lock();
+	int k = -1, old = 0;
+	for (int i = 0; i < IB_N && k < 0; i++)
+		if (!strcmp(IB[i].tok, tok))
+			k = i;
+	for (int i = 0; i < IB_N && k < 0; i++)
+		if (!IB[i].tok[0])
+			k = i;
+	if (k < 0) { // todos ocupados: el más antiguo
+		for (int i = 1; i < IB_N; i++)
+			if (IB[i].rev < IB[old].rev)
+				old = i;
+		k = old;
+	}
+	u32 r = (u32)time(NULL), top = 0;
+	for (int i = 0; i < IB_N; i++)
+		if (IB[i].rev > top)
+			top = IB[i].rev;
+	IB[k].rev = r > top ? r : top + 1;
+	util_strlcpy(IB[k].tok, tok, sizeof IB[k].tok);
+	util_strlcpy(IB[k].dir, dir, sizeof IB[k].dir);
+	util_strlcpy(IB[k].names, names, sizeof IB[k].names);
+	G.rev++;
+	state_unlock();
+}
+
+/* con el cerrojo tomado: el de este dispositivo, o -1 */
+static int ib_mine(Conn *c)
+{
+	if (c->dev < 0)
+		return -1;
+	for (int i = 0; i < IB_N; i++)
+		if (IB[i].rev && !strcmp(IB[i].tok, G.dev[c->dev].token))
+			return i;
+	return -1;
+}
+
 static void h_rev(Conn *c)
 {
-	char b[128];
+	char b[192];
 	web_seen_ms = util_ms();
 	state_lock();
 	bool mine = c->dev >= 0 && G.card_rev && !strcmp(G.card_tok, G.dev[c->dev].token); // la tarjeta, solo al que se la mandaron
 	u32 fs = G.fsrev, shot = G.shots_live ? G.shot_rev : 0, card = mine ? G.card_rev : 0;
+	int ib = ib_mine(c);
+	u32 ibr = ib >= 0 ? IB[ib].rev : 0;
 	state_unlock();
-	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu,\"nt\":%lu,\"ln\":%lu,\"dl\":%lu}", (unsigned long)fs,
+	int n = snprintf(b, sizeof b, "{\"fs\":%lu,\"shot\":%lu,\"card\":%lu,\"nt\":%lu,\"ln\":%lu,\"dl\":%lu,\"ib\":%lu}", (unsigned long)fs,
 	                 (unsigned long)shot, (unsigned long)card, (unsigned long)news_feed_rev(), (unsigned long)hist_rev(),
-	                 (unsigned long)dl_rev());
+	                 (unsigned long)dl_rev(), (unsigned long)ibr);
 	resp(c, 200, "application/json", b, n, NULL);
 }
 
@@ -832,6 +884,48 @@ static void h_shot(Conn *c)
 	buf_json_str(&b, G.shot_bot);
 	buf_puts(&b, "}");
 	state_unlock();
+	resp_json(c, 200, &b);
+	free(b.p);
+}
+
+/* lo que le mandaron a este dispositivo: la carpeta y sus nombres, con lo que ocupa cada uno */
+static void h_inbox(Conn *c)
+{
+	Buf b = {0};
+	char dir[256], names[4000];
+	u32 rev = 0;
+	state_lock();
+	int k = ib_mine(c);
+	if (k >= 0) {
+		rev = IB[k].rev;
+		util_strlcpy(dir, IB[k].dir, sizeof dir);
+		util_strlcpy(names, IB[k].names, sizeof names);
+	}
+	state_unlock();
+	buf_printf(&b, "{\"ok\":true,\"rev\":%lu,\"dir\":", (unsigned long)rev);
+	buf_json_str(&b, rev ? dir : "");
+	buf_puts(&b, ",\"items\":[");
+	if (rev) {
+		int n = 0;
+		for (char *s = names, *e; *s; s = e) {
+			e = strchr(s, '\n');
+			if (e)
+				*e++ = 0;
+			else
+				e = s + strlen(s);
+			if (!*s)
+				continue;
+			char full[512];
+			struct stat st;
+			snprintf(full, sizeof full, "%s%s%s", dir, strcmp(dir, "/") ? "/" : "", s);
+			bool ok = stat(full, &st) == 0;
+			buf_printf(&b, "%s{\"n\":", n++ ? "," : "");
+			buf_json_str(&b, s);
+			buf_printf(&b, ",\"d\":%s,\"s\":%llu,\"gone\":%s}", ok && S_ISDIR(st.st_mode) ? "true" : "false",
+			           ok && !S_ISDIR(st.st_mode) ? (unsigned long long)st.st_size : 0ULL, ok ? "false" : "true");
+		}
+	}
+	buf_puts(&b, "]}");
 	resp_json(c, 200, &b);
 	free(b.p);
 }
@@ -2723,6 +2817,8 @@ static void route(Conn *c, const char *body)
 		h_shot(c);
 	else if (strcmp(p, "card") == 0 && get)
 		h_card(c);
+	else if (strcmp(p, "inbox") == 0 && get)
+		h_inbox(c);
 	else if (strcmp(p, "titles") == 0 && get)
 		h_titles(c);
 	else if (strcmp(p, "title_icon") == 0 && get)

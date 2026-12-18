@@ -17,3 +17,7 @@ void server_stop(void);
 void server_restart(void); /* p. ej. al despertar de la suspensión */
 /* apagado: deja de escuchar y de anunciarse (cloud3ds.local); la red sigue para la nube y las descargas */
 void server_set_enabled(bool on);
+
+/* Archivos → «Enviar a dispositivos»: lo que la consola le manda a un móvil o PC (su token). La web de ese dispositivo
+ * lo ve al mirar si hay novedades y ofrece descargarlo. names: los nombres, uno por línea, dentro de dir */
+void server_inbox_set(const char *tok, const char *dir, const char *names);
