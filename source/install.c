@@ -401,6 +401,15 @@ void ins_mark_fetched(int id)
 	LightLock_Unlock(&I.lock);
 }
 
+void ins_mark_web(int id)
+{
+	LightLock_Lock(&I.lock);
+	for (int i = 0; i < MAX_INS; i++)
+		if (I.q[i].id == id)
+			I.q[i].web_ok = true;
+	LightLock_Unlock(&I.lock);
+}
+
 int ins_pending(void)
 {
 	int n = 0;

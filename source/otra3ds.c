@@ -9,6 +9,7 @@
 #include "cJSON.h"
 #include "fsx.h"
 #include "share.h"
+#include "state.h"
 #include "util.h"
 
 #include <arpa/inet.h>
@@ -807,6 +808,29 @@ static void uniq_top(const char *top, bool dir, char *out, size_t n, const FsxEn
 	}
 }
 
+/* lo que va pasando, también en Actividad (como lo que llega del móvil o el PC): en curso con su barra y, al acabar,
+ * en el historial. Antes solo se veía en esta pantalla */
+static int act_xid;
+static u64 act_t;
+static void act_sync(bool force)
+{
+	if (!act_xid)
+		return;
+	u64 now = util_ms();
+	if (!force && now - act_t < 300)
+		return;
+	act_t = now;
+	lock();
+	u64 done = O.x.done, total = O.x.total;
+	unlock();
+	state_lock();
+	Xfer *x = xfer_get(act_xid);
+	if (x)
+		x->total = total;
+	xfer_progress(act_xid, done);
+	state_unlock();
+}
+
 typedef struct {
 	FILE *fp;
 	u64 got;
@@ -821,6 +845,7 @@ static size_t wr_cb(char *d, size_t s, size_t m, void *u)
 	lock();
 	O.x.done += k;
 	unlock();
+	act_sync(false);
 	return k;
 }
 
@@ -831,6 +856,7 @@ static size_t rd_cb(char *d, size_t s, size_t m, void *u)
 	lock();
 	O.x.done += k;
 	unlock();
+	act_sync(false);
 	return k;
 }
 
@@ -1111,10 +1137,36 @@ static void push_run(void)
 static void xfer_thread(void *arg)
 {
 	bool push = arg != NULL;
+	char what[96], who[48];
+	lock();
+	if (O.x.count > 1)
+		snprintf(what, sizeof what, "%s +%d", O.x.first, O.x.count - 1);
+	else
+		util_strlcpy(what, O.x.first, sizeof what);
+	util_strlcpy(who, O.name, sizeof who);
+	unlock();
+	// (enviar desde aquí es, para esta consola, como cuando el móvil se lleva algo; traer, como cuando le sube algo)
+	state_lock();
+	act_xid = xfer_begin(push ? XF_DOWNLOAD : XF_UPLOAD, what, who, 0);
+	state_unlock();
+	act_t = 0;
 	if (push)
 		push_run();
 	else
 		pull_run();
+	act_sync(true);
+	lock();
+	int st = O.x.st;
+	u64 total = O.x.total;
+	unlock();
+	state_lock();
+	xfer_end(act_xid, st == OTX_DONE ? XS_DONE : st == OTX_CANCELED ? XS_CANCELED : XS_FAILED);
+	if (st == OTX_DONE)
+		event_add(push ? EV_DOWNLOAD : EV_UPLOAD, what, who, total);
+	else if (st != OTX_CANCELED)
+		event_add(EV_UPLOAD_FAIL, what, who, total);
+	state_unlock();
+	act_xid = 0;
 	lock();
 	O.busy = false;
 	O.cancel = false;

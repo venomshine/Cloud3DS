@@ -2398,6 +2398,7 @@ static void h_install(Conn *c)
 		resp_err(c, !strcmp(err, "already") || !strcmp(err, "full") ? 409 : 400, err);
 		return;
 	}
+	ins_mark_web(id); // («Instalar» en la web ya es la decisión: la consola lo instala sin volver a preguntar)
 	Buf b = {0};
 	buf_printf(&b, "{\"ok\":true,\"id\":%d}", id);
 	resp_json(c, 200, &b);

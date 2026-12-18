@@ -34,6 +34,7 @@
 #include "reader.h"
 #include "mlib.h"
 #include "share.h"
+#include "store.h"
 #include "otra3ds.h"
 #include "live.h"
 #include "titles.h"
@@ -102,7 +103,7 @@ static struct {
 
 enum { QA_CLOUD, QA_CONNECT, QA_SCAN, QA_LINK, QA_WEB, QA_N };
 /* las aplicaciones del inicio (ver hm_*) */
-enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_HIST, AP_MUSIC, AP_READER, AP_SHARE, AP_SETTINGS, AP_N };
+enum { AP_FILES, AP_TITLES, AP_CONNECT, AP_DL, AP_CLOUD, AP_HIST, AP_MUSIC, AP_READER, AP_STORE, AP_SETTINGS, AP_N };
 // de dónde viene una notificación (su app en el panel)
 enum { NA_DL, NA_TITLES, NA_UPD, NA_SHARE, NA_CLOUD, NA_MUSIC, NA_SYS, NA_N };
 static void nt_post(int src, int ic, const char *title, const char *body);
@@ -871,6 +872,24 @@ static void ins_version_line(const InsReq *r, char *out, size_t n, u32 *col)
 static void ins_refresh(void)
 {
 	U.ins_n = ins_snapshot(U.ins, MAX_INS);
+	// lo pedido con «Instalar» en la web ya se decidió allí: se instala sin la tarjeta (en una o en otra, no en las dos)
+	bool web = false;
+	for (int i = 0; i < U.ins_n; i++) {
+		const InsReq *r = &U.ins[i];
+		if (r->st != INS_PENDING || !r->web_ok || !ins_can(r))
+			continue; // (una versión más antigua que la instalada sí espera aquí: la tarjeta dice por qué no)
+		if (r->self) { // i3DS: con el actualizador, como al aceptarlo en la tarjeta
+			if (upd_busy())
+				continue;
+			upd_install_file(r->path);
+			ins_decide(r->id, INS_KEEP);
+			toast_icon(_("Actualizando i3DS…"), IC_DOWNLOAD, T.ok);
+		} else
+			ins_decide(r->id, r->uploaded && V.ins_del ? INS_ACCEPT_DEL : INS_ACCEPT);
+		web = true;
+	}
+	if (web)
+		U.ins_n = ins_snapshot(U.ins, MAX_INS);
 	U.ins_pend = 0;
 	static int failed_seen; // la última que falló y ya se avisó
 	for (int i = 0; i < U.ins_n; i++) {
@@ -2848,7 +2867,8 @@ static void dl_top(void)
 static void titles_space_bar(void);
 static bool f_is_titles(void);
 static void ml_top(void);
-static void sh_top(void);
+static void sh_top(void) __attribute__((unused));
+static void st_top(void);     // la Tienda
 static void hi_top(void);
 static const TitleInfo *tt_selected(void);
 static void tt_colors(const u16 *px);
@@ -3180,8 +3200,8 @@ static void draw_top(void)
 		dl_top();
 	else if (U.app == AP_MUSIC)
 		ml_top();
-	else if (U.app == AP_SHARE)
-		sh_top();
+	else if (U.app == AP_STORE)
+		st_top();
 	else if (U.app == AP_HIST)
 		hi_top();
 	else if (U.app == AP_READER)
@@ -3235,7 +3255,9 @@ static void rv_open(const char *path, int ret_app); // Lector: abrir un document
 static void rv_cfg_load(void);
 static const char *rb_title(const RBook *b, char *buf, size_t n);
 static void ml_bottom(void);
-static void sh_bottom(void);
+static void sh_bottom(void) __attribute__((unused));
+static void st_bottom(void);
+static void st_keyboards(void);
 static void hi_bottom(void);
 static void sh_prompts(void);
 static void hm_launch(int i); // (↑ en lo primero de una lista: a los botones de la cabecera)
@@ -4100,7 +4122,7 @@ static void dvs_draw(void)
 }
 
 // Conectar → Dispositivos: los conectados ahora y, debajo, los demás vinculados. Tocar uno lo elige (arriba se ve su
-// ficha) y tocar el elegido abre sus opciones; al pie, Opciones y Desvincular
+// ficha) y tocar el elegido abre sus opciones (A también; X desvincula). Sin botones al pie: A ya abría esas mismas opciones
 static void conn_devices(void)
 {
 	if ((g_kdown & KEY_B) && !g_dialog.open && !DVS.open) { // en la raíz de la aplicación: al inicio
@@ -4121,7 +4143,7 @@ static void conn_devices(void)
 			cur = i;
 	if (cur < 0)
 		cur = 0, util_strlcpy(U.dev_tok, V.dev[idx[0]].token, sizeof U.dev_tok);
-	const float RH = 40, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - 46 - g_mu_inset, vh = BY - 6 - Y0;
+	const float RH = 40, CAP = 18, GAP = 8, CX = 12, CW = BOT_W - 24, Y0 = VIEW_Y, BY = SCR_H - g_mu_inset, vh = BY - 6 - Y0;
 	float ry[MAX_DEVICES];
 	signed char rg[MAX_DEVICES];
 	float cy = 4;
@@ -4222,16 +4244,7 @@ static void conn_devices(void)
 		}
 	}
 	gfx_clip_off();
-	// al pie: Opciones (cambiar el nombre o desvincular) y Desvincular directamente
-	draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
-	draw_rect(0, BY, BOT_W, SCR_H - BY, T.bg);
-	draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
-	const float bw = (BOT_W - 32 - 10) / 2;
 	bool rev = false;
-	if (lb_btn(16, BY + 4, bw, 36, GLYPH_A, _("Opciones"), T.on_fill, T.fill) && !DVS.open)
-		opts = true;
-	if (lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Desvincular"), T.danger, T.surface2) && !DVS.open)
-		rev = true;
 	if (keys) {
 		opts |= (g_kdown & (KEY_A | KEY_Y)) != 0;
 		rev |= (g_kdown & KEY_X) != 0;
@@ -14698,8 +14711,9 @@ static void f_menu(void)
 		if (tap(rx, ry, sw, RH))
 			run = act;
 	}
-	// colores
-	float cy = y + h - 6 - CH;
+	// colores: justo debajo de la lista (y ya trae los 8 de la agarradera: sin restarlos, la fila caía 8 más abajo y el
+	// aro del color elegido tocaba el borde de la pantalla)
+	float cy = y - 8 + h - 10 - CH;
 	int SC = nr;
 	rc[nr][0] = X + PAD, rc[nr][1] = cy, rc[nr][2] = W - 2 * PAD, rc[nr][3] = CH, act_of[nr++] = FA_COLORS;
 	if (U.buttons && FM.sel == SC) {
@@ -17479,7 +17493,9 @@ static void ox_top(void)
 static bool ox_header(const char *title, float maxw)
 {
 	tab_header_w(title, true, maxw);
-	return (g_kdown & KEY_B) && !g_dialog.open;
+	// «‹ Título» también con el dedo (tab_header deja el toque a cada pantalla, y aquí nadie lo miraba: solo valía B)
+	float pw = fminf(text_width(title, TS_TITLE), maxw) + 36;
+	return ((g_kdown & KEY_B) || tap(0, 0, pw + 6, VIEW_Y)) && !g_dialog.open;
 }
 
 // lo que va saliendo de una lista: cada fila llega desde el lado de la pantalla, con un fundido
@@ -20978,9 +20994,9 @@ static void hi_bottom(void)
 	// las pestañas (también con L y R)
 	char t0[48];
 	if (HI.nlater)
-		snprintf(t0, sizeof t0, _("Para luego · %d"), HI.nlater);
+		snprintf(t0, sizeof t0, _("Guardados · %d"), HI.nlater);
 	else
-		util_strlcpy(t0, _("Para luego"), sizeof t0);
+		util_strlcpy(t0, _("Guardados"), sizeof t0);
 	const char *opts[2] = {t0, _("Descargados")};
 	g_fa = 1;
 	int st = f_seg(12, VIEW_Y + 2, BOT_W - 24, 24, opts, 2, HI.tab, false, &HI.seg);
@@ -21113,6 +21129,663 @@ static void hi_bottom(void)
 	hi_dev_sheet();
 }
 
+// ---- Tienda: las apps de VENOMSHiNE y las que recomienda. Arriba, lo destacado (o la portada de la ficha);
+// abajo, «Originales» y «Recomendadas» en lista y, al tocar una, su ficha
+static struct {
+	StApp a[ST_MAX];
+	int n;
+	u32 rev;
+	StInfo in;
+	int tab;              // 0 Originales, 1 Recomendadas
+	float seg, sw;        // el control segmentado y el cambio de pestaña
+	int swdir;
+	List l;
+	int map[ST_MAX], nm;  // las de la pestaña (con la búsqueda)
+	char q[48];           // lo buscado
+	bool want_q;
+	int det, det_last;    // la ficha abierta (-1: la lista) y la última, mientras se va
+	float dt;             // la ficha entrando (0..1)
+	List d;               // su desplazamiento
+	float dh;             // lo que mide la ficha
+	bool inst[ST_MAX];
+	u32 inst_rev;
+	Texture ic[ST_MAX];
+	bool ic_done[ST_MAX];
+	Texture sh[ST_SHOTS];
+	int sh_for;
+	bool sh_done[ST_SHOTS];
+	int hero, hero_prev;  // lo destacado de arriba: cuál y el de antes (mientras se va)
+	float hero_t;
+	u64 hero_at;
+	int hero_tab;
+} STO = {.rev = 0xFFFFFFFF, .det = -1, .det_last = -1, .sh_for = -1, .inst_rev = 0xFFFFFFFF, .seg = -1, .sw = 1, .hero_prev = -1};
+
+static void st_free_tex(void)
+{
+	for (int i = 0; i < ST_MAX; i++)
+		tex_free(&STO.ic[i]), STO.ic_done[i] = false;
+	for (int k = 0; k < ST_SHOTS; k++)
+		tex_free(&STO.sh[k]), STO.sh_done[k] = false;
+	STO.sh_for = -1;
+}
+
+// ¿lleva q en el nombre? (sin mirar mayúsculas)
+static bool st_has(const char *s, const char *q)
+{
+	size_t n = strlen(q);
+	for (; *s; s++)
+		if (!strncasecmp(s, q, n))
+			return true;
+	return false;
+}
+
+static void st_remap(void)
+{
+	STO.nm = 0;
+	for (int i = 0; i < STO.n; i++)
+		if (STO.a[i].mine == (STO.tab == 0) && (!STO.q[0] || st_has(STO.a[i].name, STO.q)))
+			STO.map[STO.nm++] = i;
+	if (STO.l.sel >= STO.nm)
+		STO.l.sel = STO.nm ? STO.nm - 1 : 0;
+}
+
+// lo que hay instalado (se mira de nuevo con cada cambio en las descargas o en la lista)
+static void st_check_installed(void)
+{
+	static u32 seen_dl = 0xFFFFFFFF;
+	ds_refresh();
+	if (DS.rev == seen_dl && STO.rev == STO.inst_rev)
+		return;
+	seen_dl = DS.rev, STO.inst_rev = STO.rev;
+	for (int i = 0; i < STO.n; i++) {
+		u64 tid = STO.a[i].tid;
+		AM_TitleEntry e;
+		bool was = STO.inst[i];
+		STO.inst[i] = tid && (title_is_self(tid) || R_SUCCEEDED(AM_GetTitleInfo(MEDIATYPE_SD, 1, &tid, &e)));
+		if (was != STO.inst[i] && !STO.a[i].icon[0]) // (sin icono propio: ahora, el de la consola)
+			tex_free(&STO.ic[i]), STO.ic_done[i] = false;
+	}
+}
+
+static void st_sync(void)
+{
+	st_get(&STO.in);
+	if (STO.in.rev != STO.rev) {
+		bool same = STO.det >= 0 && STO.det < STO.n;
+		char repo[64] = "";
+		if (same)
+			util_strlcpy(repo, STO.a[STO.det].repo, sizeof repo);
+		STO.rev = STO.in.rev;
+		STO.n = st_apps(STO.a, ST_MAX);
+		st_free_tex();
+		memset(STO.inst, 0, sizeof STO.inst);
+		if (same) { // la ficha abierta sigue en la suya, aunque cambie de sitio
+			STO.det = -1;
+			for (int i = 0; i < STO.n; i++)
+				if (!strcmp(STO.a[i].repo, repo))
+					STO.det = STO.det_last = i;
+		}
+		st_remap();
+	}
+	st_check_installed();
+}
+
+static void st_open(void)
+{
+	STO.det = STO.det_last = -1;
+	STO.dt = 0;
+	STO.q[0] = 0;
+	STO.l.sel = 0, STO.l.off = STO.l.target = 0;
+	STO.sw = 1, STO.seg = -1;
+	STO.hero_at = util_ms();
+	st_refresh(false);
+	st_remap();
+}
+
+// sus iniciales, como en la maqueta: la primera letra y la siguiente mayúscula o cifra («RadioNeon» RN, «Steam3DS» S3)
+static void st_initials(const char *nm, char *out)
+{
+	out[0] = nm[0] ? nm[0] : '?', out[1] = 0, out[2] = 0;
+	for (const char *p = nm + 1; *p; p++)
+		if (isupper((u8)*p) || isdigit((u8)*p)) {
+			out[1] = *p;
+			break;
+		}
+}
+
+// su icono: el de la lista o, instalada, el de la consola; si no hay, su degradado con las iniciales
+static Texture *st_tex(int i)
+{
+	static u64 frame_at;
+	if (STO.ic_done[i])
+		return STO.ic[i].ok ? &STO.ic[i] : NULL;
+	if (frame_at == (u64)(g_time * 60))
+		return NULL; // (uno por vuelta: que no se note)
+	frame_at = (u64)(g_time * 60);
+	STO.ic_done[i] = true;
+	const StApp *a = &STO.a[i];
+	if (a->icon[0]) {
+		u8 *px = NULL;
+		int w, h, ow, oh;
+		if (img_load_fit(a->icon, 128, 128, &px, &w, &h, &ow, &oh) == IMG_OK)
+			tex_from_rgba(&STO.ic[i], px, w, h);
+		free(px);
+	}
+	if (!STO.ic[i].ok && STO.inst[i] && a->tid) {
+		static u16 px48[48 * 48];
+		if (title_icon(a->tid, px48))
+			tex_from_rgb565(&STO.ic[i], px48, 48, 48);
+	}
+	return STO.ic[i].ok ? &STO.ic[i] : NULL;
+}
+
+static void st_icon(int i, float x, float y, float s, float a, bool shadow)
+{
+	float r = s * 0.27f;
+	if (shadow)
+		draw_shadow(x, y + 2, s, s, r, col_alpha(T.shadow, a));
+	Texture *t = st_tex(i);
+	if (t) {
+		draw_texture_round(t, x, y, s, s, r, a);
+		return;
+	}
+	draw_rrect_vgrad(x, y, s, s, r, col_alpha(col_hex(STO.a[i].c0), a), col_alpha(col_hex(STO.a[i].c1), a));
+	char ini[3];
+	st_initials(STO.a[i].name, ini);
+	float sc = s * 0.40f / text_lineh(1);
+	text_draw_center(ini, x + s / 2, y + (s - text_lineh(sc)) / 2, sc, col_alpha(0xFFFFFFFF, a));
+}
+
+static const DlItem *st_dl(int i)
+{
+	if (!STO.a[i].cia[0])
+		return NULL;
+	for (int k = 0; k < DS.n; k++)
+		if ((DS.it[k].st == DL_QUEUED || DS.it[k].st == DL_RUN || DS.it[k].st == DL_PAUSED) && !strcmp(DS.it[k].url, STO.a[i].cia))
+			return &DS.it[k];
+	return NULL;
+}
+
+static void st_act(int i)
+{
+	const StApp *a = &STO.a[i];
+	const DlItem *d = st_dl(i);
+	if (d) { // bajando: el círculo la detiene
+		dl_op(d->id, DL_CANCEL);
+		return;
+	}
+	if (STO.inst[i]) {
+		TitleInfo t = {.tid = a->tid};
+		lb_play(&t);
+		return;
+	}
+	if (!a->cia[0]) {
+		toast_icon(a->rel ? _("Esta versión no incluye ningún archivo .cia") : _("Aún no tiene ninguna versión publicada"), IC_INFO, T.text2);
+		return;
+	}
+	if (dl_add(a->cia, dl_dest_dir(a->cia), "", DLA_INSTALL | DLA_STREAM, G.console, NULL) != 0)
+		toast_icon(_("No se pudo descargar"), IC_CLOSE, T.danger);
+	sfx_play(SFX_MOVE);
+}
+
+// su botón: «Instalar» o «Abrir»; bajando, un círculo que se llena (con el cuadrado para detenerla). true si se tocó
+static bool st_btn(int i, float x, float y, float w, float h, float a, bool live, bool focus, bool right)
+{
+	const DlItem *d = st_dl(i);
+	if (d) {
+		float cx = right ? x + w - h / 2 : x + h / 2, cy = y + h / 2, r = h / 2 - 2;
+		float p = d->total ? clampf((float)d->done / d->total, 0, 1) : 0;
+		draw_arc(cx, cy, r, 2.4f, 0, 2 * (float)M_PI, col_alpha(T.divider, a));
+		if (p > 0.005f)
+			draw_arc(cx, cy, r, 2.4f, -(float)M_PI / 2, -(float)M_PI / 2 + p * 2 * (float)M_PI, col_alpha(T.accent, a));
+		else // (en cola o empezando: gira)
+			draw_arc(cx, cy, r, 2.4f, g_time * 6, g_time * 6 + 1.2f, col_alpha(T.accent, a));
+		draw_rrect(cx - 3, cy - 3, 6, 6, 1.2f, col_alpha(T.accent, a));
+		if (focus)
+			draw_rrect_outline(cx - h / 2 - 2, y - 2, h + 4, h + 4, h / 2 + 2, 1.5f, col_alpha(T.accent, a));
+		return live && tap(cx - h / 2 - 4, y - 4, h + 8, h + 8);
+	}
+	const char *t = STO.inst[i] ? _("Abrir") : _("Instalar");
+	float tw = text_width(t, TS_SUB) + 20;
+	if (tw > w) // (un idioma más largo: crece hacia el lado libre)
+		x -= right ? tw - w : 0, w = tw;
+	bool pr = live && touch_in(x, y, w, h);
+	draw_rrect(x, y, w, h, h / 2, col_alpha(pr ? col_lerp(T.surface2, T.text, 0.10f) : T.dark ? T.surface2 : col_hex(0xE9E9EF), a));
+	if (focus)
+		draw_rrect_outline(x - 2, y - 2, w + 4, h + 4, h / 2 + 2, 1.5f, col_alpha(T.accent, a));
+	text_draw_center(t, x + w / 2, y + (h - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(T.accent, a));
+	return live && tap(x, y, w, h);
+}
+
+static const char *st_err_text(const char *e)
+{
+	if (!strcmp(e, "offline"))
+		return _("Sin conexión a Internet. Comprueba el Wi-Fi e inténtalo de nuevo.");
+	if (!strcmp(e, "rate"))
+		return _("GitHub ha limitado temporalmente las consultas. Inténtalo de nuevo en unos minutos.");
+	if (!strcmp(e, "tls"))
+		return _("No se pudo verificar la conexión segura. Comprueba la fecha y la hora de la consola.");
+	return _("No se pudo cargar la tienda. Inténtalo de nuevo más tarde.");
+}
+
+// las notas de su versión, sin los símbolos de Markdown
+static void st_plain(const char *s, char *out, size_t n)
+{
+	size_t o = 0;
+	for (; *s && o + 1 < n; s++)
+		if (*s != '#' && *s != '*' && *s != '`' && *s != '\r' && *s != '_')
+			out[o++] = *s;
+	out[o] = 0;
+}
+
+static void st_date(const char *d, char *out, size_t n)
+{
+	int y, m, dd;
+	out[0] = 0;
+	if (sscanf(d, "%d-%d-%d", &y, &m, &dd) != 3)
+		return;
+	// (días desde 1970: el algoritmo de los días civiles)
+	y -= m <= 2;
+	long era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + dd - 1;
+	long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+	util_fmt_when(out, n, (u64)days * 86400 + 12 * 3600);
+}
+
+// ---------- arriba
+static void st_hero(int i, float a, float dx)
+{
+	const StApp *s = &STO.a[i];
+	const float x = 10 + dx, y = BODY_Y + 2, w = TOP_W - 20, h = SCR_H - 8 - y, r = 18;
+	draw_shadow(x, y + 3, w, h, r, col_alpha(T.shadow, a));
+	draw_rrect_vgrad(x, y, w, h, r, col_alpha(col_hex(s->c0), a), col_alpha(col_hex(s->c1), a));
+	draw_rrect_vgrad(x, y + h - 120, w, 120, r, 0, col_alpha(0xFF000000, 0.55f * a)); // (para leer el texto)
+	const float S = 104;
+	st_icon(i, x + w - 22 - S, y + 20, S, a, true);
+	const char *kick = s->mine ? _("Original de VENOMSHiNE") : _("Recomendada por VENOMSHiNE");
+	char cap[64];
+	util_strlcpy(cap, kick, sizeof cap);
+	f_upper(cap);
+	float kw = fminf(text_width(cap, TS_CAPS) + 16, w - S - 60);
+	draw_rrect(x + 18, y + 18, kw, 18, 9, col_alpha(0xFFFFFFFF, 0.22f * a));
+	text_draw_clip(cap, x + 26, y + 18 + (18 - text_lineh(TS_CAPS)) / 2, kw - 16, TS_CAPS, col_alpha(0xFFFFFFFF, a));
+	const float NS = 0.92f;
+	float ty = y + h - 18 - 2 * text_lineh(TS_SUB);
+	text_draw_clip(s->name, x + 18, ty - 6 - text_lineh(NS), w - 36, NS, col_alpha(0xFFFFFFFF, a));
+	text_wrap_lines(s->desc, w - 80, TS_SUB, 2, x + 18, ty, col_alpha(0xEBFFFFFF, a), true);
+}
+
+static void st_top_det(int i, float a)
+{
+	const StApp *s = &STO.a[i];
+	const float x = 10, y = BODY_Y + 2, w = TOP_W - 20, h = SCR_H - 8 - y, r = 18, BH = 84;
+	draw_shadow(x, y + 3, w, h, r, col_alpha(T.shadow, a));
+	draw_surface(x, y, w, h, r, a);
+	draw_rrect_vgrad(x, y, w, BH, r, col_alpha(col_hex(s->c0), a), col_alpha(col_hex(s->c1), a));
+	draw_rect(x, y + BH - r, w, r, col_alpha(col_hex(s->c1), a));
+	draw_rrect(x + 13, y + 41, 76, 76, 22, col_alpha(T.surface, a)); // (su borde)
+	st_icon(i, x + 16, y + 44, 70, a, false);
+	text_draw_clip(s->name, x + 100, y + BH - 12 - text_lineh(0.7f), w - 116, 0.7f, col_alpha(0xFFFFFFFF, a));
+	char by[120];
+	if (s->mine)
+		util_strlcpy(by, s->author, sizeof by);
+	else
+		snprintf(by, sizeof by, "%s · %s", s->author, _("Recomendada por VENOMSHiNE"));
+	text_draw_clip(by, x + 100, y + BH + 6, w - 116, TS_SUB, col_alpha(T.text2, a));
+	// sus capturas (las de la lista), de una en una para que no se note
+	if (STO.sh_for != i) {
+		for (int k = 0; k < ST_SHOTS; k++)
+			tex_free(&STO.sh[k]), STO.sh_done[k] = false;
+		STO.sh_for = i;
+	}
+	int ns = 0;
+	for (int k = 0; k < ST_SHOTS; k++)
+		ns += s->shot[k][0] != 0;
+	const float sy = y + 128, sh = h - 128 - 14;
+	if (!ns) { // sin capturas: lo que es
+		text_wrap_lines(s->desc, w - 32, TS_SUB, 4, x + 16, sy - 4, col_alpha(T.text2, a), true);
+		return;
+	}
+	static bool loaded_this_frame;
+	static float lf;
+	if (lf != g_time)
+		lf = g_time, loaded_this_frame = false;
+	const float gap = 8, sw = (w - 32 - gap * (ST_SHOTS - 1)) / ST_SHOTS;
+	for (int k = 0, c = 0; k < ST_SHOTS; k++) {
+		if (!s->shot[k][0])
+			continue;
+		if (!STO.sh_done[k] && !loaded_this_frame) {
+			STO.sh_done[k] = loaded_this_frame = true;
+			u8 *px = NULL;
+			int pw, ph, ow, oh;
+			if (img_load_fit(s->shot[k], 400, 240, &px, &pw, &ph, &ow, &oh) == IMG_OK)
+				tex_from_rgba(&STO.sh[k], px, pw, ph);
+			free(px);
+		}
+		float bx = x + 16 + c++ * (sw + gap);
+		if (STO.sh[k].ok) {
+			float iw = STO.sh[k].w, ih = STO.sh[k].h, fit = fminf(sw / iw, sh / ih);
+			float dw = iw * fit, dhh = ih * fit;
+			draw_texture_round(&STO.sh[k], bx + (sw - dw) / 2, sy + (sh - dhh) / 2, dw, dhh, 8, a);
+		} else
+			draw_rrect(bx, sy, sw, sh, 8, col_alpha(T.surface2, a));
+	}
+}
+
+static void st_top(void)
+{
+	st_sync();
+	float dt = ease_out_cubic(STO.dt);
+	int di = STO.det >= 0 ? STO.det : STO.det_last;
+	if (di >= 0 && di < STO.n && dt > 0.01f)
+		st_top_det(di, dt);
+	if (dt > 0.99f)
+		return;
+	float ha = 1 - dt;
+	// lo destacado: las de la pestaña, una tras otra cada 4 s
+	int R[ST_MAX], nr = 0;
+	for (int i = 0; i < STO.n; i++)
+		if (STO.a[i].mine == (STO.tab == 0))
+			R[nr++] = i;
+	if (!nr) {
+		if (dt > 0.01f)
+			return;
+		if (STO.in.st == STS_LOADING && !STO.n)
+			app_idle_top(IC_DOWNLOAD, _("Tienda"), _("Cargando la tienda…"));
+		else if (STO.in.st == STS_ERROR && !STO.n)
+			app_idle_top(IC_WIFI_OFF, _("Tienda"), st_err_text(STO.in.err));
+		else
+			app_idle_top(IC_STAR, _("Tienda"), STO.tab == 0 ? _("Todavía no hay apps originales en la tienda.") : _("Todavía no hay apps recomendadas en la tienda."));
+		return;
+	}
+	if (STO.hero_tab != STO.tab || STO.hero >= nr) {
+		STO.hero_tab = STO.tab, STO.hero = 0, STO.hero_prev = -1, STO.hero_t = 1;
+		STO.hero_at = util_ms();
+	}
+	if (STO.det < 0 && nr > 1 && util_ms() - STO.hero_at > 4000) {
+		STO.hero_prev = STO.hero;
+		STO.hero = (STO.hero + 1) % nr;
+		STO.hero_t = g_a11y.reduce_motion ? 1 : 0;
+		STO.hero_at = util_ms();
+	}
+	STO.hero_t = approach(STO.hero_t, 1, 6);
+	float e = ease_out_cubic(STO.hero_t);
+	if (STO.hero_prev >= 0 && STO.hero_prev < nr && e < 0.99f)
+		st_hero(R[STO.hero_prev], ha * (1 - e), -30 * e);
+	st_hero(R[STO.hero], ha * e, 30 * (1 - e));
+	if (nr > 1) { // los puntos
+		float px = TOP_W - 26;
+		for (int k = nr - 1; k >= 0; k--) {
+			float on = k == STO.hero ? e : k == STO.hero_prev ? 1 - e : 0, dw = 6 + 10 * on;
+			px -= dw;
+			draw_rrect(px, SCR_H - 22, dw, 6, 3, col_alpha(0xFFFFFFFF, (0.45f + 0.55f * on) * ha));
+			px -= 5;
+		}
+	}
+}
+
+// ---------- abajo: la lista
+static void st_list(float la, float ox, bool live)
+{
+	const float TOPY = VIEW_Y + 2, RH = 44, CX = 12 + ox, CW = BOT_W - 24;
+	const int n = STO.nm;
+	List *l = &STO.l;
+	float vh = SCR_H - TOPY - g_mu_inset, total = n ? n * RH + 12 : 0, max = fmaxf(0, total - vh);
+	if (live && g_touch.held && g_touch.drag && g_touch.sy >= TOPY && g_touch.sy < TOPY + vh) {
+		l->target -= g_touch.y - g_touch.py;
+		l->off = l->target;
+	}
+	if (live && U.buttons && n) {
+		if (g_krepeat & KEY_DOWN) l->sel++;
+		if ((g_krepeat & KEY_UP) && !(l->sel == 0 && hdr_enter())) l->sel--;
+		l->sel = l->sel < 0 ? 0 : l->sel >= n ? n - 1 : l->sel;
+		if (g_krepeat & (KEY_UP | KEY_DOWN)) {
+			if (l->sel * RH < l->target) l->target = l->sel * RH;
+			if ((l->sel + 1) * RH + 8 > l->target + vh) l->target = (l->sel + 1) * RH + 8 - vh;
+		}
+	}
+	l->target = clampf(l->target, 0, max);
+	l->off = approach(l->off, l->target, 18);
+#define LA(c) col_alpha((c), la)
+	if (!n) {
+		g_fa = la;
+		if (STO.q[0])
+			empty_state(IC_SEARCH, _("Sin resultados"), _("Ninguna app de esta pestaña tiene ese nombre."));
+		else if (STO.in.st == STS_LOADING && !STO.n)
+			empty_state(IC_DOWNLOAD, _("Cargando la tienda…"), "");
+		else if (STO.in.st == STS_ERROR && !STO.n)
+			empty_state(IC_WIFI_OFF, _("No se pudo cargar la tienda"), st_err_text(STO.in.err));
+		else
+			empty_state(IC_STAR, STO.tab == 0 ? _("Aún no hay apps originales") : _("Aún no hay apps recomendadas"),
+			            _("Cuando se añadan a la tienda, aparecerán aquí."));
+		g_fa = 1;
+		return;
+	}
+	gfx_clip(0, TOPY, BOT_W, vh);
+	float y0 = TOPY - l->off;
+	draw_shadow(CX, y0 + 3, CW, n * RH, 14, LA(T.shadow));
+	draw_surface(CX, y0, CW, n * RH, 14, la);
+	bool inview = g_touch.sy >= TOPY && g_touch.sy < TOPY + vh;
+	for (int r = 0; r < n; r++) {
+		int i = STO.map[r];
+		float y = y0 + r * RH;
+		if (y + RH < TOPY || y > TOPY + vh)
+			continue;
+		const float BW = 58, BHh = 22, bx = CX + CW - 10 - BW, by = y + (RH - BHh) / 2;
+		bool onb = touch_in(bx - 4, y, BW + 8, RH), focus = U.buttons && r == l->sel && !g_dialog.open && live;
+		bool press = live && inview && touch_in(CX, y, CW, RH) && !onb;
+		if (press || focus)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, (T.dark ? 0.10f : 0.055f) * la));
+		if (r)
+			draw_rect(CX + 52, y, CW - 52, 1, col_alpha(T.divider, 0.7f * la));
+		st_icon(i, CX + 9, y + (RH - 34) / 2, 34, la, false);
+		const StApp *s = &STO.a[i];
+		float tw = bx - CX - 58;
+		text_draw_clip(s->name, CX + 52, y + 6, tw, TS_BODY, LA(T.text));
+		text_draw_clip(STO.inst[i] ? _("Instalada") : s->author, CX + 52, y + 23, tw, TS_SUB, LA(T.text3));
+		bool bt = st_btn(i, bx, by, BW, BHh, la, live && inview, false, true);
+		if (bt) {
+			l->sel = r;
+			st_act(i);
+		} else if (live && inview && !onb && tap(CX, y, CW, RH)) {
+			l->sel = r;
+			STO.det = STO.det_last = i;
+			STO.d.off = STO.d.target = 0;
+		}
+		if (focus && live && (g_kdown & KEY_A))
+			STO.det = STO.det_last = i, STO.d.off = STO.d.target = 0;
+		else if (focus && live && (g_kdown & KEY_Y))
+			st_act(i);
+	}
+	gfx_clip_off();
+#undef LA
+}
+
+// ---------- abajo: la ficha
+static float st_sec(const char *title, float x, float y, float w, float a, bool draw)
+{
+	(void)w;
+	if (draw)
+		text_draw(title, x + 10, y + 7, TS_BODY, col_alpha(T.text, a));
+	return text_lineh(TS_BODY) + 9;
+}
+
+static void st_det(int i, float a, float ox, bool live)
+{
+	const StApp *s = &STO.a[i];
+	const float TOPY = VIEW_Y, X = 12 + ox, W = BOT_W - 24;
+	float vh = SCR_H - TOPY - g_mu_inset;
+	List *d = &STO.d;
+	if (live && g_touch.held && g_touch.drag && g_touch.sy >= TOPY) {
+		d->target -= g_touch.y - g_touch.py;
+		d->off = d->target;
+	}
+	if (live && (g_krepeat & KEY_DOWN))
+		d->target += 30;
+	if (live && (g_krepeat & KEY_UP))
+		d->target -= 30;
+	d->target = clampf(d->target, 0, fmaxf(0, STO.dh - vh));
+	d->off = approach(d->off, d->target, 18);
+	gfx_clip(0, TOPY, BOT_W, vh);
+	float y = TOPY + 4 - d->off;
+	// la cabecera: su icono, nombre, autor y el botón
+	st_icon(i, X, y, 58, a, true);
+	text_draw_clip(s->name, X + 70, y + 2, W - 70, TS_TITLE, col_alpha(T.text, a));
+	text_draw_clip(s->author, X + 70, y + 2 + text_lineh(TS_TITLE), W - 70, TS_SUB, col_alpha(T.text3, a));
+	if (st_btn(i, X + 70, y + 34, 78, 24, a, live, U.buttons && live, false) || (live && (g_kdown & (KEY_A | KEY_Y))))
+		st_act(i);
+	y += 68;
+	// la franja: tamaño, versión e idiomas
+	char sz[24] = "—", ver[24] = "—";
+	if (s->size)
+		util_fmt_size(sz, sizeof sz, s->size);
+	if (s->ver[0])
+		util_strlcpy(ver, s->ver, sizeof ver);
+	const char *cl[3] = {_("Tamaño"), _("Versión"), _("Idiomas")};
+	const char *cv[3] = {sz, ver, s->lang[0] ? s->lang : "—"};
+	const float SH = 36, cw = W / 3;
+	draw_surface(X, y, W, SH, 12, a);
+	for (int k = 0; k < 3; k++) {
+		char cap[32];
+		util_strlcpy(cap, cl[k], sizeof cap);
+		f_upper(cap);
+		float cx = X + cw * k + cw / 2;
+		if (k)
+			draw_rect(X + cw * k, y + 7, 1, SH - 14, col_alpha(T.divider, a));
+		text_draw_center_clip(cap, cx, y + 5, cw - 8, TS_CAPS, col_alpha(T.text3, a));
+		text_draw_center_clip(cv[k], cx, y + 16, cw - 8, TS_SUB, col_alpha(T.text, a));
+	}
+	y += SH + 10;
+	// Acerca de y Novedades
+	static char notes[1200];
+	st_plain(s->notes, notes, sizeof notes);
+	const char *st[2] = {_("Acerca de"), _("Novedades")};
+	const char *sb[2] = {s->desc, notes};
+	for (int k = 0; k < 2; k++) {
+		if (!sb[k][0])
+			continue;
+		int nl = text_wrap_lines(sb[k], W - 20, TS_SUB, 60, 0, 0, 0, false);
+		float hh = st_sec(st[k], X, y, W, a, false) + nl * text_lineh(TS_SUB) + 9;
+		if (y + hh >= TOPY && y <= TOPY + vh) {
+			draw_surface(X, y, W, hh, 12, a);
+			float hy = st_sec(st[k], X, y, W, a, true);
+			text_wrap_lines(sb[k], W - 20, TS_SUB, 60, X + 10, y + hy, col_alpha(T.text2, a), true);
+		}
+		y += hh + 10;
+	}
+	// Información
+	char date[48] = "", src[96];
+	st_date(s->date, date, sizeof date);
+	snprintf(src, sizeof src, "github.com/%s", s->repo);
+	const char *kl[5], *kv[5];
+	int nk = 0;
+	kl[nk] = _("Autor"), kv[nk++] = s->author;
+	if (!s->mine)
+		kl[nk] = _("Recomendada por"), kv[nk++] = "VENOMSHiNE";
+	kl[nk] = _("Formato"), kv[nk++] = "CIA";
+	if (date[0])
+		kl[nk] = _("Publicada"), kv[nk++] = date;
+	kl[nk] = _("Código fuente"), kv[nk++] = src;
+	const float KH = 20;
+	float hy = st_sec(_("Información"), X, y, W, a, false), hh = hy + nk * KH + 6;
+	draw_surface(X, y, W, hh, 12, a);
+	st_sec(_("Información"), X, y, W, a, true);
+	for (int k = 0; k < nk; k++) {
+		float ky = y + hy + k * KH;
+		if (k)
+			draw_rect(X + 10, ky, W - 20, 1, col_alpha(T.divider, 0.7f * a));
+		float lw = text_width(kl[k], TS_SUB);
+		text_draw(kl[k], X + 10, ky + (KH - text_lineh(TS_SUB)) / 2, TS_SUB, col_alpha(T.text3, a));
+		float vw = fminf(text_width(kv[k], TS_SUB), W - 30 - lw);
+		text_draw_clip(kv[k], X + W - 10 - vw, ky + (KH - text_lineh(TS_SUB)) / 2, vw, TS_SUB, col_alpha(T.text, a));
+	}
+	y += hh + 12;
+	STO.dh = y + d->off - TOPY;
+	gfx_clip_off();
+}
+
+static void st_keyboards(void)
+{
+	if (!STO.want_q)
+		return;
+	STO.want_q = false;
+	char q[48];
+	if (kb_input(_("Buscar en la tienda"), STO.q, q, sizeof q, false, false)) {
+		util_strlcpy(STO.q, q, sizeof STO.q);
+		STO.l.sel = 0, STO.l.off = STO.l.target = 0;
+		st_remap();
+	}
+}
+
+static void st_set_tab(int t)
+{
+	if (t == STO.tab)
+		return;
+	STO.swdir = t > STO.tab ? 1 : -1;
+	STO.tab = t;
+	STO.sw = g_a11y.reduce_motion ? 1 : 0;
+	STO.l.sel = 0, STO.l.off = STO.l.target = 0;
+	st_remap();
+}
+
+static void st_bottom(void)
+{
+	st_sync();
+	bool busy = g_dialog.open;
+	STO.dt = g_a11y.reduce_motion ? (STO.det >= 0) : approach(STO.dt, STO.det >= 0 ? 1 : 0, 12);
+	if (STO.det < 0 && STO.dt < 0.01f)
+		STO.det_last = -1;
+	float e = ease_out_cubic(STO.dt);
+	bool closed = false; // (el toque que la cierra no cuenta también para la lista)
+	if (STO.det >= 0) { // la ficha
+		tab_header(_("Tienda"), true);
+		if (!busy && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
+			STO.det = -1, closed = true;
+			g_kdown &= ~KEY_B;
+			sfx_play(SFX_MOVE);
+		}
+	}
+	if (e < 0.99f) { // la lista (y, mientras entra la ficha, se va a la izquierda)
+		float la = 1 - e, ox = -40 * e;
+		bool live = STO.det < 0 && !busy && !closed;
+		if (STO.det < 0 && !closed) {
+			tab_header_w("", false, 0); // (el botón del inicio)
+			if (live && (g_kdown & KEY_B)) {
+				hm_show();
+				return;
+			}
+		}
+		const char *opts[2] = {_("Originales"), _("Recomendadas")};
+		g_fa = la;
+		int sel = f_seg(40 + ox, 5, BOT_W - 40 - 42, 24, opts, 2, STO.tab, false, &STO.seg);
+		g_fa = 1;
+		if (live && sel >= 0)
+			st_set_tab(sel);
+		else if (live && (g_kdown & KEY_L))
+			st_set_tab(0);
+		else if (live && (g_kdown & KEY_R))
+			st_set_tab(1);
+		// buscar: el círculo de la derecha (con algo buscado, relleno; tocarlo de nuevo lo quita)
+		const float sx = BOT_W - 33 + ox, sy = 4;
+		bool qon = STO.q[0] != 0, sp = live && touch_in(sx, sy, 26, 26);
+		draw_circle(sx + 13, sy + 13, 13, col_alpha(qon ? T.accent : sp ? T.surface2 : T.surface, la));
+		draw_icon(qon ? IC_CLOSE : IC_SEARCH, sx + 13, sy + 13, 12, col_alpha(qon ? T.on_fill : T.text2, la));
+		if (live && (tap(sx - 2, 0, 30, VIEW_Y) || (g_kdown & KEY_X))) {
+			if (qon)
+				STO.q[0] = 0, st_remap();
+			else
+				STO.want_q = true;
+		}
+		STO.sw = g_a11y.reduce_motion ? 1 : approach(STO.sw, 1, 12);
+		float sa = ease_out_cubic(STO.sw);
+		st_list(la * sa, ox + (1 - sa) * 22 * STO.swdir, live);
+	}
+	int di = STO.det >= 0 ? STO.det : STO.det_last;
+	if (di >= 0 && di < STO.n && e > 0.01f) {
+		st_det(di, e, 40 * (1 - e), STO.det >= 0 && !busy && e > 0.6f);
+		g_fa = 1;
+	}
+}
+
 static u32 ap_col(int i)
 {
 	static const u32 hex[AP_N] = {0x0062CC, 0xC0262D, 0x1E7B34, 0xB25000, 0x5856D6, 0x0E7C86, 0xC2185B, 0x7A3EB1, 0x0A72B8, 0x636366}; // (blanco encima: 4,5:1 o más)
@@ -21158,7 +21831,7 @@ static const char *ap_name(int i)
 	case AP_HIST: return _("Enlaces");
 	case AP_MUSIC: return _("Música");
 	case AP_READER: return _("Libros");
-	case AP_SHARE: return _("Compartir");
+	case AP_STORE: return _("Tienda");
 	default: return _("Ajustes");
 	}
 }
@@ -21175,7 +21848,7 @@ static const char *ap_desc(int i)
 	case AP_HIST: return _("Los enlaces que guardas para luego y los de tus descargas: vuelve a descargarlos, compártelos con su código QR o envíalos al móvil.");
 	case AP_MUSIC: return _("Escucha SoundCloud en streaming y la música de tu tarjeta SD. Sigue sonando en segundo plano.");
 	case AP_READER: return _("PDF, manga y cómics (CBZ), EPUB, DOCX y TXT de la tarjeta SD, organizados en una biblioteca. Se leen con la consola en vertical, con zoom.");
-	case AP_SHARE: return _("Envía archivos y apps homebrew a otras consolas cercanas de la misma red Wi-Fi. Vincúlalas una vez y comparte con un toque.");
+	case AP_STORE: return _("Las apps de VENOMSHiNE y las que recomienda, listas para instalar.");
 	default: return _("Conexión, seguridad, idioma, tema y actualizaciones.");
 	}
 }
@@ -21186,7 +21859,7 @@ static void hm_load(void)
 		return;
 	HM.loaded = true;
 	// lo de cada día arriba y, abajo, lo de conectar y configurar
-	static const u8 DEF[AP_N] = {AP_FILES, AP_TITLES, AP_DL, AP_MUSIC, AP_READER, AP_CLOUD, AP_HIST, AP_CONNECT, AP_SHARE, AP_SETTINGS};
+	static const u8 DEF[AP_N] = {AP_FILES, AP_TITLES, AP_DL, AP_MUSIC, AP_READER, AP_CLOUD, AP_HIST, AP_CONNECT, AP_STORE, AP_SETTINGS};
 	memcpy(HM.ord, DEF, sizeof DEF);
 	FILE *f = fopen(HM_CFG, "r");
 	char ln[128];
@@ -21344,8 +22017,8 @@ static void hm_launch(int i)
 	case AP_MUSIC:
 		mlib_init(); // (la biblioteca: busca lo nuevo en segundo plano)
 		break;
-	case AP_SHARE:
-		share_discover();
+	case AP_STORE:
+		st_open();
 		break;
 	case AP_READER:
 		rlib_init(); // (la biblioteca: busca lo nuevo en segundo plano)
@@ -21383,7 +22056,7 @@ static void hm_launch(int i)
 		util_strlcpy(U.app_root, "@titles", sizeof U.app_root);
 		return;
 	}
-	if (i == AP_MUSIC || i == AP_SHARE || i == AP_READER || i == AP_HIST) // su pantalla (ml_bottom, sh_bottom, rl_bottom, hi_bottom)
+	if (i == AP_MUSIC || i == AP_STORE || i == AP_READER || i == AP_HIST) // su pantalla (ml_bottom, st_bottom, rl_bottom, hi_bottom)
 		return;
 	// Archivos: en su última carpeta (no en la de otra app: Descargas, Títulos o sus copias)
 	f_load(FILES_LAST[0] ? FILES_LAST : "/");
@@ -24396,7 +25069,7 @@ static const char *nt_app_name(int src)
 	case NA_DL: return _("Descargas");
 	case NA_TITLES: return ap_name(AP_TITLES);
 	case NA_UPD: return "i3DS";
-	case NA_SHARE: return _("Compartir");
+	case NA_SHARE: return ap_name(AP_CONNECT);
 	case NA_CLOUD: return _("Nube");
 	case NA_MUSIC: return _("Música");
 	default: return _("Sistema");
@@ -24407,7 +25080,7 @@ static int nt_app(int src)
 	switch (src) {
 	case NA_DL: return AP_DL;
 	case NA_TITLES: return AP_TITLES;
-	case NA_SHARE: return AP_SHARE;
+	case NA_SHARE: return AP_CONNECT; // (otra 3DS se abre desde Móvil y PC)
 	case NA_CLOUD: return AP_CLOUD;
 	case NA_MUSIC: return AP_MUSIC;
 	default: return AP_SETTINGS;
@@ -24493,11 +25166,42 @@ static void nb_push(const Ntf *n)
 	NT.nb[0].n = *n, NT.nb[0].t = 0, NT.nb[0].on = true;
 }
 
+// la función que produce estos avisos está a la vista (su app abierta, y para lo reconocido, su pantalla):
+// lo suyo no se avisa, y lo que ya había se borra
+static bool nt_src_live(int src, int ic)
+{
+	if (HM.open || U.ins_pend)
+		return false;
+	switch (src) {
+	case NA_DL: return U.app == AP_DL;
+	case NA_TITLES: return U.app == AP_TITLES;
+	case NA_SHARE: return U.app == AP_CONNECT && ox_is_open();
+	case NA_CLOUD: return U.app == AP_CLOUD;
+	case NA_MUSIC: return ic == IC_MIC && U.app == AP_MUSIC && SNG.open;
+	case NA_UPD: return U.app == AP_SETTINGS && U.page == PAGE_UPDATE;
+	default: return false; // (la batería o la SD no salen de ninguna función)
+	}
+}
+
+static void nt_sweep_live(void)
+{
+	for (int i = NT.cnt - 1; i >= 0; i--)
+		if (nt_src_live(NT.n[i].src, NT.n[i].ic))
+			nt_remove(i);
+	for (int s = 0; s < 2; s++)
+		if (NT.nb[s].on && nt_src_live(NT.nb[s].n.src, NT.nb[s].n.ic))
+			NT.nb[s].on = false;
+}
+
 // un aviso nuevo: se guarda y, si el panel no está abierto, baja como una tira
 static void nt_post(int src, int ic, const char *title, const char *body)
 {
 	if (!NT.loaded)
 		nt_load();
+	if (nt_src_live(src, ic)) { // (su función está abierta: ya se ve ahí; solo a la campanita de la web)
+		news_feed_add(src, title, body);
+		return;
+	}
 	if (src == NA_UPD) // (la misma versión nueva no se avisa dos veces, aunque se abra la app otra vez)
 		for (int i = 0; i < NT.cnt; i++)
 			if (NT.n[i].src == NA_UPD && !strcmp(NT.n[i].title, title))
@@ -24917,6 +25621,8 @@ static bool nt_pill(float rx, float y, float h, const char *lab, float a, bool t
 
 static void nt_draw(float vis)
 {
+	if (NT.loaded)
+		nt_sweep_live();
 	// lo que se borró: se desliza y se cierra su hueco; ya del todo, fuera
 	for (int i = NT.cnt - 1; i >= 0; i--) {
 		Ntf *n = &NT.n[i];
@@ -25236,8 +25942,8 @@ static void draw_bottom(void)
 		vw_bottom();
 	} else if (U.app == AP_MUSIC)
 		ml_bottom();
-	else if (U.app == AP_SHARE)
-		sh_bottom();
+	else if (U.app == AP_STORE)
+		st_bottom();
 	else if (U.app == AP_CONNECT && ox_is_open())
 		ox_bottom();
 	else if (U.app == AP_HIST)
@@ -25915,6 +26621,7 @@ static void update(void)
 	}
 	hi_tick();
 	hi_keyboards();
+	st_keyboards();
 	if (U.want_dlurl) {
 		U.want_dlurl = false;
 		char url[1024];
@@ -26223,6 +26930,7 @@ static void update(void)
 	// atrás: de una subpágina a Ajustes (y la pantalla de arriba vuelve al QR)
 	if (U.page != PAGE_MAIN && ((g_kdown & KEY_B) || tap(0, 0, 170, VIEW_Y))) {
 		set_back();
+		g_kdown &= ~KEY_B; // (ya se usó: si no, la lista de Ajustes lo vuelve a leer y sale de la app)
 	}
 	if ((g_kdown & KEY_START) && !(U.tab == TAB_FILES && VW.kind == VW_TXT)) // en el editor, START guarda
 		ask_exit();
@@ -26326,6 +27034,7 @@ int main(int argc, char **argv)
 	cloud_init(); // usa el servicio HTTP que arranca dl_init
 	ins_init();
 	share_init(); // (contesta a otras consolas aunque no se abra Compartir)
+	st_init();
 	ot_init();    // (abrir otra 3DS desde Conectar)
 	news_init();  // los avisos en el menú HOME (y buscar actualizaciones cada 6 horas)
 	if (G.upd_auto)
@@ -26456,6 +27165,7 @@ int main(int argc, char **argv)
 	ot_exit();
 	news_exit(); // (antes que lo que vigila)
 	share_exit();
+	st_exit();
 	dl_exit();
 	ops_exit();
 	th_exit();

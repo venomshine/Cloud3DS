@@ -423,13 +423,12 @@ void draw_app_glyph(AppGlyph g, float cx, float cy, float s, u32 c, u32 hole) {
             seg(cx, cy, k, 8.6f, y, 3, y + 1.1f, 1.1f, col_alpha(hole, 0.8f));
         }
         break;
-    case AG_SHARE: { // como AirDrop: un círculo con ondas caladas que salen del centro y una cuña abierta abajo
-        const float g0 = (float)M_PI / 2 + 0.55f, g1 = (float)M_PI / 2 + 2 * (float)M_PI - 0.55f;
-        C(0, 0, 10.5f, c);
-        draw_arc(cx, cy, 7.4f * k, 1.5f * k, g0, g1, hole);
-        draw_arc(cx, cy, 4.4f * k, 1.5f * k, g0, g1, hole);
-        draw_tri(P(0, 1), P(-4.6f, 10.6f), P(4.6f, 10.6f), hole);
-        C(0, 0, 1.9f, hole);
+    case AG_STORE: { // bolsa de la compra: el asa calada arriba y el cuerpo con su pliegue
+        draw_arc(cx, cy - 4 * k, 5 * k, 2.2f * k, (float)M_PI, 2 * (float)M_PI, c);
+        R(-10, -4.5f, 20, 15, 3, c);
+        R(-10, -4.5f, 20, 4, 2, sec);
+        C(-5, -1.2f, 1.3f, hole);
+        C(5, -1.2f, 1.3f, hole);
         break;
     }
     case AG_SETTINGS: { // engranaje relleno con su agujero
