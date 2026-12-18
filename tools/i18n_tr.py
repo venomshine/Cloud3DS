@@ -21,6 +21,7 @@ TR = {
     'Ninguna de estas canciones se puede escuchar aquí: están protegidas (DRM).': ('None of these songs can be played here: they are protected (DRM).', 'これらの曲はここでは再生できません(DRMで保護されています)。'),
     'Su canción más escuchada: «%s» (%s reproducciones).': ('Most played: «%s» (%s plays).', '最も再生された曲:「%s」(再生%s回)'),
     'L R Secciones · %s Reproducir · %s Opciones': ('L R Sections · %s Play · %s Options', 'L R セクション · %s 再生 · %s オプション'),
+    '%s Abrir · %s Opciones · %s Volver': ('%s Open · %s Options · %s Back', '%s 開く · %s オプション · %s 戻る'),
     'Populares': ('Popular', '人気'),
     'Listas': ('Playlists', 'プレイリスト'),
     '%d · %s reproducciones · %s': ('%d · %s plays · %s', '%d · 再生%s回 · %s'),

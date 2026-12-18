@@ -5064,6 +5064,9 @@ enum { LS_RECENT, LS_NAME, LS_SIZE, LS_N };
 static struct {
 	int cat, sort;
 	float seg; // dónde está la pastilla del control (se desliza al cambiar)
+	bool on;   // hay una elegida (tocándola o con A): suben Abrir y Opciones
+	float up;  // cuánto han subido esos botones
+	u32 seen;  // el último fotograma en que se dibujó la lista
 } LB;
 // lo que se movió a mano de Juegos a Apps (o al revés): se recuerda en la SD
 #define LB_CAT_FILE "/3ds/i3DS/categorias.txt"
@@ -9545,7 +9548,7 @@ static void titles_top(float a)
 		text_draw_right(_("Elige un título para gestionarlo"), X + W, y0 + h - 22, TS_SUB, col_alpha(T.text3, a));
 		return;
 	}
-	// uno elegido, como su página en Steam: solo información (arriba no se toca; Jugar y Opciones están abajo)
+	// uno elegido, como su página en Steam: solo información (arriba no se toca; Abrir y Opciones están abajo)
 	(void)X, (void)W, (void)h;
 	bool rdy = tt_sync(t);
 	// el fondo, teñido con los colores del icono y que se funde con el de la app
@@ -9574,16 +9577,23 @@ static void titles_top(float a)
 	ver_text(t->has_upd ? t->upd_version : t->version, b1, sizeof b1);
 	snprintf(v, sizeof v, t->has_upd ? _("Versión %s · actualizada") : _("Versión %s"), b1);
 	text_draw_clip(v, tx, y + 43, tw, TS_BODY, col_alpha(T.text2, a));
-	float cx = tx;
+	// con una elegida, qué hacen los botones (en la fila de las etiquetas, que le dejan sitio)
+	char hn[96] = "";
+	if (LB.on)
+		snprintf(hn, sizeof hn, _("%s Abrir · %s Opciones · %s Volver"), GLYPH_A, GLYPH_X, GLYPH_B);
+	float cx = tx, hw = hn[0] ? text_width(hn, TS_SUB) + 6 : 0;
 	if (t->dlc) {
 		snprintf(b1, sizeof b1, "%d DLC", t->dlc);
-		cx += ui_chip(cx, y + 66, b1, IC_GEM, true, T.text, 0, true, a) + 6;
+		if (cx + ui_chip(0, 0, b1, IC_GEM, true, 0, 0, false, a) + hw <= TOP_W - 18)
+			cx += ui_chip(cx, y + 66, b1, IC_GEM, true, T.text, 0, true, a) + 6;
 	}
 	if (rdy && TT.copies) {
 		snprintf(b2, sizeof b2, TT.copies == 1 ? _("1 copia de la partida") : _("%d copias de la partida"), TT.copies);
-		if (cx + ui_chip(0, 0, b2, IC_DUP, true, 0, 0, false, a) <= TOP_W - 18)
-			ui_chip(cx, y + 66, b2, IC_DUP, true, T.text, 0, true, a);
+		if (cx + ui_chip(0, 0, b2, IC_DUP, true, 0, 0, false, a) + hw <= TOP_W - 18)
+			cx += ui_chip(cx, y + 66, b2, IC_DUP, true, T.text, 0, true, a) + 6;
 	}
+	if (hn[0])
+		text_draw_clip(hn, cx, y + 66 + (20 - text_lineh(TS_SUB)) / 2, TOP_W - 18 - cx, TS_SUB, col_alpha(T.text3, a));
 	// TIEMPO DE JUEGO | ÚLTIMA VEZ | TAMAÑO
 	const float sy = 134, sh = 48, sx = 26, sw = TOP_W - 52, cw = sw / 3;
 	draw_shadow(sx, sy + 3, sw, sh, 14, col_alpha(T.shadow, a));
@@ -13373,7 +13383,7 @@ static void cq_tick(void)
 static const char *ap_name(int i);
 // ¿en la carpeta con la que se abrió la aplicación? (Archivos: la raíz de la SD)
 static bool f_app_root(void) { return !strcmp(F.path, U.app_root[0] ? U.app_root : "/"); }
-// ---- Títulos como una biblioteca (como Steam): Juegos | Apps, cuánto se ha jugado y Jugar
+// ---- Títulos como una biblioteca (como Steam): Juegos | Apps, cuánto se ha jugado y Abrir
 static void fmt_play(char *out, size_t n, u32 min)
 {
 	if (min < 60)
@@ -13415,6 +13425,7 @@ static void lb_set_cat(int c)
 	if (c == LB.cat)
 		return;
 	LB.cat = c;
+	LB.on = false;
 	ti_fill();
 	lb_select_tid(0);
 	F.off = F.target = 0;
@@ -13497,7 +13508,15 @@ static void lb_body(void)
 		}
 	if (n && cur < 0)
 		cur = 0, F.sel = rows[0];
-	const float Y0 = VIEW_Y + 36, BY = SCR_H - 46 - g_mu_inset, RH = 40, CX = 12, CW = BOT_W - 24, vh = BY - 6 - Y0;
+	if (LB.seen + 1 != g_frames) // al volver a la lista, ninguna elegida
+		LB.on = false, LB.up = 0;
+	LB.seen = g_frames;
+	// Abrir y Opciones solo están a la vista con una elegida: suben desde el pie y la lista se acorta
+	const float BB = SCR_H - g_mu_inset, BH = 46;
+	if (!n)
+		LB.on = false;
+	LB.up = approach(LB.up, LB.on ? 1 : 0, g_a11y.reduce_motion ? 60 : 14);
+	const float Y0 = VIEW_Y + 36, BY = BB - BH * LB.up, RH = 40, CX = 12, CW = BOT_W - 24, vh = BY - 6 - Y0;
 	if (!n) {
 		if (tl_loading())
 			text_draw_center(_("Leyendo los títulos instalados…"), BOT_W / 2, Y0 + 50, TS_BODY, T.text3);
@@ -13514,28 +13533,29 @@ static void lb_body(void)
 		F.target -= g_touch.y - g_touch.py;
 		F.off = F.target;
 	}
+	bool play = false, opts = false, show = false;
 	if (U.buttons && !g_dialog.open) {
 		int was = cur;
 		if (g_krepeat & KEY_DOWN)
 			cur = cur + 1 < n ? cur + 1 : cur;
 		if ((g_krepeat & KEY_UP) && !(cur == 0 && hdr_enter()))
 			cur = cur > 0 ? cur - 1 : 0;
-		if (cur != was) {
-			F.sel = rows[cur];
-			if (cur * RH < F.target)
-				F.target = cur * RH;
-			if ((cur + 1) * RH + 6 > F.target + vh)
-				F.target = (cur + 1) * RH + 6 - vh;
+		if (cur != was)
+			F.sel = rows[cur], show = true;
+		if (g_kdown & KEY_A) { // A: la elige; con una elegida, la abre
+			if (LB.on)
+				play = true;
+			else
+				LB.on = show = true;
 		}
+		opts = LB.on && (g_kdown & KEY_X);
+		g_kdown &= ~(KEY_A | KEY_X);
 	}
-	F.target = clampf(F.target, 0, max);
-	F.off = approach(F.off, F.target, 18);
 	gfx_clip(0, Y0 - 4, BOT_W, BY - (Y0 - 4));
-	bool inview = g_touch.sy >= Y0 && g_touch.sy < BY;
+	bool inview = g_touch.sy >= Y0 && g_touch.sy < BY, onrow = false;
 	float ty = Y0 - F.off;
 	draw_shadow(CX, ty + 3, CW, total, 14, T.shadow);
 	draw_surface(CX, ty, CW, total, 14, 1);
-	bool opts = false;
 	for (int r = 0; r < n; r++) {
 		float y = ty + r * RH;
 		if (y + RH < Y0 - 4 || y > BY)
@@ -13543,11 +13563,13 @@ static void lb_body(void)
 		int idx = F.v[rows[r]].idx;
 		const FEnt *e = &F.e[idx];
 		const TitleInfo *t = e->tid < (u32)TI_n ? &TI[e->tid] : NULL;
-		bool press = inview && touch_in(CX, y, CW, RH), on = r == cur;
-		if (press || on)
+		bool press = inview && touch_in(CX, y, CW, RH), on = r == cur, pick = on && LB.on;
+		if (pick)
+			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.accent, T.dark ? 0.20f : 0.10f));
+		else if (press || on)
 			draw_rrect(CX + 3, y + 3, CW - 6, RH - 6, 11, col_alpha(T.text, T.dark ? 0.10f : 0.055f));
 		if (on)
-			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 1.5f, U.buttons ? T.accent : col_alpha(T.text, 0.25f));
+			draw_rrect_outline(CX + 3, y + 3, CW - 6, RH - 6, 11, 1.5f, pick || U.buttons ? T.accent : col_alpha(T.text, 0.25f));
 		if (r && !on && !press && r - 1 != cur)
 			draw_rect(58, y, CX + CW - 58, 1, col_alpha(T.divider, 0.7f));
 		Texture *tx = (Texture *)th_get(idx);
@@ -13569,25 +13591,36 @@ static void lb_body(void)
 		text_draw_clip(sub, 58, y + 21, CX + CW - 30 - 58, TS_SUB, T.text3);
 		g_clip_ell = false;
 		draw_icon(IC_CHEV_RIGHT, CX + CW - 14, y + RH / 2, 11, T.text3);
-		if (inview && !g_dialog.open && tap(CX, y, CW, RH)) { // tocar elige; tocar el elegido, sus Opciones
-			if (on)
-				opts = true;
-			else
-				cur = r, F.sel = rows[r];
+		if (inview && !g_dialog.open && tap(CX, y, CW, RH)) { // tocar la elige (la que ya lo está no se abre: para eso, A o Abrir)
+			onrow = true;
+			if (!pick)
+				cur = r, F.sel = rows[r], LB.on = show = true;
 		}
 	}
 	gfx_clip_off();
-	// al pie, siempre a mano: Jugar (A) y Opciones (X) del elegido
-	draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
-	draw_rect(0, BY, BOT_W, SCR_H - BY, T.bg);
-	draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
-	const float bw = (BOT_W - 32 - 10) / 2;
-	bool play = lb_btn(16, BY + 4, bw, 36, GLYPH_A, _("Jugar"), T.on_fill, T.fill);
-	opts |= lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Opciones"), T.text, T.surface2);
-	if (U.buttons && !g_dialog.open) {
-		play |= (g_kdown & KEY_A) != 0;
-		opts |= (g_kdown & KEY_X) != 0;
-		g_kdown &= ~(KEY_A | KEY_X);
+	// tocar fuera de la lista (en lo que queda vacío debajo) la suelta
+	if (LB.on && !onrow && inview && !g_dialog.open && tap(0, Y0, BOT_W, BY - Y0))
+		LB.on = false;
+	// que la elegida no quede debajo de los botones (ni fuera de la vista)
+	if (show) {
+		float vis = BB - (LB.on ? BH : 0) - 6 - Y0;
+		if (cur * RH < F.target)
+			F.target = cur * RH;
+		if ((cur + 1) * RH + 6 > F.target + vis)
+			F.target = (cur + 1) * RH + 6 - vis;
+	}
+	F.target = clampf(F.target, 0, fmaxf(max, total + 6 - (BB - (LB.on ? BH : 0) - 6 - Y0)));
+	F.off = approach(F.off, F.target, 18);
+	// al pie, con una elegida: Abrir (A) y Opciones (X)
+	if (LB.up > 0.01f) {
+		draw_grad_v(0, BY - 16, BOT_W, 16, col_alpha(T.bg, 0), T.bg);
+		draw_rect(0, BY, BOT_W, BB - BY, T.bg);
+		draw_rect(0, BY - 1, BOT_W, 1, col_alpha(T.divider, 0.8f));
+		const float bw = (BOT_W - 32 - 10) / 2;
+		bool pb = lb_btn(16, BY + 4, bw, 36, GLYPH_A, _("Abrir"), T.on_fill, T.fill);
+		bool ob = lb_btn(16 + bw + 10, BY + 4, bw, 36, GLYPH_X, _("Opciones"), T.text, T.surface2);
+		if (LB.on)
+			play |= pb, opts |= ob;
 	}
 	const TitleInfo *t = tt_selected();
 	if (t && play)
@@ -13726,7 +13759,7 @@ static void tab_files(void)
 			return;
 		}
 	} else if (F.titles) { // la biblioteca: atrás (o al inicio) y, a la derecha, el orden
-		tab_header_w(_("Biblioteca"), !root, 150);
+		tab_header_w(ap_name(AP_TITLES), !root, 150);
 		// el orden: los últimos jugados, por nombre o por tamaño (tocándolo o con Y)
 		const char *ORD[LS_N] = {_("Recientes"), _("Por nombre"), _("Por tamaño")};
 		const char *ord = ORD[LB.sort == LS_RECENT && !TI_play_ok && !tl_loading() ? LS_NAME : LB.sort];
@@ -13746,6 +13779,10 @@ static void tab_files(void)
 			ti_fill();
 			lb_select_tid(keep);
 			return;
+		}
+		if (LB.on && !g_dialog.open && U.buttons && (g_kdown & KEY_B)) { // con una elegida, B la suelta (y bajan los botones)
+			LB.on = false;
+			g_kdown &= ~KEY_B;
 		}
 		if (root && !g_dialog.open && U.buttons && (g_kdown & KEY_B)) { // abierta desde el inicio: B, al inicio
 			hm_show();
